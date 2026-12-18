@@ -16,6 +16,7 @@ interface UserDto {
   id: string;
   username: string;
   email: string | null;
+  phone: string | null;
   fullName: string;
   isActive: boolean;
   roles: Array<{ role: RoleDto }>;
@@ -62,6 +63,7 @@ export default function AdminUsersPage() {
   const [outlets, setOutlets] = useState<OutletDto[]>([]);
   const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [pin, setPin] = useState("");
   const [selectedRoleId, setSelectedRoleId] = useState("");
@@ -74,6 +76,12 @@ export default function AdminUsersPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"users" | "locations">("users");
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editFullName, setEditFullName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editPin, setEditPin] = useState("");
+  const [editResetPassword, setEditResetPassword] = useState(false);
 
   async function loadData() {
     const token = getStoredToken();
@@ -142,6 +150,7 @@ export default function AdminUsersPage() {
       body: JSON.stringify({
         username: resolvedUsername,
         fullName,
+        ...(phone.trim() ? { phone: phone.trim(), sendSms: true } : {}),
         ...(password ? { password } : {}),
         ...(pin ? { pin } : {}),
         roleIds: [selectedRoleId],
@@ -158,17 +167,75 @@ export default function AdminUsersPage() {
       }),
     });
 
-    const data = (await res.json()) as { user?: UserDto; error?: { message: string } };
+    const data = (await res.json()) as {
+      user?: UserDto;
+      temporaryPassword?: string;
+      smsStatus?: { sent: boolean; recipient?: string; error?: string };
+      error?: { message: string };
+    };
     if (!res.ok) {
       setError(data.error?.message ?? "Failed to create user");
       return;
     }
 
-    setMessage(`Created user "${data.user?.username}"`);
+    const smsNote = data.smsStatus?.sent
+      ? `SMS sent to ${data.smsStatus.recipient} with temporary password.`
+      : `Temp password: ${data.temporaryPassword ?? "(set)"} (${data.smsStatus?.error ?? "no SMS sent"})`;
+    setMessage(`Created user "${data.user?.username}". ${smsNote}`);
     setUsername("");
     setFullName("");
+    setPhone("");
     setPassword("");
     setPin("");
+    await loadData();
+  }
+
+  function startEditUser(u: UserDto) {
+    setEditingUserId(u.id);
+    setEditFullName(u.fullName);
+    setEditPhone(u.phone ?? "");
+    setEditEmail(u.email ?? "");
+    setEditPin("");
+    setEditResetPassword(false);
+  }
+
+  async function handleSaveUserEdit(userId: string, uname: string) {
+    setError(null);
+    setMessage(null);
+    const token = getStoredToken();
+    if (!token) return;
+
+    const res = await fetch(`${getApiUrl()}/api/v1/admin/users/${userId}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        fullName: editFullName,
+        phone: editPhone.trim() || null,
+        email: editEmail.trim() || null,
+        ...(editPin.trim() ? { pin: editPin.trim() } : {}),
+        resetPassword: editResetPassword,
+      }),
+    });
+    const data = (await res.json()) as {
+      temporaryPassword?: string;
+      smsStatus?: { sent: boolean; recipient?: string; error?: string };
+      error?: { message: string };
+    };
+    if (!res.ok) {
+      setError(data.error?.message ?? "Failed to update user");
+      return;
+    }
+
+    const extra = data.temporaryPassword
+      ? data.smsStatus?.sent
+        ? ` Temp password sent via SMS to ${data.smsStatus.recipient}.`
+        : ` Temp password: ${data.temporaryPassword} (${data.smsStatus?.error ?? "no SMS"})`
+      : "";
+    setMessage(`Updated user "${uname}".${extra}`);
+    setEditingUserId(null);
     await loadData();
   }
 
@@ -362,8 +429,18 @@ export default function AdminUsersPage() {
                   />
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                  <span>Password (Web)</span>
-                  <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Min 8 chars" style={{ padding: "0.55rem 0.65rem" }} />
+                  <span>Phone (for SMS Temp Password)</span>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="e.g. 0241234567"
+                    style={{ padding: "0.55rem 0.65rem" }}
+                  />
+                </label>
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
+                  <span>Password (Optional — auto-temp if blank)</span>
+                  <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Auto-generated if blank" style={{ padding: "0.55rem 0.65rem" }} />
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                   <span>Tablet PIN</span>
@@ -455,7 +532,9 @@ export default function AdminUsersPage() {
                           </div>
                           <div>
                             <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900] }}>{u.fullName}</div>
-                            <div style={{ fontSize: "0.8rem", color: oystaTheme.colors.status.neutral }}>@{u.username}</div>
+                            <div style={{ fontSize: "0.8rem", color: oystaTheme.colors.status.neutral }}>
+                              @{u.username}{u.phone ? ` · ${u.phone}` : ""}
+                            </div>
                           </div>
                         </div>
 
@@ -503,6 +582,22 @@ export default function AdminUsersPage() {
                               </select>
                               <button
                                 type="button"
+                                onClick={() => startEditUser(u)}
+                                style={{
+                                  padding: "0.45rem 0.75rem",
+                                  borderRadius: "0.45rem",
+                                  backgroundColor: "#F1F5F9",
+                                  color: oystaTheme.colors.navy[900],
+                                  border: "1px solid #CBD5E1",
+                                  fontSize: "0.82rem",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => void handleDeleteUser(u.id, u.username)}
                                 style={{
                                   padding: "0.45rem 0.75rem",
@@ -533,6 +628,64 @@ export default function AdminUsersPage() {
                             </span>
                           )}
                         </div>
+                        {editingUserId === u.id && (
+                          <div
+                            style={{
+                              width: "100%",
+                              marginTop: "0.5rem",
+                              paddingTop: "0.75rem",
+                              borderTop: "1px solid #E2E8F0",
+                              display: "grid",
+                              gap: "0.75rem",
+                            }}
+                          >
+                            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.65rem" }}>
+                              <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.8rem", fontWeight: 600 }}>
+                                <span>Full Name</span>
+                                <input value={editFullName} onChange={(e) => setEditFullName(e.target.value)} style={{ padding: "0.45rem 0.55rem" }} />
+                              </label>
+                              <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.8rem", fontWeight: 600 }}>
+                                <span>Phone (SMS)</span>
+                                <input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="e.g. 0241234567" style={{ padding: "0.45rem 0.55rem" }} />
+                              </label>
+                              <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.8rem", fontWeight: 600 }}>
+                                <span>Email</span>
+                                <input value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="Optional" style={{ padding: "0.45rem 0.55rem" }} />
+                              </label>
+                              <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.8rem", fontWeight: 600 }}>
+                                <span>New Tablet PIN (Optional)</span>
+                                <input type="password" inputMode="numeric" value={editPin} onChange={(e) => setEditPin(e.target.value)} placeholder="Leave blank to keep" style={{ padding: "0.45rem 0.55rem" }} />
+                              </label>
+                            </div>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
+                              <label style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontSize: "0.82rem", fontWeight: 600 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={editResetPassword}
+                                  onChange={(e) => setEditResetPassword(e.target.checked)}
+                                  style={{ width: "auto" }}
+                                />
+                                <span>Reset &amp; SMS new temporary password (forces change on login)</span>
+                              </label>
+                              <div style={{ display: "flex", gap: "0.5rem" }}>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingUserId(null)}
+                                  style={{ padding: "0.45rem 0.85rem", borderRadius: "0.45rem", backgroundColor: "#E2E8F0", color: oystaTheme.colors.navy[900], border: "none", fontWeight: 600, cursor: "pointer" }}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveUserEdit(u.id, u.username)}
+                                  style={{ padding: "0.45rem 0.95rem", borderRadius: "0.45rem", backgroundColor: oystaTheme.colors.navy[900], color: "#FFFFFF", border: "none", fontWeight: 700, cursor: "pointer" }}
+                                >
+                                  Save Changes
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

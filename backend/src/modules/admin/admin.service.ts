@@ -3,8 +3,17 @@ import { ErrorCode } from "@oysta/shared";
 import type { PrismaClient } from "@prisma/client";
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
+import { sendSmsViaMnotify } from "../alerts/sms.service.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
 import { hashSecret } from "../auth/auth.service.js";
+
+function generateTemporaryPassword(): string {
+  const digits = crypto.randomInt(1000, 9999);
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const c1 = chars[crypto.randomInt(0, chars.length)];
+  const c2 = chars[crypto.randomInt(0, chars.length)];
+  return `Oysta!${c1}${c2}${digits}`;
+}
 
 export async function listRolesWithPermissions(db: PrismaClient = prisma) {
   return db.role.findMany({
@@ -21,7 +30,9 @@ export async function listUsersWithScopes(db: PrismaClient = prisma) {
       id: true,
       username: true,
       email: true,
+      phone: true,
       fullName: true,
+      mustChangePassword: true,
       twoFactorEnabled: true,
       isActive: true,
       createdAt: true,
@@ -36,9 +47,11 @@ export async function createManagedUser(
   input: {
     username: string;
     email?: string;
+    phone?: string;
     fullName: string;
     password?: string;
     pin?: string;
+    sendSms?: boolean;
     roleIds: string[];
     outletScopes?: Array<{ outletId?: string; locationId?: string }>;
   },
@@ -47,10 +60,12 @@ export async function createManagedUser(
 ) {
   const normalizedUsername = input.username.trim().toLowerCase();
   const normalizedEmail = input.email?.trim().toLowerCase() ?? null;
-  const passwordHash = input.password ? await hashSecret(input.password) : null;
+  const normalizedPhone = input.phone?.trim() || null;
+  const plainPassword = input.password?.trim() || generateTemporaryPassword();
+  const passwordHash = await hashSecret(plainPassword);
   const pinHash = input.pin ? await hashSecret(input.pin) : null;
 
-  return db.$transaction(async (tx) => {
+  const createdUser = await db.$transaction(async (tx) => {
     const existing = await tx.user.findUnique({
       where: { username: normalizedUsername },
     });
@@ -68,9 +83,11 @@ export async function createManagedUser(
         where: { id: existing.id },
         data: {
           email: normalizedEmail,
+          phone: normalizedPhone,
           fullName: input.fullName.trim(),
           passwordHash,
           pinHash,
+          mustChangePassword: true,
           isActive: true,
           roles: { create: input.roleIds.map((roleId) => ({ roleId })) },
           outletScopes: {
@@ -105,9 +122,11 @@ export async function createManagedUser(
         id: userId,
         username: normalizedUsername,
         email: normalizedEmail,
+        phone: normalizedPhone,
         fullName: input.fullName.trim(),
         passwordHash,
         pinHash,
+        mustChangePassword: true,
         createdById: actorId,
         roles: {
           create: input.roleIds.map((roleId) => ({ roleId })),
@@ -125,7 +144,9 @@ export async function createManagedUser(
         id: true,
         username: true,
         email: true,
+        phone: true,
         fullName: true,
+        mustChangePassword: true,
         isActive: true,
       },
     });
@@ -136,13 +157,28 @@ export async function createManagedUser(
         action: "USER_CREATED",
         entityType: "User",
         entityId: user.id,
-        afterJson: { username: user.username, roleIds: input.roleIds },
+        afterJson: { username: user.username, roleIds: input.roleIds, phone: normalizedPhone },
       },
       tx,
     );
 
     return user;
   });
+
+  let smsStatus: { sent: boolean; recipient?: string; error?: string } = {
+    sent: false,
+    error: "No phone number provided",
+  };
+  if (normalizedPhone && input.sendSms !== false) {
+    const smsText = `Welcome to OYSTA-Marida! Username: ${createdUser.username} | Temp Password: ${plainPassword}. Sign in and change your password immediately.`;
+    smsStatus = await sendSmsViaMnotify(normalizedPhone, smsText);
+  }
+
+  return {
+    user: createdUser,
+    temporaryPassword: plainPassword,
+    smsStatus,
+  };
 }
 
 export async function assignUserRolesAndScopes(
@@ -364,4 +400,81 @@ export async function deleteManagedLocation(
     );
     return updated;
   });
+}
+
+export async function updateManagedUser(
+  targetUserId: string,
+  input: {
+    fullName?: string;
+    email?: string | null;
+    phone?: string | null;
+    pin?: string;
+    resetPassword?: boolean;
+  },
+  actorId: string,
+  db: PrismaClient = prisma,
+) {
+  const pinHash = input.pin ? await hashSecret(input.pin) : undefined;
+  const tempPassword = input.resetPassword ? generateTemporaryPassword() : undefined;
+  const passwordHash = tempPassword ? await hashSecret(tempPassword) : undefined;
+
+  const updated = await db.$transaction(async (tx) => {
+    const existing = await tx.user.findUnique({ where: { id: targetUserId } });
+    if (!existing || !existing.isActive) {
+      throw new AppError(404, ErrorCode.NOT_FOUND, "User not found");
+    }
+
+    const user = await tx.user.update({
+      where: { id: targetUserId },
+      data: {
+        ...(input.fullName !== undefined ? { fullName: input.fullName.trim() } : {}),
+        ...(input.email !== undefined ? { email: input.email ? input.email.trim().toLowerCase() : null } : {}),
+        ...(input.phone !== undefined ? { phone: input.phone ? input.phone.trim() : null } : {}),
+        ...(pinHash !== undefined ? { pinHash } : {}),
+        ...(passwordHash !== undefined ? { passwordHash, mustChangePassword: true } : {}),
+      },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        phone: true,
+        fullName: true,
+        mustChangePassword: true,
+        isActive: true,
+      },
+    });
+
+    await recordAuditEvent(
+      {
+        actorId,
+        action: "USER_UPDATED",
+        entityType: "User",
+        entityId: targetUserId,
+        beforeJson: { fullName: existing.fullName, email: existing.email, phone: existing.phone },
+        afterJson: {
+          fullName: user.fullName,
+          email: user.email,
+          phone: user.phone,
+          pinUpdated: Boolean(pinHash),
+          passwordReset: Boolean(tempPassword),
+        },
+        reason: "User information updated by Super Admin",
+      },
+      tx,
+    );
+
+    return user;
+  });
+
+  let smsStatus: { sent: boolean; recipient?: string; error?: string } | undefined;
+  if (tempPassword && updated.phone) {
+    const smsText = `OYSTA-Marida password reset for ${updated.username} | Temp Password: ${tempPassword}. Sign in and change your password immediately.`;
+    smsStatus = await sendSmsViaMnotify(updated.phone, smsText);
+  }
+
+  return {
+    user: updated,
+    ...(tempPassword ? { temporaryPassword: tempPassword } : {}),
+    ...(smsStatus ? { smsStatus } : {}),
+  };
 }

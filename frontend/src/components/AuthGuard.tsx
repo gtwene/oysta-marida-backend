@@ -52,6 +52,10 @@ export function AuthGuard({
           cachedUser.roles.includes("ADMIN") ||
           cachedUser.permissions.includes("*") ||
           cachedUser.permissions.includes(requiredPermission);
+        if (cachedUser.mustChangePassword && pathname !== "/change-password") {
+          router.replace("/change-password");
+          return;
+        }
         if (hasRole && hasPerm) {
           setUser(cachedUser);
           setStatus("authorized");
@@ -77,6 +81,11 @@ export function AuthGuard({
         if (!active) return;
         saveAuthSession(token, data.user);
         setUser(data.user);
+
+        if (data.user.mustChangePassword && pathname !== "/change-password") {
+          router.replace("/change-password");
+          return;
+        }
 
         if (
           requiredRoles &&

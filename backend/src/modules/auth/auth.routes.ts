@@ -5,6 +5,7 @@ import { recordAuditEvent } from "../audit/audit.service.js";
 import { authenticate, type AuthenticatedRequest } from "./auth.middleware.js";
 import {
   buildAuthContext,
+  changeUserPassword,
   loginWithPassword,
   signAccessToken,
   signRefreshToken,
@@ -99,4 +100,24 @@ authRouter.post("/logout", authenticate, async (req: AuthenticatedRequest, res: 
 
 authRouter.get("/me", authenticate, (req: AuthenticatedRequest, res: Response) => {
   res.json({ user: req.auth });
+});
+
+authRouter.post("/change-password", authenticate, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const body = z
+      .object({
+        currentPassword: z.string().min(1),
+        newPassword: z.string().min(8),
+      })
+      .parse(req.body);
+
+    const result = await changeUserPassword(req.auth!.userId, body, {
+      ipAddress: req.ip,
+      requestId: res.locals.requestId as string | undefined,
+    });
+    setRefreshCookie(res, result.refreshToken);
+    res.json({ accessToken: result.accessToken, user: result.user });
+  } catch (err) {
+    next(err);
+  }
 });

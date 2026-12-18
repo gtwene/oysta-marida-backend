@@ -15,6 +15,8 @@ const envSchema = z.object({
   JWT_REFRESH_TTL: z.string().default("7d"),
   STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
   STORAGE_LOCAL_DIR: z.string().default("./storage"),
+  MNOTIFY_API_KEY: z.string().optional(),
+  MNOTIFY_SENDER_ID: z.string().default("OYSTAMARIDA"),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

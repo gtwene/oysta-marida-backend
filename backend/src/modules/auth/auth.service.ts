@@ -16,6 +16,7 @@ export interface AuthContext {
   outletIds: string[];
   locationIds: string[];
   hasGlobalScope: boolean;
+  mustChangePassword?: boolean;
   deviceId?: string;
 }
 
@@ -118,6 +119,7 @@ export async function buildAuthContext(
     outletIds,
     locationIds,
     hasGlobalScope,
+    mustChangePassword: user.mustChangePassword,
     deviceId,
   };
 }
@@ -268,5 +270,52 @@ export async function switchUserByPin(
     db,
   );
 
+  return { accessToken, refreshToken, user: ctx };
+}
+
+export async function changeUserPassword(
+  userId: string,
+  input: { currentPassword: string; newPassword: string },
+  meta: { ipAddress?: string; requestId?: string },
+  db: PrismaClient = prisma,
+) {
+  if (input.newPassword.length < 8) {
+    throw new AppError(400, ErrorCode.VALIDATION_ERROR, "New password must be at least 8 characters");
+  }
+  if (input.newPassword === input.currentPassword) {
+    throw new AppError(400, ErrorCode.VALIDATION_ERROR, "New password must be different from temporary password");
+  }
+
+  const user = await db.user.findUnique({ where: { id: userId } });
+  if (!user || !user.isActive || !user.passwordHash) {
+    throw new AppError(401, ErrorCode.UNAUTHORIZED, "Account not found or inactive");
+  }
+
+  const valid = await verifySecret(user.passwordHash, input.currentPassword);
+  if (!valid) {
+    throw new AppError(401, ErrorCode.UNAUTHORIZED, "Current / temporary password is incorrect");
+  }
+
+  const newHash = await hashSecret(input.newPassword);
+  await db.user.update({
+    where: { id: user.id },
+    data: { passwordHash: newHash, mustChangePassword: false },
+  });
+
+  await recordAuditEvent(
+    {
+      actorId: user.id,
+      action: "PASSWORD_CHANGED",
+      entityType: "User",
+      entityId: user.id,
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+    },
+    db,
+  );
+
+  const ctx = await buildAuthContext(user.id, undefined, db);
+  const accessToken = signAccessToken(ctx);
+  const refreshToken = signRefreshToken(user.id);
   return { accessToken, refreshToken, user: ctx };
 }

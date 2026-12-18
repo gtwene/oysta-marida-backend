@@ -36,7 +36,9 @@ export default function LoginPage() {
         return;
       }
       saveAuthSession(data.accessToken, data.user);
-      if (data.user.roles.includes("ADMIN")) {
+      if (data.user.mustChangePassword) {
+        router.push("/change-password");
+      } else if (data.user.roles.includes("ADMIN")) {
         router.push("/admin/users");
       } else if (
         data.user.permissions.includes("*") ||

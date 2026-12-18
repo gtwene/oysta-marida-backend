@@ -10,6 +10,7 @@ import {
   listAllLocationsAndOutlets,
   listRolesWithPermissions,
   listUsersWithScopes,
+  updateManagedUser,
 } from "./admin.service.js";
 
 export const adminRouter: Router = Router();
@@ -40,9 +41,11 @@ adminRouter.post("/users", async (req: AuthenticatedRequest, res: Response, next
       .object({
         username: z.string().min(3),
         email: z.string().email().optional(),
+        phone: z.string().min(9).optional(),
         fullName: z.string().min(2),
         password: z.string().min(8).optional(),
         pin: z.string().min(4).max(12).optional(),
+        sendSms: z.boolean().optional(),
         roleIds: z.array(z.string().uuid()).min(1),
         outletScopes: z
           .array(
@@ -55,8 +58,8 @@ adminRouter.post("/users", async (req: AuthenticatedRequest, res: Response, next
       })
       .parse(req.body);
 
-    const user = await createManagedUser(body, req.auth!.userId);
-    res.status(201).json({ user });
+    const result = await createManagedUser(body, req.auth!.userId);
+    res.status(201).json(result);
   } catch (err) {
     next(err);
   }
@@ -87,6 +90,27 @@ adminRouter.patch(
         req.auth!.userId,
       );
       res.json({ user });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+adminRouter.patch(
+  "/users/:id",
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const body = z
+        .object({
+          fullName: z.string().min(2).optional(),
+          email: z.string().email().nullable().optional(),
+          phone: z.string().min(9).nullable().optional(),
+          pin: z.string().min(4).max(12).optional(),
+          resetPassword: z.boolean().optional(),
+        })
+        .parse(req.body);
+      const result = await updateManagedUser(String(req.params.id), body, req.auth!.userId);
+      res.json(result);
     } catch (err) {
       next(err);
     }

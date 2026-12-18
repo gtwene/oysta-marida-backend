@@ -7,6 +7,7 @@ export interface ClientAuthUser {
   outletIds: string[];
   locationIds: string[];
   hasGlobalScope: boolean;
+  mustChangePassword?: boolean;
 }
 
 const TOKEN_KEY = "oysta_access_token";
