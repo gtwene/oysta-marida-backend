@@ -82,6 +82,10 @@ export default function AdminUsersPage() {
   const [editEmail, setEditEmail] = useState("");
   const [editPin, setEditPin] = useState("");
   const [editResetPassword, setEditResetPassword] = useState(false);
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [savingUserId, setSavingUserId] = useState<string | null>(null);
+  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
+  const [creatingLocation, setCreatingLocation] = useState(false);
 
   async function loadData() {
     const token = getStoredToken();
@@ -140,54 +144,61 @@ export default function AdminUsersPage() {
       return;
     }
 
-    const locObj = locations.find((l) => l.id === selectedLocationId);
-    const res = await fetch(`${getApiUrl()}/api/v1/admin/users`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        username: resolvedUsername,
-        fullName,
-        ...(phone.trim() ? { phone: phone.trim(), sendSms: true } : {}),
-        ...(password ? { password } : {}),
-        ...(pin ? { pin } : {}),
-        roleIds: [selectedRoleId],
-        ...(selectedLocationId
-          ? {
-              outletScopes: [
-                {
-                  locationId: selectedLocationId,
-                  ...(locObj?.outletId ? { outletId: locObj.outletId } : {}),
-                },
-              ],
-            }
-          : {}),
-      }),
-    });
+    setCreatingUser(true);
+    try {
+      const locObj = locations.find((l) => l.id === selectedLocationId);
+      const res = await fetch(`${getApiUrl()}/api/v1/admin/users`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          username: resolvedUsername,
+          fullName,
+          ...(phone.trim() ? { phone: phone.trim(), sendSms: true } : {}),
+          ...(password ? { password } : {}),
+          ...(pin ? { pin } : {}),
+          roleIds: [selectedRoleId],
+          ...(selectedLocationId
+            ? {
+                outletScopes: [
+                  {
+                    locationId: selectedLocationId,
+                    ...(locObj?.outletId ? { outletId: locObj.outletId } : {}),
+                  },
+                ],
+              }
+            : {}),
+        }),
+      });
 
-    const data = (await res.json()) as {
-      user?: UserDto;
-      temporaryPassword?: string;
-      smsStatus?: { sent: boolean; recipient?: string; error?: string };
-      error?: { message: string };
-    };
-    if (!res.ok) {
-      setError(data.error?.message ?? "Failed to create user");
-      return;
+      const data = (await res.json()) as {
+        user?: UserDto;
+        temporaryPassword?: string;
+        smsStatus?: { sent: boolean; recipient?: string; error?: string };
+        error?: { message: string };
+      };
+      if (!res.ok) {
+        setError(data.error?.message ?? "Failed to create user");
+        return;
+      }
+
+      const smsNote = data.smsStatus?.sent
+        ? `SMS sent to ${data.smsStatus.recipient} with temporary password.`
+        : `Temp password: ${data.temporaryPassword ?? "(set)"} (${data.smsStatus?.error ?? "no SMS sent"})`;
+      setMessage(`Created user "${data.user?.username}". ${smsNote}`);
+      setUsername("");
+      setFullName("");
+      setPhone("");
+      setPassword("");
+      setPin("");
+      await loadData();
+    } catch {
+      setError("Network error while creating user.");
+    } finally {
+      setCreatingUser(false);
     }
-
-    const smsNote = data.smsStatus?.sent
-      ? `SMS sent to ${data.smsStatus.recipient} with temporary password.`
-      : `Temp password: ${data.temporaryPassword ?? "(set)"} (${data.smsStatus?.error ?? "no SMS sent"})`;
-    setMessage(`Created user "${data.user?.username}". ${smsNote}`);
-    setUsername("");
-    setFullName("");
-    setPhone("");
-    setPassword("");
-    setPin("");
-    await loadData();
   }
 
   function startEditUser(u: UserDto) {
@@ -205,38 +216,45 @@ export default function AdminUsersPage() {
     const token = getStoredToken();
     if (!token) return;
 
-    const res = await fetch(`${getApiUrl()}/api/v1/admin/users/${userId}`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        fullName: editFullName,
-        phone: editPhone.trim() || null,
-        email: editEmail.trim() || null,
-        ...(editPin.trim() ? { pin: editPin.trim() } : {}),
-        resetPassword: editResetPassword,
-      }),
-    });
-    const data = (await res.json()) as {
-      temporaryPassword?: string;
-      smsStatus?: { sent: boolean; recipient?: string; error?: string };
-      error?: { message: string };
-    };
-    if (!res.ok) {
-      setError(data.error?.message ?? "Failed to update user");
-      return;
-    }
+    setSavingUserId(userId);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/admin/users/${userId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          fullName: editFullName,
+          phone: editPhone.trim() || null,
+          email: editEmail.trim() || null,
+          ...(editPin.trim() ? { pin: editPin.trim() } : {}),
+          resetPassword: editResetPassword,
+        }),
+      });
+      const data = (await res.json()) as {
+        temporaryPassword?: string;
+        smsStatus?: { sent: boolean; recipient?: string; error?: string };
+        error?: { message: string };
+      };
+      if (!res.ok) {
+        setError(data.error?.message ?? "Failed to update user");
+        return;
+      }
 
-    const extra = data.temporaryPassword
-      ? data.smsStatus?.sent
-        ? ` Temp password sent via SMS to ${data.smsStatus.recipient}.`
-        : ` Temp password: ${data.temporaryPassword} (${data.smsStatus?.error ?? "no SMS"})`
-      : "";
-    setMessage(`Updated user "${uname}".${extra}`);
-    setEditingUserId(null);
-    await loadData();
+      const extra = data.temporaryPassword
+        ? data.smsStatus?.sent
+          ? ` Temp password sent via SMS to ${data.smsStatus.recipient}.`
+          : ` Temp password: ${data.temporaryPassword} (${data.smsStatus?.error ?? "no SMS"})`
+        : "";
+      setMessage(`Updated user "${uname}".${extra}`);
+      setEditingUserId(null);
+      await loadData();
+    } catch {
+      setError("Network error while updating user.");
+    } finally {
+      setSavingUserId(null);
+    }
   }
 
   async function handleDeleteUser(userId: string, uname: string) {
@@ -245,21 +263,28 @@ export default function AdminUsersPage() {
     const token = getStoredToken();
     if (!token) return;
 
-    const res = await fetch(`${getApiUrl()}/api/v1/admin/users/${userId}`, {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ reason: `Deleted by Super Admin` }),
-    });
-    const data = (await res.json()) as { error?: { message: string } };
-    if (!res.ok) {
-      setError(data.error?.message ?? "Failed to delete user");
-      return;
+    setDeletingUserId(userId);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/admin/users/${userId}`, {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ reason: `Deleted by Super Admin` }),
+      });
+      const data = (await res.json()) as { error?: { message: string } };
+      if (!res.ok) {
+        setError(data.error?.message ?? "Failed to delete user");
+        return;
+      }
+      setMessage(`Deleted user "${uname}"`);
+      await loadData();
+    } catch {
+      setError("Network error while deleting user.");
+    } finally {
+      setDeletingUserId(null);
     }
-    setMessage(`Deleted user "${uname}"`);
-    await loadData();
   }
 
   async function handleChangeRole(userId: string, uname: string, newRoleId: string, locationId?: string) {
@@ -299,25 +324,32 @@ export default function AdminUsersPage() {
     const token = getStoredToken();
     if (!token) return;
 
-    const res = await fetch(`${getApiUrl()}/api/v1/admin/locations`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
-        code: locCode,
-        name: locName,
-        locationType: locType,
-        outletId: locOutletId || null,
-      }),
-    });
-    const data = (await res.json()) as { error?: { message: string } };
-    if (!res.ok) {
-      setError(data.error?.message ?? "Failed to create location");
-      return;
+    setCreatingLocation(true);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/admin/locations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          code: locCode,
+          name: locName,
+          locationType: locType,
+          outletId: locOutletId || null,
+        }),
+      });
+      const data = (await res.json()) as { error?: { message: string } };
+      if (!res.ok) {
+        setError(data.error?.message ?? "Failed to create location");
+        return;
+      }
+      setMessage(`Added location "${locName}"`);
+      setLocCode("");
+      setLocName("");
+      await loadData();
+    } catch {
+      setError("Network error while creating location.");
+    } finally {
+      setCreatingLocation(false);
     }
-    setMessage(`Added location "${locName}"`);
-    setLocCode("");
-    setLocName("");
-    await loadData();
   }
 
   async function handleDeleteLocation(id: string, name: string) {
@@ -467,6 +499,7 @@ export default function AdminUsersPage() {
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
                 <button
                   type="submit"
+                  disabled={creatingUser}
                   style={{
                     padding: "0.65rem 1.35rem",
                     borderRadius: "0.55rem",
@@ -474,10 +507,11 @@ export default function AdminUsersPage() {
                     color: "#fff",
                     fontWeight: 700,
                     border: "none",
-                    cursor: "pointer",
+                    cursor: creatingUser ? "wait" : "pointer",
+                    opacity: creatingUser ? 0.65 : 1,
                   }}
                 >
-                  + Create User
+                  {creatingUser ? "Creating User & Sending SMS..." : "+ Create User"}
                 </button>
               </div>
             </form>
@@ -598,6 +632,7 @@ export default function AdminUsersPage() {
                               </button>
                               <button
                                 type="button"
+                                disabled={deletingUserId === u.id}
                                 onClick={() => void handleDeleteUser(u.id, u.username)}
                                 style={{
                                   padding: "0.45rem 0.75rem",
@@ -607,10 +642,11 @@ export default function AdminUsersPage() {
                                   border: "1px solid #FCA5A5",
                                   fontSize: "0.82rem",
                                   fontWeight: 700,
-                                  cursor: "pointer",
+                                  cursor: deletingUserId === u.id ? "wait" : "pointer",
+                                  opacity: deletingUserId === u.id ? 0.6 : 1,
                                 }}
                               >
-                                Delete
+                                {deletingUserId === u.id ? "Deleting..." : "Delete"}
                               </button>
                             </>
                           ) : (
@@ -677,10 +713,20 @@ export default function AdminUsersPage() {
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={savingUserId === u.id}
                                   onClick={() => void handleSaveUserEdit(u.id, u.username)}
-                                  style={{ padding: "0.45rem 0.95rem", borderRadius: "0.45rem", backgroundColor: oystaTheme.colors.navy[900], color: "#FFFFFF", border: "none", fontWeight: 700, cursor: "pointer" }}
+                                  style={{
+                                    padding: "0.45rem 0.95rem",
+                                    borderRadius: "0.45rem",
+                                    backgroundColor: oystaTheme.colors.navy[900],
+                                    color: "#FFFFFF",
+                                    border: "none",
+                                    fontWeight: 700,
+                                    cursor: savingUserId === u.id ? "wait" : "pointer",
+                                    opacity: savingUserId === u.id ? 0.65 : 1,
+                                  }}
                                 >
-                                  Save Changes
+                                  {savingUserId === u.id ? "Saving..." : "Save Changes"}
                                 </button>
                               </div>
                             </div>
@@ -735,6 +781,7 @@ export default function AdminUsersPage() {
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
                 <button
                   type="submit"
+                  disabled={creatingLocation}
                   style={{
                     padding: "0.65rem 1.35rem",
                     borderRadius: "0.55rem",
@@ -742,10 +789,11 @@ export default function AdminUsersPage() {
                     color: "#fff",
                     fontWeight: 700,
                     border: "none",
-                    cursor: "pointer",
+                    cursor: creatingLocation ? "wait" : "pointer",
+                    opacity: creatingLocation ? 0.65 : 1,
                   }}
                 >
-                  + Add Location
+                  {creatingLocation ? "Adding Location..." : "+ Add Location"}
                 </button>
               </div>
             </form>

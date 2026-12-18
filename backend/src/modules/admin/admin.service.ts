@@ -8,11 +8,11 @@ import { recordAuditEvent } from "../audit/audit.service.js";
 import { hashSecret } from "../auth/auth.service.js";
 
 function generateTemporaryPassword(): string {
-  const digits = crypto.randomInt(1000, 9999);
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-  const c1 = chars[crypto.randomInt(0, chars.length)];
-  const c2 = chars[crypto.randomInt(0, chars.length)];
-  return `Oysta!${c1}${c2}${digits}`;
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const l1 = letters[crypto.randomInt(0, letters.length)]!;
+  const l2 = letters[crypto.randomInt(0, letters.length)]!;
+  const digits = crypto.randomInt(1000, 10000);
+  return `${l1}${l2}${digits}`;
 }
 
 export async function listRolesWithPermissions(db: PrismaClient = prisma) {
