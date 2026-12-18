@@ -5,6 +5,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_TIMEZONE: z.string().default("Africa/Accra"),
   DATABASE_URL: z.string().min(1).default("postgresql://oysta:oysta_dev_password@localhost:5432/oysta_platform?schema=public"),
+  PORT: z.coerce.number().int().positive().optional(),
   API_PORT: z.coerce.number().int().positive().default(4000),
   API_HOST: z.string().default("0.0.0.0"),
   CORS_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001"),
