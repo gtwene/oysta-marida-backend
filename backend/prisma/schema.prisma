@@ -1,0 +1,1435 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS (R1a Scope)
+// ============================================================================
+
+enum BaseUnit {
+  G
+  ML
+  PIECE
+}
+
+enum StorageType {
+  DRY
+  CHILLED
+  FROZEN
+  AMBIENT
+}
+
+enum PricingMethod {
+  COST_PLUS
+  PRICE_LED
+  PER_HEAD_QUOTE
+  COST_PER_NIGHT
+}
+
+enum PackagingRule {
+  ALWAYS
+  TAKEAWAY_ONLY
+  PER_PACK
+  NONE
+}
+
+enum LocationType {
+  CENTRAL_STORE
+  UNIT_STORE
+  BAR
+  KITCHEN
+  COLD_ROOM
+  HOUSEKEEPING
+}
+
+enum CountFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+enum PaymentTerms {
+  CASH
+  CREDIT
+  MIXED
+}
+
+enum LedgerEventType {
+  OPENING
+  RECEIPT
+  SUPPLIER_RETURN
+  TRANSFER_OUT
+  TRANSFER_IN
+  ISSUE
+  PRODUCTION_CONSUME
+  PRODUCTION_OUTPUT
+  WASTE
+  COUNT_ADJUSTMENT
+  REVERSAL
+}
+
+enum LotStatus {
+  AVAILABLE
+  QUARANTINED
+  EXPIRED
+  DEPLETED
+}
+
+enum ReceiptStatus {
+  DRAFT
+  POSTED
+  REVERSED
+}
+
+enum TransferType {
+  TRANSFER
+  STORE_ISSUE
+}
+
+enum TransferStatus {
+  DRAFT
+  PENDING_ACK
+  POSTED
+  REJECTED
+}
+
+enum StockCountType {
+  DAILY_CRITICAL
+  SPOT
+  FULL
+}
+
+enum StockCountStatus {
+  OPEN
+  SUBMITTED
+  RECOUNT
+  APPROVED
+  POSTED
+  CLOSED
+}
+
+enum StockoutStatus {
+  OPEN
+  RESOLVED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ImportMode {
+  SAMPLE_SEED
+  PRODUCTION_IMPORT
+  DRY_RUN
+}
+
+enum ImportRunStatus {
+  STAGED
+  COMPLETED
+  FAILED
+}
+
+enum StagingValidationStatus {
+  VALID
+  REVIEW_NEEDED
+  REJECTED
+}
+
+// ============================================================================
+// AUTH, RBAC, APPROVALS & AUDIT
+// ============================================================================
+
+model User {
+  id               String   @id @default(uuid()) @db.Uuid
+  username         String   @unique
+  email            String?  @unique
+  fullName         String
+  passwordHash     String?
+  pinHash          String?
+  twoFactorEnabled Boolean  @default(false)
+  twoFactorMethod  String?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  createdById      String?  @db.Uuid
+
+  roles              UserRole[]
+  outletScopes       UserOutlet[]
+  devices            DeviceRegistration[]
+  auditEvents        AuditEvent[]
+  requestedApprovals ApprovalRequest[] @relation("ApprovalRequester")
+  decidedApprovals   ApprovalRequest[] @relation("ApprovalDecider")
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdById String?  @db.Uuid
+
+  users         UserRole[]
+  permissions   RolePermission[]
+  approvalRules ApprovalRule[]
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdById String?  @db.Uuid
+
+  roles RolePermission[]
+}
+
+model RolePermission {
+  roleId       String   @db.Uuid
+  permissionId String   @db.Uuid
+  createdAt    DateTime @default(now())
+
+  role       Role       @relation(fields: [roleId], references: [id])
+  permission Permission @relation(fields: [permissionId], references: [id])
+
+  @@id([roleId, permissionId])
+}
+
+model UserRole {
+  userId    String   @db.Uuid
+  roleId    String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+  role Role @relation(fields: [roleId], references: [id])
+
+  @@id([userId, roleId])
+}
+
+model UserOutlet {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  outletId    String?  @db.Uuid
+  locationId  String?  @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdById String?  @db.Uuid
+
+  user     User      @relation(fields: [userId], references: [id])
+  outlet   Outlet?   @relation(fields: [outletId], references: [id])
+  location Location? @relation(fields: [locationId], references: [id])
+
+  @@unique([userId, outletId, locationId])
+}
+
+model DeviceRegistration {
+  id           String    @id @default(uuid()) @db.Uuid
+  deviceCode   String    @unique
+  userId       String?   @db.Uuid
+  locationId   String?   @db.Uuid
+  isBlocked    Boolean   @default(false)
+  lastSyncAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  createdById  String?   @db.Uuid
+
+  user     User?     @relation(fields: [userId], references: [id])
+  location Location? @relation(fields: [locationId], references: [id])
+}
+
+model ApprovalRule {
+  id             String   @id @default(uuid()) @db.Uuid
+  entityType     String
+  minAmount      Decimal  @default(0) @db.Decimal(18, 4)
+  maxAmount      Decimal? @db.Decimal(18, 4)
+  variancePct    Decimal? @db.Decimal(5, 2)
+  approverRoleId String   @db.Uuid
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  createdById    String?  @db.Uuid
+
+  approverRole Role @relation(fields: [approverRoleId], references: [id])
+}
+
+model ApprovalRequest {
+  id            String         @id @default(uuid()) @db.Uuid
+  entityType    String
+  entityId      String         @db.Uuid
+  status        ApprovalStatus @default(PENDING)
+  requestedById String         @db.Uuid
+  decidedById   String?        @db.Uuid
+  decidedAt     DateTime?
+  reason        String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  createdById   String?        @db.Uuid
+
+  requestedBy User  @relation("ApprovalRequester", fields: [requestedById], references: [id])
+  decidedBy   User? @relation("ApprovalDecider", fields: [decidedById], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([status])
+}
+
+model AuditEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @db.Uuid
+  deviceId   String?  @db.Uuid
+  action     String
+  entityType String
+  entityId   String?  @db.Uuid
+  beforeJson Json?
+  afterJson  Json?
+  reason     String?
+  requestId  String?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+}
+
+// ============================================================================
+// MASTER DATA & CONVERSIONS
+// ============================================================================
+
+model Outlet {
+  id             String        @id @default(uuid()) @db.Uuid
+  code           String        @unique
+  name           String
+  parentOutletId String?       @db.Uuid
+  pricingMethod  PricingMethod @default(COST_PLUS)
+  targetCostPct  Decimal       @default(55) @db.Decimal(5, 2)
+  minCashMargin  Decimal       @default(0) @db.Decimal(18, 4)
+  packagingRule  PackagingRule @default(NONE)
+  isActive       Boolean       @default(true)
+  isSample       Boolean       @default(false)
+  importRunId    String?       @db.Uuid
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  createdById    String?       @db.Uuid
+
+  parentOutlet      Outlet?            @relation("OutletHierarchy", fields: [parentOutletId], references: [id])
+  childOutlets      Outlet[]           @relation("OutletHierarchy")
+  locations         Location[]
+  userScopes        UserOutlet[]
+  stockoutIncidents StockoutIncident[]
+}
+
+model Location {
+  id                 String       @id @default(uuid()) @db.Uuid
+  code               String       @unique
+  name               String
+  outletId           String?      @db.Uuid
+  locationType       LocationType
+  allowNegativeStock Boolean      @default(false)
+  isActive           Boolean      @default(true)
+  isSample           Boolean      @default(false)
+  importRunId        String?      @db.Uuid
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  createdById        String?      @db.Uuid
+
+  outlet            Outlet?              @relation(fields: [outletId], references: [id])
+  userScopes        UserOutlet[]
+  devices           DeviceRegistration[]
+  policies          ItemLocationPolicy[]
+  ledgerEvents      LedgerEvent[]
+  stockBalances     StockBalance[]
+  stockLots         StockLot[]
+  goodsReceipts     GoodsReceipt[]
+  transfersOut      Transfer[]           @relation("TransferSource")
+  transfersIn       Transfer[]           @relation("TransferDestination")
+  stockCounts       StockCount[]
+  stockoutIncidents StockoutIncident[]
+}
+
+model Item {
+  id            String      @id @default(uuid()) @db.Uuid
+  code          String      @unique
+  name          String
+  specification String?
+  category      String
+  baseUnit      BaseUnit
+  storageType   StorageType @default(DRY)
+  shelfLifeDays Int?
+  isPerishable  Boolean     @default(false)
+  trackLots     Boolean     @default(false)
+  isCritical    Boolean     @default(false)
+  densityGPerMl Decimal?    @db.Decimal(10, 6)
+  isActive      Boolean     @default(true)
+  isSample      Boolean     @default(false)
+  importRunId   String?     @db.Uuid
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  createdById   String?     @db.Uuid
+
+  packConversions   PackConversion[]
+  locationPolicies  ItemLocationPolicy[]
+  supplierItems     SupplierItem[]
+  ledgerEvents      LedgerEvent[]
+  stockBalances     StockBalance[]
+  stockLots         StockLot[]
+  receiptLines      GoodsReceiptLine[]
+  transferLines     TransferLine[]
+  countLines        StockCountLine[]
+  stockoutIncidents StockoutIncident[]
+
+  @@index([category])
+  @@index([updatedAt])
+}
+
+model PackConversion {
+  id                String   @id @default(uuid()) @db.Uuid
+  itemId            String   @db.Uuid
+  packName          String
+  baseUnitsPerPack  Decimal  @db.Decimal(18, 6)
+  isDefaultPurchase Boolean  @default(false)
+  isActive          Boolean  @default(true)
+  isSample          Boolean  @default(false)
+  importRunId       String?  @db.Uuid
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  createdById       String?  @db.Uuid
+
+  item          Item               @relation(fields: [itemId], references: [id])
+  supplierItems SupplierItem[]
+  ledgerEvents  LedgerEvent[]
+  receiptLines  GoodsReceiptLine[]
+  transferLines TransferLine[]
+
+  @@unique([itemId, packName])
+}
+
+model ItemLocationPolicy {
+  id             String         @id @default(uuid()) @db.Uuid
+  itemId         String         @db.Uuid
+  locationId     String         @db.Uuid
+  reorderLevel   Decimal        @default(0) @db.Decimal(18, 6)
+  maxLevel       Decimal        @default(0) @db.Decimal(18, 6)
+  leadTimeDays   Int            @default(1)
+  safetyStock    Decimal        @default(0) @db.Decimal(18, 6)
+  countFrequency CountFrequency @default(WEEKLY)
+  isCritical     Boolean        @default(false)
+  isSample       Boolean        @default(false)
+  importRunId    String?        @db.Uuid
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  createdById    String?        @db.Uuid
+
+  item     Item     @relation(fields: [itemId], references: [id])
+  location Location @relation(fields: [locationId], references: [id])
+
+  @@unique([itemId, locationId])
+}
+
+model Supplier {
+  id           String       @id @default(uuid()) @db.Uuid
+  code         String       @unique
+  name         String
+  contactName  String?
+  phone        String?
+  momoNumber   String?
+  paymentTerms PaymentTerms @default(CASH)
+  creditDays   Int          @default(0)
+  isActive     Boolean      @default(true)
+  isSample     Boolean      @default(false)
+  importRunId  String?      @db.Uuid
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  createdById  String?      @db.Uuid
+
+  supplierItems SupplierItem[]
+  goodsReceipts GoodsReceipt[]
+}
+
+model SupplierItem {
+  id               String   @id @default(uuid()) @db.Uuid
+  supplierId       String   @db.Uuid
+  itemId           String   @db.Uuid
+  packConversionId String   @db.Uuid
+  supplierSku      String?
+  lastQuotedPrice  Decimal? @db.Decimal(18, 4)
+  leadTimeDays     Int      @default(1)
+  minOrderQty      Decimal  @default(1) @db.Decimal(18, 6)
+  isPreferred      Boolean  @default(false)
+  isActive         Boolean  @default(true)
+  isSample         Boolean  @default(false)
+  importRunId      String?  @db.Uuid
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  createdById      String?  @db.Uuid
+
+  supplier       Supplier       @relation(fields: [supplierId], references: [id])
+  item           Item           @relation(fields: [itemId], references: [id])
+  packConversion PackConversion @relation(fields: [packConversionId], references: [id])
+
+  @@unique([supplierId, itemId, packConversionId])
+}
+
+// ============================================================================
+// IMMUTABLE STOCK LEDGER & BALANCES
+// ============================================================================
+
+model StockLot {
+  id           String    @id @default(uuid()) @db.Uuid
+  itemId       String    @db.Uuid
+  locationId   String    @db.Uuid
+  lotNumber    String
+  expiryDate   DateTime? @db.Date
+  status       LotStatus @default(AVAILABLE)
+  remainingQty Decimal   @default(0) @db.Decimal(18, 6)
+  isSample     Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  createdById  String?   @db.Uuid
+
+  item         Item          @relation(fields: [itemId], references: [id])
+  location     Location      @relation(fields: [locationId], references: [id])
+  ledgerEvents LedgerEvent[]
+
+  @@unique([itemId, locationId, lotNumber])
+  @@index([expiryDate])
+}
+
+model LedgerEvent {
+  id               String          @id @default(uuid()) @db.Uuid
+  requestId        String
+  businessDate     DateTime        @db.Date
+  postedAt         DateTime        @default(now())
+  eventType        LedgerEventType
+  itemId           String          @db.Uuid
+  locationId       String          @db.Uuid
+  lotId            String?         @db.Uuid
+  baseQtyDelta     Decimal         @db.Decimal(18, 6)
+  unitCost         Decimal         @db.Decimal(18, 8)
+  totalCost        Decimal         @db.Decimal(18, 4)
+  packConversionId String?         @db.Uuid
+  inputQty         Decimal?        @db.Decimal(18, 6)
+  inputUnit        String?
+  refType          String
+  refId            String          @db.Uuid
+  linkedEventId    String?         @db.Uuid
+  reversalOfId     String?         @db.Uuid
+  reason           String?
+  postedById       String          @db.Uuid
+  isSample         Boolean         @default(false)
+  importRunId      String?         @db.Uuid
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  createdById      String?         @db.Uuid
+
+  item           Item            @relation(fields: [itemId], references: [id])
+  location       Location        @relation(fields: [locationId], references: [id])
+  lot            StockLot?       @relation(fields: [lotId], references: [id])
+  packConversion PackConversion? @relation(fields: [packConversionId], references: [id])
+
+  @@index([itemId, locationId, businessDate])
+  @@index([refType, refId])
+  @@index([requestId])
+}
+
+model StockBalance {
+  id          String   @id @default(uuid()) @db.Uuid
+  itemId      String   @db.Uuid
+  locationId  String   @db.Uuid
+  bookQty     Decimal  @default(0) @db.Decimal(18, 6)
+  usableQty   Decimal  @default(0) @db.Decimal(18, 6)
+  reservedQty Decimal  @default(0) @db.Decimal(18, 6)
+  avgUnitCost Decimal  @default(0) @db.Decimal(18, 8)
+  lastEventAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdById String?  @db.Uuid
+
+  item     Item     @relation(fields: [itemId], references: [id])
+  location Location @relation(fields: [locationId], references: [id])
+
+  @@unique([itemId, locationId])
+}
+
+model IdempotencyRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  requestId      String   @unique
+  endpoint       String
+  payloadHash    String
+  responseStatus Int
+  responseBody   Json
+  createdAt      DateTime @default(now())
+  expiresAt      DateTime
+}
+
+// ============================================================================
+// R1a OPERATIONS: RECEIVING, TRANSFERS, COUNTS, STOCKOUTS
+// ============================================================================
+
+model GoodsReceipt {
+  id              String        @id @default(uuid()) @db.Uuid
+  receiptNumber   String        @unique
+  requestId       String        @unique
+  businessDate    DateTime      @db.Date
+  locationId      String        @db.Uuid
+  supplierId      String?       @db.Uuid
+  purchaseOrderId String?       @db.Uuid
+  deliveryNoteRef String?
+  isEmergency     Boolean       @default(false)
+  status          ReceiptStatus @default(DRAFT)
+  flags           Json?
+  photoUrls       Json?
+  receivedById    String        @db.Uuid
+  postedAt        DateTime?
+  isSample        Boolean       @default(false)
+  importRunId     String?       @db.Uuid
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  createdById     String?       @db.Uuid
+
+  location Location           @relation(fields: [locationId], references: [id])
+  supplier Supplier?          @relation(fields: [supplierId], references: [id])
+  lines    GoodsReceiptLine[]
+}
+
+model GoodsReceiptLine {
+  id               String    @id @default(uuid()) @db.Uuid
+  goodsReceiptId   String    @db.Uuid
+  itemId           String    @db.Uuid
+  packConversionId String?   @db.Uuid
+  orderedQty       Decimal?  @db.Decimal(18, 6)
+  acceptedQty      Decimal   @db.Decimal(18, 6)
+  rejectedQty      Decimal   @default(0) @db.Decimal(18, 6)
+  unitCost         Decimal   @db.Decimal(18, 8)
+  lotNumber        String?
+  expiryDate       DateTime? @db.Date
+  rejectReason     String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  createdById      String?   @db.Uuid
+
+  goodsReceipt   GoodsReceipt    @relation(fields: [goodsReceiptId], references: [id])
+  item           Item            @relation(fields: [itemId], references: [id])
+  packConversion PackConversion? @relation(fields: [packConversionId], references: [id])
+}
+
+model Transfer {
+  id                    String         @id @default(uuid()) @db.Uuid
+  transferNumber        String         @unique
+  requestId             String         @unique
+  businessDate          DateTime       @db.Date
+  sourceLocationId      String         @db.Uuid
+  destinationLocationId String         @db.Uuid
+  transferType          TransferType   @default(TRANSFER)
+  status                TransferStatus @default(DRAFT)
+  reason                String?
+  requestedById         String         @db.Uuid
+  postedById            String?        @db.Uuid
+  postedAt              DateTime?
+  isSample              Boolean        @default(false)
+  importRunId           String?        @db.Uuid
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+  createdById           String?        @db.Uuid
+
+  sourceLocation      Location       @relation("TransferSource", fields: [sourceLocationId], references: [id])
+  destinationLocation Location       @relation("TransferDestination", fields: [destinationLocationId], references: [id])
+  lines               TransferLine[]
+}
+
+model TransferLine {
+  id               String   @id @default(uuid()) @db.Uuid
+  transferId       String   @db.Uuid
+  itemId           String   @db.Uuid
+  packConversionId String?  @db.Uuid
+  inputQty         Decimal  @db.Decimal(18, 6)
+  baseQty          Decimal  @db.Decimal(18, 6)
+  unitCost         Decimal  @default(0) @db.Decimal(18, 8)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  createdById      String?  @db.Uuid
+
+  transfer       Transfer        @relation(fields: [transferId], references: [id])
+  item           Item            @relation(fields: [itemId], references: [id])
+  packConversion PackConversion? @relation(fields: [packConversionId], references: [id])
+}
+
+model StockCount {
+  id           String           @id @default(uuid()) @db.Uuid
+  countNumber  String           @unique
+  locationId   String           @db.Uuid
+  countType    StockCountType   @default(DAILY_CRITICAL)
+  cutoffAt     DateTime
+  status       StockCountStatus @default(OPEN)
+  startedById  String           @db.Uuid
+  approvedById String?          @db.Uuid
+  isSample     Boolean          @default(false)
+  importRunId  String?          @db.Uuid
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  createdById  String?          @db.Uuid
+
+  location Location         @relation(fields: [locationId], references: [id])
+  lines    StockCountLine[]
+}
+
+model StockCountLine {
+  id              String   @id @default(uuid()) @db.Uuid
+  stockCountId    String   @db.Uuid
+  itemId          String   @db.Uuid
+  fullPacks       Int      @default(0)
+  looseQty        Decimal  @default(0) @db.Decimal(18, 6)
+  countedBaseQty  Decimal? @db.Decimal(18, 6)
+  expectedBaseQty Decimal? @db.Decimal(18, 6)
+  varianceQty     Decimal? @db.Decimal(18, 6)
+  varianceValue   Decimal? @db.Decimal(18, 4)
+  causeReason     String?
+  recountRequired Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  createdById     String?  @db.Uuid
+
+  stockCount StockCount @relation(fields: [stockCountId], references: [id])
+  item       Item       @relation(fields: [itemId], references: [id])
+
+  @@unique([stockCountId, itemId])
+}
+
+model StockoutIncident {
+  id                   String         @id @default(uuid()) @db.Uuid
+  requestId            String         @unique
+  outletId             String         @db.Uuid
+  locationId           String?        @db.Uuid
+  itemId               String?        @db.Uuid
+  productName          String
+  startedAt            DateTime
+  endedAt              DateTime?
+  estimatedLostUnits   Decimal        @default(0) @db.Decimal(18, 2)
+  estimatedLostRevenue Decimal        @default(0) @db.Decimal(18, 4)
+  reason               String
+  actionTaken          String?
+  ownerId              String?        @db.Uuid
+  status               StockoutStatus @default(OPEN)
+  isSample             Boolean        @default(false)
+  importRunId          String?        @db.Uuid
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+  createdById          String?        @db.Uuid
+
+  outlet   Outlet    @relation(fields: [outletId], references: [id])
+  location Location? @relation(fields: [locationId], references: [id])
+  item     Item?     @relation(fields: [itemId], references: [id])
+}
+
+// ============================================================================
+// IMPORT PIPELINE STAGING
+// ============================================================================
+
+model ImportRun {
+  id           String          @id @default(uuid()) @db.Uuid
+  sourceFile   String
+  fileHash     String
+  mode         ImportMode
+  status       ImportRunStatus @default(STAGED)
+  totalRows    Int             @default(0)
+  acceptedRows Int             @default(0)
+  reviewRows   Int             @default(0)
+  rejectedRows Int             @default(0)
+  startedById  String?         @db.Uuid
+  completedAt  DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  createdById  String?         @db.Uuid
+
+  stagingRows ImportStagingRow[]
+}
+
+model ImportStagingRow {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  importRunId        String                  @db.Uuid
+  sheetName          String
+  rowNumber          Int
+  rawJson            Json
+  validationStatus   StagingValidationStatus
+  errorCodes         String[]
+  resolvedEntityType String?
+  resolvedEntityId   String?                 @db.Uuid
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+  createdById        String?                 @db.Uuid
+
+  importRun ImportRun @relation(fields: [importRunId], references: [id])
+
+  @@index([importRunId, validationStatus])
+}
+
+// ============================================================================
+// R1b: COST & PRICE VERSIONING, RECIPES, PURCHASING, WASTE & AVAILABILITY
+// ============================================================================
+
+enum CostStatus {
+  UNVERIFIED
+  APPROVED
+  SUPERSEDED
+}
+
+enum RecipeType {
+  BATCH
+  DISH
+  BEVERAGE
+}
+
+enum RecipeStatus {
+  DRAFT_SAMPLE
+  DRAFT
+  SUBMITTED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum StockMode {
+  RAW_CONSUMPTION
+  STOCKED_INTERMEDIATE
+  STOCKED_FINISHED
+}
+
+enum ReorderProposalStatus {
+  OPEN
+  CONVERTED
+  DEFERRED
+  CANCELLED
+}
+
+enum RequisitionStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  CONVERTED
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED_PENDING_CLEARANCE
+  RELEASED
+  PART_RECEIVED
+  RECEIVED
+  CLOSED
+  CANCELLED
+}
+
+enum FundingStatus {
+  NOT_REQUIRED
+  REQUESTED
+  APPROVED
+  HELD
+  RELEASED
+  RECONCILED
+}
+
+enum WasteType {
+  PREP_LOSS
+  SPOILAGE
+  BREAKAGE
+  REJECT
+  EXPIRED
+  COMP
+}
+
+model CostVersion {
+  id              String     @id @default(uuid()) @db.Uuid
+  itemId          String     @db.Uuid
+  unitCostPerBase Decimal    @db.Decimal(18, 8)
+  currency        String     @default("GHS")
+  effectiveFrom   DateTime   @db.Date
+  source          String
+  status          CostStatus @default(UNVERIFIED)
+  approvedById    String?    @db.Uuid
+  isSample        Boolean    @default(false)
+  importRunId     String?    @db.Uuid
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  createdById     String?    @db.Uuid
+
+  @@index([itemId, effectiveFrom])
+}
+
+model YieldRecord {
+  id              String   @id @default(uuid()) @db.Uuid
+  itemId          String   @db.Uuid
+  asPurchasedQty  Decimal  @db.Decimal(18, 6)
+  trimLossQty     Decimal  @default(0) @db.Decimal(18, 6)
+  cookingLossQty  Decimal  @default(0) @db.Decimal(18, 6)
+  yieldFraction   Decimal  @db.Decimal(10, 6)
+  effectiveFrom   DateTime @db.Date
+  source          String
+  isSample        Boolean  @default(false)
+  importRunId     String?  @db.Uuid
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  createdById     String?  @db.Uuid
+
+  @@index([itemId, effectiveFrom])
+}
+
+model Product {
+  id          String    @id @default(uuid()) @db.Uuid
+  code        String    @unique
+  outletId    String    @db.Uuid
+  name        String
+  category    String
+  saleUnit    String    @default("portion")
+  stockMode   StockMode @default(RAW_CONSUMPTION)
+  isSellable  Boolean   @default(true)
+  isActive    Boolean   @default(true)
+  isSample    Boolean   @default(false)
+  importRunId String?   @db.Uuid
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  createdById String?   @db.Uuid
+
+  variants ProductVariant[]
+  recipes  Recipe[]
+}
+
+model ProductVariant {
+  id          String   @id @default(uuid()) @db.Uuid
+  productId   String   @db.Uuid
+  code        String   @unique
+  name        String
+  channel     String   @default("ALL")
+  isActive    Boolean  @default(true)
+  isSample    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdById String?  @db.Uuid
+
+  product Product               @relation(fields: [productId], references: [id])
+  prices  ProductPriceVersion[]
+}
+
+model ProductPriceVersion {
+  id            String   @id @default(uuid()) @db.Uuid
+  variantId     String   @db.Uuid
+  grossPrice    Decimal  @db.Decimal(18, 4)
+  netPrice      Decimal  @db.Decimal(18, 4)
+  effectiveFrom DateTime @db.Date
+  isSample      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  createdById   String?  @db.Uuid
+
+  variant ProductVariant @relation(fields: [variantId], references: [id])
+
+  @@index([variantId, effectiveFrom])
+}
+
+model TaxRule {
+  id            String   @id @default(uuid()) @db.Uuid
+  outletId      String   @db.Uuid
+  name          String
+  ratePct       Decimal  @db.Decimal(6, 4)
+  isInclusive   Boolean  @default(true)
+  effectiveFrom DateTime @db.Date
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  createdById   String?  @db.Uuid
+}
+
+model Recipe {
+  id          String     @id @default(uuid()) @db.Uuid
+  code        String     @unique
+  name        String
+  recipeType  RecipeType @default(DISH)
+  productId   String?    @db.Uuid
+  outletId    String?    @db.Uuid
+  isActive    Boolean    @default(true)
+  isSample    Boolean    @default(false)
+  importRunId String?    @db.Uuid
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  createdById String?    @db.Uuid
+
+  product  Product?        @relation(fields: [productId], references: [id])
+  versions RecipeVersion[]
+}
+
+model RecipeVersion {
+  id              String       @id @default(uuid()) @db.Uuid
+  recipeId        String       @db.Uuid
+  versionNumber   Int
+  status          RecipeStatus @default(DRAFT)
+  effectiveFrom   DateTime     @db.Date
+  batchYieldQty   Decimal      @db.Decimal(18, 6)
+  batchYieldUnit  String
+  portionSizeQty  Decimal      @default(1) @db.Decimal(18, 6)
+  saleableUnits   Decimal      @default(1) @db.Decimal(18, 6)
+  notes           String?
+  approvedById    String?      @db.Uuid
+  publishedAt     DateTime?
+  isSample        Boolean      @default(false)
+  importRunId     String?      @db.Uuid
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  createdById     String?      @db.Uuid
+
+  recipe Recipe       @relation(fields: [recipeId], references: [id])
+  lines  RecipeLine[]
+
+  @@unique([recipeId, versionNumber])
+}
+
+model RecipeLine {
+  id                String   @id @default(uuid()) @db.Uuid
+  recipeVersionId   String   @db.Uuid
+  itemId            String?  @db.Uuid
+  subRecipeId       String?  @db.Uuid
+  quantity          Decimal  @db.Decimal(18, 6)
+  unit              String
+  isEdibleQty       Boolean  @default(false)
+  prepYieldFraction Decimal  @default(1) @db.Decimal(10, 6)
+  isPackaging       Boolean  @default(false)
+  isOptionalGarnish Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  createdById       String?  @db.Uuid
+
+  recipeVersion RecipeVersion @relation(fields: [recipeVersionId], references: [id])
+}
+
+model ReorderProposal {
+  id               String                @id @default(uuid()) @db.Uuid
+  proposalNumber   String                @unique
+  itemId           String                @db.Uuid
+  locationId       String                @db.Uuid
+  supplierId       String?               @db.Uuid
+  freeQty          Decimal               @db.Decimal(18, 6)
+  projectedFreeQty Decimal               @db.Decimal(18, 6)
+  recommendedQty   Decimal               @db.Decimal(18, 6)
+  neededByDate     DateTime              @db.Date
+  status           ReorderProposalStatus @default(OPEN)
+  isSample         Boolean               @default(false)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  createdById      String?               @db.Uuid
+}
+
+model PurchaseRequisition {
+  id                String            @id @default(uuid()) @db.Uuid
+  requisitionNumber String            @unique
+  requestId         String            @unique
+  locationId        String            @db.Uuid
+  neededByDate      DateTime          @db.Date
+  status            RequisitionStatus @default(DRAFT)
+  reason            String?
+  requestedById     String            @db.Uuid
+  approvedById      String?           @db.Uuid
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  createdById       String?           @db.Uuid
+
+  lines PurchaseRequisitionLine[]
+}
+
+model PurchaseRequisitionLine {
+  id            String   @id @default(uuid()) @db.Uuid
+  requisitionId String   @db.Uuid
+  itemId        String   @db.Uuid
+  requestedQty  Decimal  @db.Decimal(18, 6)
+  unit          String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  createdById   String?  @db.Uuid
+
+  requisition PurchaseRequisition @relation(fields: [requisitionId], references: [id])
+}
+
+model PurchaseOrder {
+  id             String              @id @default(uuid()) @db.Uuid
+  poNumber       String              @unique
+  requestId      String              @unique
+  supplierId     String              @db.Uuid
+  locationId     String              @db.Uuid
+  paymentTerms   PaymentTerms        @default(CASH)
+  poStatus       PurchaseOrderStatus @default(DRAFT)
+  fundingStatus  FundingStatus       @default(REQUESTED)
+  totalNetAmount Decimal             @default(0) @db.Decimal(18, 4)
+  expectedDate   DateTime?           @db.Date
+  approvedById   String?             @db.Uuid
+  clearedById    String?             @db.Uuid
+  releasedAt     DateTime?
+  isSample       Boolean             @default(false)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  createdById    String?             @db.Uuid
+
+  lines PurchaseOrderLine[]
+}
+
+model PurchaseOrderLine {
+  id               String   @id @default(uuid()) @db.Uuid
+  purchaseOrderId  String   @db.Uuid
+  itemId           String   @db.Uuid
+  packConversionId String?  @db.Uuid
+  orderedQty       Decimal  @db.Decimal(18, 6)
+  receivedQty      Decimal  @default(0) @db.Decimal(18, 6)
+  unitPrice        Decimal  @db.Decimal(18, 4)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  createdById      String?  @db.Uuid
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id])
+}
+
+model WasteEvent {
+  id           String    @id @default(uuid()) @db.Uuid
+  requestId    String    @unique
+  businessDate DateTime  @db.Date
+  locationId   String    @db.Uuid
+  itemId       String    @db.Uuid
+  lotId        String?   @db.Uuid
+  baseQty      Decimal   @db.Decimal(18, 6)
+  wasteType    WasteType
+  reason       String
+  recordedById String    @db.Uuid
+  approvedById String?   @db.Uuid
+  isSample     Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  createdById  String?   @db.Uuid
+}
+
+// ============================================================================
+// R2: PLANNING, RESERVATIONS, PRODUCTION, SALES, RECONCILIATION & MAGAJIA
+// ============================================================================
+
+enum DemandSource {
+  FORECAST
+  CONFIRMED_CATERING
+  EVENT
+  BREAKFAST
+  SPECIAL_ORDER
+}
+
+enum DemandStatus {
+  DRAFT
+  CONFIRMED
+  RESERVED
+  ISSUED
+  FULFILLED
+  CANCELLED
+}
+
+enum SalesAccountingMode {
+  STANDARD
+  PACK_LEVEL
+  COMPONENT_LEVEL
+}
+
+enum SalesReportStatus {
+  DRAFT
+  POSTED
+  LOCKED
+}
+
+enum MenuClass {
+  STAR
+  PLOWHORSE
+  PUZZLE
+  DOG
+}
+
+model DemandLine {
+  id           String       @id @default(uuid()) @db.Uuid
+  businessDate DateTime     @db.Date
+  shift        String       @default("ALL")
+  outletId     String       @db.Uuid
+  productId    String       @db.Uuid
+  plannedQty   Decimal      @db.Decimal(18, 6)
+  source       DemandSource @default(FORECAST)
+  priority     Int          @default(2)
+  status       DemandStatus @default(DRAFT)
+  refType      String?
+  refId        String?      @db.Uuid
+  isSample     Boolean      @default(false)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  createdById  String?      @db.Uuid
+
+  reservations Reservation[]
+}
+
+model Reservation {
+  id           String   @id @default(uuid()) @db.Uuid
+  demandLineId String   @db.Uuid
+  itemId       String   @db.Uuid
+  locationId   String   @db.Uuid
+  reservedQty  Decimal  @db.Decimal(18, 6)
+  fulfilledQty Decimal  @default(0) @db.Decimal(18, 6)
+  status       String   @default("ACTIVE")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  createdById  String?  @db.Uuid
+
+  demandLine DemandLine @relation(fields: [demandLineId], references: [id])
+
+  @@index([itemId, locationId, status])
+}
+
+model ProductionBatch {
+  id              String   @id @default(uuid()) @db.Uuid
+  batchNumber     String   @unique
+  requestId       String   @unique
+  businessDate    DateTime @db.Date
+  locationId      String   @db.Uuid
+  recipeVersionId String   @db.Uuid
+  plannedBatches  Decimal  @db.Decimal(18, 6)
+  actualOutputQty Decimal  @db.Decimal(18, 6)
+  rejectQty       Decimal  @default(0) @db.Decimal(18, 6)
+  leftoverQty     Decimal  @default(0) @db.Decimal(18, 6)
+  recordedById    String   @db.Uuid
+  isSample        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  createdById     String?  @db.Uuid
+}
+
+model SalesReport {
+  id             String              @id @default(uuid()) @db.Uuid
+  requestId      String              @unique
+  outletId       String              @db.Uuid
+  businessDate   DateTime            @db.Date
+  shift          String              @default("ALL")
+  channel        String              @default("ALL")
+  reportRef      String
+  accountingMode SalesAccountingMode @default(STANDARD)
+  reportedTotal  Decimal             @db.Decimal(18, 4)
+  status         SalesReportStatus   @default(DRAFT)
+  submittedById  String              @db.Uuid
+  postedAt       DateTime?
+  isSample       Boolean             @default(false)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  createdById    String?             @db.Uuid
+
+  lines SalesReportLine[]
+
+  @@unique([outletId, businessDate, shift, channel, reportRef])
+}
+
+model SalesReportLine {
+  id               String   @id @default(uuid()) @db.Uuid
+  salesReportId    String   @db.Uuid
+  variantId        String   @db.Uuid
+  quantitySold     Decimal  @db.Decimal(18, 6)
+  discountAmount   Decimal  @default(0) @db.Decimal(18, 4)
+  returnAmount     Decimal  @default(0) @db.Decimal(18, 4)
+  voidAmount       Decimal  @default(0) @db.Decimal(18, 4)
+  compAmount       Decimal  @default(0) @db.Decimal(18, 4)
+  taxAmount        Decimal  @default(0) @db.Decimal(18, 4)
+  netRevenue       Decimal  @db.Decimal(18, 4)
+  recipeVersionId  String?  @db.Uuid
+  frozenUnitCost   Decimal? @db.Decimal(18, 8)
+  frozenTotalCost  Decimal? @db.Decimal(18, 4)
+  isUncosted       Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  createdById      String?  @db.Uuid
+
+  salesReport SalesReport @relation(fields: [salesReportId], references: [id])
+}
+
+model PotRecord {
+  id              String   @id @default(uuid()) @db.Uuid
+  businessDate    DateTime @db.Date
+  outletId        String   @db.Uuid
+  recipeVersionId String   @db.Uuid
+  batchesCooked   Decimal  @db.Decimal(18, 6)
+  expectedPortions Decimal @db.Decimal(18, 6)
+  actualPortions  Decimal  @db.Decimal(18, 6)
+  yieldPct        Decimal  @db.Decimal(6, 2)
+  isFlagged       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  createdById     String?  @db.Uuid
+}
+
+model AlertEvent {
+  id         String    @id @default(uuid()) @db.Uuid
+  alertType  String
+  severity   String    @default("WARNING")
+  outletId   String?   @db.Uuid
+  title      String
+  message    String
+  entityType String?
+  entityId   String?   @db.Uuid
+  isRead     Boolean   @default(false)
+  resolvedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  createdById String?  @db.Uuid
+}
+
+// ============================================================================
+// R3: HOOCH BAR, CORPORATE CATERING, PREMIER CABINS, FINANCE & PERIOD CLOSE
+// ============================================================================
+
+enum CateringStatus {
+  DRAFT
+  CONFIRMED
+  RESERVED
+  FULFILLED
+  POSTED_TO_SALES
+  CANCELLED
+}
+
+enum CabinDriver {
+  PER_ARRIVAL
+  PER_GUEST
+  PER_OCCUPIED_NIGHT
+}
+
+enum InvoiceStatus {
+  PENDING_VALIDATION
+  APPROVED_OUTSTANDING
+  PART_PAID
+  PAID
+  DISPUTED
+  CANCELLED
+}
+
+enum PeriodStatus {
+  OPEN
+  CLOSING
+  CERTIFIED_LOCKED
+}
+
+model HoochPourRule {
+  id             String   @id @default(uuid()) @db.Uuid
+  itemId         String   @db.Uuid
+  productId      String?  @db.Uuid
+  bottleMl       Decimal  @db.Decimal(18, 6)
+  pourMl         Decimal  @db.Decimal(18, 6)
+  expectedLossPct Decimal @default(0) @db.Decimal(5, 2)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  createdById    String?  @db.Uuid
+}
+
+model BarOpenBottle {
+  id           String   @id @default(uuid()) @db.Uuid
+  locationId   String   @db.Uuid
+  itemId       String   @db.Uuid
+  bottleLabel  String
+  measuredMl   Decimal  @db.Decimal(18, 6)
+  measuredAt   DateTime @default(now())
+  measuredById String   @db.Uuid
+  isClosed     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  createdById  String?  @db.Uuid
+}
+
+model CateringOrder {
+  id              String         @id @default(uuid()) @db.Uuid
+  orderNumber     String         @unique
+  clientName      String
+  serviceDate     DateTime       @db.Date
+  confirmedHeads  Int
+  perHeadNetPrice Decimal        @db.Decimal(18, 4)
+  directCost      Decimal        @default(0) @db.Decimal(18, 4)
+  status          CateringStatus @default(DRAFT)
+  salesReportId   String?        @db.Uuid
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  createdById     String?        @db.Uuid
+}
+
+model CabinAmenityPolicy {
+  id             String      @id @default(uuid()) @db.Uuid
+  roomType       String
+  itemId         String      @db.Uuid
+  driver         CabinDriver
+  qtyPerDriver   Decimal     @db.Decimal(18, 6)
+  isActive       Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  createdById    String?     @db.Uuid
+}
+
+model SupplierInvoice {
+  id              String        @id @default(uuid()) @db.Uuid
+  supplierId      String        @db.Uuid
+  invoiceNumber   String
+  purchaseOrderId String?       @db.Uuid
+  invoiceDate     DateTime      @db.Date
+  dueDate         DateTime      @db.Date
+  grossPayable    Decimal       @db.Decimal(18, 4)
+  allocatedPaid   Decimal       @default(0) @db.Decimal(18, 4)
+  appliedCredit   Decimal       @default(0) @db.Decimal(18, 4)
+  status          InvoiceStatus @default(PENDING_VALIDATION)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  createdById     String?       @db.Uuid
+
+  allocations PaymentAllocation[]
+
+  @@unique([supplierId, invoiceNumber])
+}
+
+model SupplierPayment {
+  id          String   @id @default(uuid()) @db.Uuid
+  paymentRef  String   @unique
+  supplierId  String   @db.Uuid
+  paymentDate DateTime @db.Date
+  amount      Decimal  @db.Decimal(18, 4)
+  method      String
+  approvedById String? @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdById String?  @db.Uuid
+
+  allocations PaymentAllocation[]
+}
+
+model PaymentAllocation {
+  id                String   @id @default(uuid()) @db.Uuid
+  supplierPaymentId String   @db.Uuid
+  supplierInvoiceId String   @db.Uuid
+  allocatedAmount   Decimal  @db.Decimal(18, 4)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  createdById       String?  @db.Uuid
+
+  payment SupplierPayment @relation(fields: [supplierPaymentId], references: [id])
+  invoice SupplierInvoice @relation(fields: [supplierInvoiceId], references: [id])
+}
+
+model PeriodClose {
+  id            String       @id @default(uuid()) @db.Uuid
+  outletId      String?      @db.Uuid
+  periodStart   DateTime     @db.Date
+  periodEnd     DateTime     @db.Date
+  status        PeriodStatus @default(OPEN)
+  actualCogs    Decimal?     @db.Decimal(18, 4)
+  standardCogs  Decimal?     @db.Decimal(18, 4)
+  netSales      Decimal?     @db.Decimal(18, 4)
+  certifiedById String?      @db.Uuid
+  certifiedAt   DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  createdById   String?      @db.Uuid
+}

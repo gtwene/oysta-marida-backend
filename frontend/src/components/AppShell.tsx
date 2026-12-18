@@ -1,0 +1,382 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
+import { oystaTheme } from "@oysta/ui";
+import { clearAuthSession, getApiUrl, getStoredToken, type ClientAuthUser } from "../lib/auth-client";
+
+interface NavItem {
+  href: string;
+  label: string;
+  icon: "home" | "chart" | "wallet" | "scissors" | "alert" | "users" | "grid" | "box" | "receive" | "cut" | "clipboard" | "transfer" | "check" | "cash" | "trash";
+  permission?: string;
+}
+
+const MANAGEMENT_NAV: NavItem[] = [
+  { href: "/dashboard", label: "CEO Command Center", icon: "chart", permission: "reports:read" },
+  { href: "/finance", label: "Finance & Payables", icon: "wallet", permission: "finance:clear" },
+  { href: "/costing/butchery", label: "Bulk Yield & Margin", icon: "scissors", permission: "reports:read" },
+  { href: "/exceptions", label: "Exceptions & Approvals", icon: "alert", permission: "approvals:read" },
+  { href: "/admin/users", label: "Users & Locations", icon: "users", permission: "admin:users" },
+];
+
+const OPERATIONS_NAV: NavItem[] = [
+  { href: "/tablet", label: "Operations Home", icon: "grid" },
+  { href: "/tablet/stock", label: "Current Stock", icon: "box" },
+  { href: "/tablet/receive", label: "Receive Goods (GRN)", icon: "receive", permission: "receipts:create" },
+  { href: "/tablet/portioning", label: "Portion / Break Down", icon: "cut", permission: "transfers:create" },
+  { href: "/tablet/requisitions", label: "Request Items", icon: "clipboard", permission: "stockouts:create" },
+  { href: "/tablet/transfer", label: "Transfer / Store Issue", icon: "transfer", permission: "transfers:create" },
+  { href: "/tablet/count", label: "Blinded Stock Count", icon: "check", permission: "counts:create" },
+  { href: "/tablet/sales", label: "Daily Sales Close", icon: "cash", permission: "sales:create" },
+  { href: "/tablet/waste", label: "Record Wastage", icon: "trash", permission: "waste:create" },
+  { href: "/tablet/stockouts", label: "Daily Check & Stockouts", icon: "alert", permission: "stockouts:create" },
+];
+
+function NavIcon({ name }: { name: NavItem["icon"] }) {
+  const paths: Record<NavItem["icon"], string> = {
+    home: "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z",
+    chart: "M4 19h16M7 16V9m5 7V5m5 11v-4",
+    wallet: "M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zm13 5h4",
+    scissors: "M6 6l12 12M6 18L18 6",
+    alert: "M12 9v4m0 4h.01M10.3 3.9L1.8 18.5A1.5 1.5 0 0 0 3.1 20.8h17.8a1.5 1.5 0 0 0 1.3-2.3L13.7 3.9a1.5 1.5 0 0 0-2.6 0z",
+    users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m7-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm11 10v-2a4 4 0 0 0-3-3.87",
+    grid: "M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z",
+    box: "M21 8l-9-5-9 5v8l9 5 9-5V8zm-9 4L3 8m9 4l9-4m-9 4v9",
+    receive: "M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2",
+    cut: "M14.5 4.5L19.5 9.5M4 20l4.5-1.5L19 8l-3-3L5.5 15.5 4 20z",
+    clipboard: "M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1H9V5z",
+    transfer: "M7 16l-4-4m0 0l4-4m-4 4h18m-4 4l4-4m0 0l-4-4",
+    check: "M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
+    cash: "M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8V6m0 12v-2",
+    trash: "M4 7h16m-10 4v6m4-6v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3",
+  };
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, opacity: 0.9 }}>
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+
+function hasAccess(user: ClientAuthUser | null, permission?: string): boolean {
+  if (!permission) return true;
+  if (!user) return false;
+  if (user.roles.includes("ADMIN") || user.permissions.includes("*")) return true;
+  return user.permissions.includes(permission);
+}
+
+interface AppShellProps {
+  user: ClientAuthUser | null;
+  headerRight?: ReactNode;
+  children: ReactNode;
+}
+
+export function AppShell({ user, headerRight, children }: AppShellProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const mgmtLinks = MANAGEMENT_NAV.filter((item) => hasAccess(user, item.permission));
+  const opsLinks = OPERATIONS_NAV.filter((item) => hasAccess(user, item.permission));
+
+  const allLinks = [...mgmtLinks, ...opsLinks];
+  const currentTitle =
+    allLinks.find((item) => item.href === pathname)?.label ?? "OYSTA-Marida Platform";
+
+  const initials = (user?.fullName ?? "OY")
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+
+  async function handleSignOut() {
+    const token = getStoredToken();
+    if (token) {
+      await fetch(`${getApiUrl()}/api/v1/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        credentials: "include",
+      }).catch(() => undefined);
+    }
+    clearAuthSession();
+    router.replace("/login");
+  }
+
+  const sidebarContent = (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", justifyContent: "space-between" }}>
+      <div>
+        <div style={{ padding: "1.15rem 1rem", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+          <Link href="/" style={{ textDecoration: "none", display: "flex", alignItems: "center", gap: "0.7rem" }}>
+            <div
+              style={{
+                width: "34px",
+                height: "34px",
+                borderRadius: "0.55rem",
+                background: `linear-gradient(135deg, ${oystaTheme.colors.gold[400]}, ${oystaTheme.colors.orange[500]})`,
+                color: "#0F172A",
+                display: "grid",
+                placeItems: "center",
+                fontWeight: 900,
+                fontSize: "0.95rem",
+                flexShrink: 0,
+              }}
+            >
+              OM
+            </div>
+            <div>
+              <div style={{ color: "#FFFFFF", fontWeight: 800, fontSize: "1.02rem", letterSpacing: "0.01em" }}>
+                OYSTA-Marida
+              </div>
+              <div style={{ color: "#94A3B8", fontSize: "0.7rem", marginTop: "0.1rem" }}>
+                Operations &amp; Margin Control
+              </div>
+            </div>
+          </Link>
+        </div>
+
+        <nav style={{ padding: "0.95rem 0.7rem", display: "grid", gap: "1.1rem" }}>
+          {mgmtLinks.length > 0 && (
+            <div>
+              <div style={{ color: "#64748B", fontSize: "0.68rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.09em", padding: "0 0.6rem 0.4rem" }}>
+                Management
+              </div>
+              <div style={{ display: "grid", gap: "0.2rem" }}>
+                {mgmtLinks.map((item) => {
+                  const active = pathname === item.href;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className="oysta-nav-link"
+                      onClick={() => setMobileOpen(false)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "0.65rem",
+                        padding: "0.58rem 0.75rem",
+                        borderRadius: "0.5rem",
+                        textDecoration: "none",
+                        fontSize: "0.865rem",
+                        fontWeight: active ? 700 : 500,
+                        backgroundColor: active ? oystaTheme.colors.orange[500] : "transparent",
+                        color: active ? "#FFFFFF" : "#CBD5E1",
+                        boxShadow: active ? "0 4px 12px rgba(234, 88, 12, 0.3)" : "none",
+                      }}
+                    >
+                      <NavIcon name={item.icon} />
+                      <span>{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {opsLinks.length > 0 && (
+            <div>
+              <div style={{ color: "#64748B", fontSize: "0.68rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.09em", padding: "0 0.6rem 0.4rem" }}>
+                Store &amp; Outlet Ops
+              </div>
+              <div style={{ display: "grid", gap: "0.2rem" }}>
+                {opsLinks.map((item) => {
+                  const active = pathname === item.href;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className="oysta-nav-link"
+                      onClick={() => setMobileOpen(false)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "0.65rem",
+                        padding: "0.58rem 0.75rem",
+                        borderRadius: "0.5rem",
+                        textDecoration: "none",
+                        fontSize: "0.865rem",
+                        fontWeight: active ? 700 : 500,
+                        backgroundColor: active ? oystaTheme.colors.orange[500] : "transparent",
+                        color: active ? "#FFFFFF" : "#CBD5E1",
+                        boxShadow: active ? "0 4px 12px rgba(234, 88, 12, 0.3)" : "none",
+                      }}
+                    >
+                      <NavIcon name={item.icon} />
+                      <span>{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </nav>
+      </div>
+
+      <div style={{ padding: "0.9rem", borderTop: "1px solid rgba(255,255,255,0.08)", backgroundColor: "rgba(0,0,0,0.18)", display: "grid", gap: "0.65rem" }}>
+        {user && (
+          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+            <div
+              style={{
+                width: "34px",
+                height: "34px",
+                borderRadius: "999px",
+                backgroundColor: "rgba(255,255,255,0.12)",
+                color: oystaTheme.colors.gold[400],
+                display: "grid",
+                placeItems: "center",
+                fontWeight: 800,
+                fontSize: "0.8rem",
+                flexShrink: 0,
+              }}
+            >
+              {initials}
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: "0.82rem", color: "#F8FAFC", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {user.fullName}
+              </div>
+              <div style={{ color: oystaTheme.colors.gold[400], fontSize: "0.7rem", fontWeight: 600 }}>
+                {user.roles.join(", ")}
+              </div>
+            </div>
+          </div>
+        )}
+        <div style={{ display: "flex", gap: "0.45rem" }}>
+          <Link
+            href="/tablet/pin"
+            onClick={() => setMobileOpen(false)}
+            style={{
+              flex: 1,
+              textAlign: "center",
+              padding: "0.45rem 0.5rem",
+              borderRadius: "0.4rem",
+              backgroundColor: "rgba(255,255,255,0.1)",
+              color: "#E2E8F0",
+              fontSize: "0.75rem",
+              fontWeight: 600,
+              textDecoration: "none",
+            }}
+          >
+            PIN Switch
+          </Link>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            style={{
+              flex: 1,
+              padding: "0.45rem 0.5rem",
+              borderRadius: "0.4rem",
+              backgroundColor: "#DC2626",
+              color: "#fff",
+              fontSize: "0.75rem",
+              fontWeight: 600,
+              border: "none",
+              cursor: "pointer",
+            }}
+          >
+            Sign Out
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div style={{ minHeight: "100vh", display: "flex", backgroundColor: "#F1F5F9" }}>
+      <style>{`
+        .oysta-sidebar-desktop { display: none; }
+        .oysta-mobile-menu-btn { display: inline-flex; }
+        @media (min-width: 768px) {
+          .oysta-sidebar-desktop { display: block; width: 256px; flex-shrink: 0; }
+          .oysta-mobile-menu-btn { display: none !important; }
+        }
+      `}</style>
+
+      <aside
+        className="oysta-sidebar-desktop"
+        style={{
+          background: "linear-gradient(180deg, #0B1528 0%, #0F172A 100%)",
+          color: "#FFFFFF",
+          position: "sticky",
+          top: 0,
+          height: "100vh",
+          overflowY: "auto",
+          borderRight: "1px solid rgba(255,255,255,0.06)",
+        }}
+      >
+        {sidebarContent}
+      </aside>
+
+      {mobileOpen && (
+        <div
+          onClick={() => setMobileOpen(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            backgroundColor: "rgba(15, 23, 42, 0.55)",
+            zIndex: 50,
+            display: "flex",
+          }}
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "264px",
+              height: "100%",
+              background: "linear-gradient(180deg, #0B1528 0%, #0F172A 100%)",
+              color: "#FFFFFF",
+              overflowY: "auto",
+            }}
+          >
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+        <header
+          style={{
+            backgroundColor: "rgba(255, 255, 255, 0.92)",
+            backdropFilter: "blur(8px)",
+            borderBottom: "1px solid #E2E8F0",
+            padding: "0.8rem 1.5rem",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "0.75rem",
+            flexWrap: "wrap",
+            position: "sticky",
+            top: 0,
+            zIndex: 30,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+            <button
+              type="button"
+              className="oysta-mobile-menu-btn"
+              onClick={() => setMobileOpen(true)}
+              style={{
+                padding: "0.4rem 0.7rem",
+                borderRadius: "0.45rem",
+                border: "1px solid #CBD5E1",
+                backgroundColor: "#FFFFFF",
+                color: oystaTheme.colors.navy[900],
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              ☰ Menu
+            </button>
+            <span style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1.05rem", letterSpacing: "-0.01em" }}>
+              {currentTitle}
+            </span>
+          </div>
+          {headerRight && <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>{headerRight}</div>}
+        </header>
+
+        <div className="oysta-main-pad" style={{ flex: 1, width: "100%" }}>{children}</div>
+      </div>
+    </div>
+  );
+}

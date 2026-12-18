@@ -1,0 +1,142 @@
+import { Router, type NextFunction, type Response } from "express";
+import { z } from "zod";
+import { authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
+import {
+  assignUserRolesAndScopes,
+  createManagedLocation,
+  createManagedUser,
+  deleteManagedLocation,
+  deleteManagedUser,
+  listAllLocationsAndOutlets,
+  listRolesWithPermissions,
+  listUsersWithScopes,
+} from "./admin.service.js";
+
+export const adminRouter: Router = Router();
+
+adminRouter.use(authenticate, requirePermission("admin:users"));
+
+adminRouter.get("/roles", async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const roles = await listRolesWithPermissions();
+    res.json({ roles });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.get("/users", async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const users = await listUsersWithScopes();
+    res.json({ users });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post("/users", async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const body = z
+      .object({
+        username: z.string().min(3),
+        email: z.string().email().optional(),
+        fullName: z.string().min(2),
+        password: z.string().min(8).optional(),
+        pin: z.string().min(4).max(12).optional(),
+        roleIds: z.array(z.string().uuid()).min(1),
+        outletScopes: z
+          .array(
+            z.object({
+              outletId: z.string().uuid().optional(),
+              locationId: z.string().uuid().optional(),
+            }),
+          )
+          .optional(),
+      })
+      .parse(req.body);
+
+    const user = await createManagedUser(body, req.auth!.userId);
+    res.status(201).json({ user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.patch(
+  "/users/:id/roles",
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const body = z
+        .object({
+          roleIds: z.array(z.string().uuid()),
+          outletScopes: z
+            .array(
+              z.object({
+                outletId: z.string().uuid().optional(),
+                locationId: z.string().uuid().optional(),
+              }),
+            )
+            .default([]),
+          reason: z.string().min(3),
+        })
+        .parse(req.body);
+
+      const user = await assignUserRolesAndScopes(
+        String(req.params.id),
+        body,
+        req.auth!.userId,
+      );
+      res.json({ user });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+adminRouter.delete(
+  "/users/:id",
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const reason = typeof req.body?.reason === "string" ? req.body.reason : "Removed by Super Admin";
+      const result = await deleteManagedUser(String(req.params.id), req.auth!.userId, reason);
+      res.json({ user: result });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+adminRouter.get("/locations", async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const data = await listAllLocationsAndOutlets();
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post("/locations", async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const body = z
+      .object({
+        code: z.string().min(2).max(40),
+        name: z.string().min(2).max(120),
+        locationType: z.enum(["CENTRAL_STORE", "UNIT_STORE", "BAR", "KITCHEN", "COLD_ROOM", "HOUSEKEEPING"]),
+        outletId: z.string().uuid().nullable().optional(),
+      })
+      .parse(req.body);
+    const location = await createManagedLocation(body, req.auth!.userId);
+    res.status(201).json({ location });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.delete("/locations/:id", async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const location = await deleteManagedLocation(String(req.params.id), req.auth!.userId);
+    res.json({ location });
+  } catch (err) {
+    next(err);
+  }
+});

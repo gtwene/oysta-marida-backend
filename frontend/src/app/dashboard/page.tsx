@@ -1,0 +1,598 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { oystaTheme } from "@oysta/ui";
+import { AuthGuard } from "../../components/AuthGuard";
+import { PageLoader } from "../../components/PageLoader";
+import { getApiUrl, getStoredToken, getStoredUser } from "../../lib/auth-client";
+
+interface InventoryDetailRow {
+  itemId: string;
+  code: string;
+  name: string;
+  category: string;
+  baseUnit: string;
+  packName: string;
+  locationCode: string;
+  outletCode: string;
+  bookQty: string;
+  freeQty: string;
+  unitCostGhs: string | null;
+  costStatus: string;
+  totalValueGhs: string;
+  stockStatus: string;
+  isSample: boolean;
+}
+
+interface MarginDetailRow {
+  code: string;
+  outlet: string;
+  item: string;
+  sellingPriceGhs: string;
+  ingredientCostGhs: string;
+  packagingCostGhs: string;
+  totalCostGhs: string;
+  gpPerUnitGhs: string | null;
+  gpPct: string | null;
+  foodCostPct: string | null;
+  status: string;
+  isSample: boolean;
+}
+
+interface ExecutiveDetailResponse {
+  asOf: string;
+  summary: {
+    totalInventoryValueGhs: string;
+    totalTrackedItems: number;
+    outOfStockCount: number;
+    uncostedCount: number;
+    totalMenuMarginItems: number;
+  };
+  inventoryRows: InventoryDetailRow[];
+  marginRows: MarginDetailRow[];
+}
+
+const CHART_COLORS = ["#0F172A", "#EA580C", "#F59E0B", "#0EA5E9", "#10B981", "#8B5CF6", "#EC4899"];
+
+function StatusBadge({ label }: { label: string }) {
+  const isOk = label === "OK" || label === "MOVING_AVG" || label === "APPROVED";
+  const isWarn = label === "REORDER_NOW" || label === "REPRICE" || label === "CHECK";
+  const bg = isOk ? "#DCFCE7" : isWarn ? "#FEF3C7" : "#FEE2E2";
+  const fg = isOk ? "#166534" : isWarn ? "#92400E" : "#991B1B";
+  return (
+    <span
+      style={{
+        display: "inline-block",
+        padding: "0.18rem 0.55rem",
+        borderRadius: "999px",
+        fontSize: "0.74rem",
+        fontWeight: 700,
+        backgroundColor: bg,
+        color: fg,
+      }}
+    >
+      {label}
+    </span>
+  );
+}
+
+export default function DashboardPage() {
+  const [exec, setExec] = useState<ExecutiveDetailResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<"inventory" | "margins">("inventory");
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [canManageItems, setCanManageItems] = useState(false);
+
+  const loadExecutiveDetail = useCallback(async () => {
+    const token = getStoredToken();
+    if (!token) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/reports/executive-detail`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const d = (await res.json()) as ExecutiveDetailResponse;
+        setExec(d);
+      }
+    } catch {
+      // handled by empty state
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const u = getStoredUser();
+    setCanManageItems(
+      Boolean(u?.roles.includes("ADMIN")) ||
+        Boolean(u?.permissions.includes("*")) ||
+        Boolean(u?.permissions.includes("masters:write")),
+    );
+    void loadExecutiveDetail();
+  }, [loadExecutiveDetail]);
+
+  async function handleDeactivateItem(itemId: string, code: string) {
+    const token = getStoredToken();
+    if (!token) return;
+    const res = await fetch(`${getApiUrl()}/api/v1/masters/items/${itemId}/deactivate`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ reason: `Deactivated ${code} from Command Center` }),
+    });
+    if (res.ok) {
+      await loadExecutiveDetail();
+    }
+  }
+
+  async function handleExport(format: "csv" | "xlsx") {
+    const token = getStoredToken();
+    if (!token) return;
+    const res = await fetch(`${getApiUrl()}/api/v1/reports/export?format=${format}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `oysta-sales-export.${format}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const q = search.trim().toLowerCase();
+  const filteredInventory = (exec?.inventoryRows ?? []).filter((r) => {
+    const matchText =
+      !q ||
+      r.name.toLowerCase().includes(q) ||
+      r.code.toLowerCase().includes(q) ||
+      r.category.toLowerCase().includes(q) ||
+      r.locationCode.toLowerCase().includes(q);
+    const matchStatus = statusFilter === "ALL" || r.stockStatus === statusFilter;
+    return matchText && matchStatus;
+  });
+
+  const filteredMargins = (exec?.marginRows ?? []).filter((r) => {
+    const matchText =
+      !q ||
+      r.item.toLowerCase().includes(q) ||
+      r.code.toLowerCase().includes(q) ||
+      r.outlet.toLowerCase().includes(q);
+    const matchStatus = statusFilter === "ALL" || r.status === statusFilter;
+    return matchText && matchStatus;
+  });
+
+  // Chart 1: Stock Value by Location
+  const locationTotalsMap = new Map<string, number>();
+  for (const r of exec?.inventoryRows ?? []) {
+    const val = Number(r.totalValueGhs) || 0;
+    locationTotalsMap.set(r.locationCode, (locationTotalsMap.get(r.locationCode) ?? 0) + val);
+  }
+  const locationBars = Array.from(locationTotalsMap.entries())
+    .map(([location, value]) => ({ location, value }))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 7);
+  const maxLocationVal = Math.max(...locationBars.map((b) => b.value), 1);
+
+  // Chart 2: Stock Value by Category (Donut)
+  const categoryTotalsMap = new Map<string, number>();
+  for (const r of exec?.inventoryRows ?? []) {
+    const val = Number(r.totalValueGhs) || 0;
+    categoryTotalsMap.set(r.category, (categoryTotalsMap.get(r.category) ?? 0) + val);
+  }
+  const categorySlices = Array.from(categoryTotalsMap.entries())
+    .map(([category, value]) => ({ category, value }))
+    .sort((a, b) => b.value - a.value);
+  const totalCategoryVal = categorySlices.reduce((sum, s) => sum + s.value, 0);
+
+  const radius = 52;
+  const circumference = 2 * Math.PI * radius;
+  let cumulativeOffset = 0;
+
+  return (
+    <AuthGuard requiredPermission="reports:read">
+      <main style={{ maxWidth: "1260px", margin: "0 auto", display: "grid", gap: "1.25rem" }}>
+        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "1rem" }}>
+          <div>
+            <h1 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.6rem", fontWeight: 800, margin: 0 }}>
+              CEO &amp; Director Command Center
+            </h1>
+            <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.9rem", marginTop: "0.25rem" }}>
+              Live store &amp; bar inventory valuation, unit costs, and gross profit margins
+            </p>
+          </div>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <Link
+              href="/finance"
+              style={{
+                padding: "0.55rem 0.9rem",
+                borderRadius: "0.5rem",
+                backgroundColor: oystaTheme.colors.navy[900],
+                color: "#fff",
+                fontWeight: 600,
+                textDecoration: "none",
+                fontSize: "0.85rem",
+              }}
+            >
+              Finance &amp; Payables
+            </Link>
+            <Link
+              href="/costing/butchery"
+              style={{
+                padding: "0.55rem 0.9rem",
+                borderRadius: "0.5rem",
+                backgroundColor: oystaTheme.colors.orange[500],
+                color: "#fff",
+                fontWeight: 600,
+                textDecoration: "none",
+                fontSize: "0.85rem",
+              }}
+            >
+              Bulk Yield &amp; Margin
+            </Link>
+            <button
+              type="button"
+              onClick={() => void handleExport("csv")}
+              style={{
+                padding: "0.55rem 0.9rem",
+                borderRadius: "0.5rem",
+                backgroundColor: "#FFFFFF",
+                color: oystaTheme.colors.navy[900],
+                fontWeight: 600,
+                border: "1px solid #CBD5E1",
+                cursor: "pointer",
+                fontSize: "0.85rem",
+              }}
+            >
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExport("xlsx")}
+              style={{
+                padding: "0.55rem 0.9rem",
+                borderRadius: "0.5rem",
+                backgroundColor: oystaTheme.colors.gold[500],
+                color: oystaTheme.colors.navy[950],
+                fontWeight: 700,
+                border: "none",
+                cursor: "pointer",
+                fontSize: "0.85rem",
+              }}
+            >
+              Export XLSX
+            </button>
+          </div>
+        </header>
+
+        {loading ? (
+          <PageLoader label="Loading executive inventory & margin data..." />
+        ) : (
+          <>
+            <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "1rem" }}>
+              <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.navy[900]}`, boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+                <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Total Stock Value</div>
+                <div style={{ fontSize: "1.55rem", fontWeight: 800, color: oystaTheme.colors.navy[900], marginTop: "0.25rem", fontVariantNumeric: "tabular-nums" }}>
+                  GHS {exec?.summary.totalInventoryValueGhs ?? "0.00"}
+                </div>
+                <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.orange[600], marginTop: "0.25rem", fontWeight: 600 }}>
+                  {exec?.summary.totalTrackedItems ?? 0} tracked items
+                </div>
+              </div>
+
+              <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: "4px solid #DC2626", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+                <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Out of Stock Items</div>
+                <div style={{ fontSize: "1.55rem", fontWeight: 800, color: (exec?.summary.outOfStockCount ?? 0) > 0 ? "#DC2626" : oystaTheme.colors.navy[900], marginTop: "0.25rem" }}>
+                  {exec?.summary.outOfStockCount ?? 0}
+                </div>
+                <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
+                  Requires reorder / count
+                </div>
+              </div>
+
+              <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.gold[500]}`, boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+                <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Uncosted Items</div>
+                <div style={{ fontSize: "1.55rem", fontWeight: 800, color: (exec?.summary.uncostedCount ?? 0) > 0 ? "#D97706" : oystaTheme.colors.navy[900], marginTop: "0.25rem" }}>
+                  {exec?.summary.uncostedCount ?? 0}
+                </div>
+                <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
+                  Missing approved cost
+                </div>
+              </div>
+
+              <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: "4px solid #10B981", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+                <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Menu &amp; Bar Costed</div>
+                <div style={{ fontSize: "1.55rem", fontWeight: 800, color: oystaTheme.colors.navy[900], marginTop: "0.25rem" }}>
+                  {exec?.summary.totalMenuMarginItems ?? 0}
+                </div>
+                <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
+                  As of {exec?.asOf ? new Date(exec.asOf).toLocaleTimeString() : "..."}
+                </div>
+              </div>
+            </section>
+
+            {/* Analytics Graphs */}
+            <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem" }}>
+              <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+                <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem", marginBottom: "0.9rem" }}>
+                  Stock Value by Location (GHS)
+                </div>
+                {locationBars.length === 0 ? (
+                  <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.875rem" }}>No location stock data yet.</p>
+                ) : (
+                  <div style={{ display: "grid", gap: "0.7rem" }}>
+                    {locationBars.map((bar, i) => {
+                      const pct = Math.max((bar.value / maxLocationVal) * 100, 3);
+                      return (
+                        <div key={bar.location} style={{ display: "grid", gap: "0.25rem" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem", fontWeight: 600 }}>
+                            <span style={{ color: oystaTheme.colors.navy[900] }}>{bar.location}</span>
+                            <span style={{ color: oystaTheme.colors.navy[700], fontVariantNumeric: "tabular-nums" }}>
+                              GHS {bar.value.toFixed(2)}
+                            </span>
+                          </div>
+                          <div style={{ height: "10px", backgroundColor: "#F1F5F9", borderRadius: "999px", overflow: "hidden" }}>
+                            <div
+                              style={{
+                                width: `${pct}%`,
+                                height: "100%",
+                                borderRadius: "999px",
+                                backgroundColor: CHART_COLORS[i % CHART_COLORS.length],
+                                transition: "width 0.4s ease",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+                <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem", marginBottom: "0.9rem" }}>
+                  Inventory Share by Category
+                </div>
+                {categorySlices.length === 0 ? (
+                  <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.875rem" }}>No category valuation data yet.</p>
+                ) : (
+                  <div style={{ display: "flex", alignItems: "center", gap: "1.5rem", flexWrap: "wrap" }}>
+                    <svg width="136" height="136" viewBox="0 0 136 136" style={{ flexShrink: 0 }}>
+                      <circle cx="68" cy="68" r={radius} fill="none" stroke="#F1F5F9" strokeWidth="18" />
+                      {totalCategoryVal > 0 &&
+                        categorySlices.map((slice, idx) => {
+                          const fraction = slice.value / totalCategoryVal;
+                          const dash = fraction * circumference;
+                          const dashOffset = -cumulativeOffset;
+                          cumulativeOffset += dash;
+                          return (
+                            <circle
+                              key={slice.category}
+                              cx="68"
+                              cy="68"
+                              r={radius}
+                              fill="none"
+                              stroke={CHART_COLORS[idx % CHART_COLORS.length]}
+                              strokeWidth="18"
+                              strokeDasharray={`${dash} ${circumference - dash}`}
+                              strokeDashoffset={dashOffset}
+                              transform="rotate(-90 68 68)"
+                            />
+                          );
+                        })}
+                      <text x="68" y="65" textAnchor="middle" fontSize="11" fontWeight="600" fill="#64748B">
+                        Total
+                      </text>
+                      <text x="68" y="81" textAnchor="middle" fontSize="12" fontWeight="800" fill="#0F172A">
+                        GHS {totalCategoryVal.toFixed(0)}
+                      </text>
+                    </svg>
+
+                    <div style={{ display: "grid", gap: "0.45rem", flex: 1, minWidth: "160px" }}>
+                      {categorySlices.slice(0, 6).map((slice, idx) => {
+                        const pct = totalCategoryVal > 0 ? ((slice.value / totalCategoryVal) * 100).toFixed(1) : "0.0";
+                        return (
+                          <div key={slice.category} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.82rem" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+                              <span style={{ width: "10px", height: "10px", borderRadius: "999px", backgroundColor: CHART_COLORS[idx % CHART_COLORS.length], display: "inline-block" }} />
+                              <span style={{ color: oystaTheme.colors.navy[900], fontWeight: 600 }}>{slice.category}</span>
+                            </div>
+                            <span style={{ color: oystaTheme.colors.status.neutral, fontVariantNumeric: "tabular-nums" }}>
+                              {pct}% (GHS {slice.value.toFixed(2)})
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
+              <div style={{ display: "flex", gap: "0.5rem" }}>
+                <button
+                  type="button"
+                  onClick={() => { setTab("inventory"); setStatusFilter("ALL"); }}
+                  style={{
+                    padding: "0.55rem 1rem",
+                    borderRadius: "0.5rem",
+                    border: "none",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    backgroundColor: tab === "inventory" ? oystaTheme.colors.navy[900] : "#E2E8F0",
+                    color: tab === "inventory" ? "#fff" : oystaTheme.colors.navy[900],
+                  }}
+                >
+                  Every Item in Store &amp; Bar ({filteredInventory.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setTab("margins"); setStatusFilter("ALL"); }}
+                  style={{
+                    padding: "0.55rem 1rem",
+                    borderRadius: "0.5rem",
+                    border: "none",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    backgroundColor: tab === "margins" ? oystaTheme.colors.navy[900] : "#E2E8F0",
+                    color: tab === "margins" ? "#fff" : oystaTheme.colors.navy[900],
+                  }}
+                >
+                  Every Dish &amp; Drink Profit Margin ({filteredMargins.length})
+                </button>
+              </div>
+
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", flex: 1, justifyContent: "flex-end" }}>
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search item, code, category, location..."
+                  style={{ padding: "0.5rem 0.75rem", flex: "1 1 200px", minWidth: "160px" }}
+                />
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  style={{ padding: "0.5rem 0.75rem", width: "auto", minWidth: "150px" }}
+                >
+                  <option value="ALL">All Statuses</option>
+                  {tab === "inventory" ? (
+                    <>
+                      <option value="OK">OK</option>
+                      <option value="REORDER_NOW">REORDER_NOW</option>
+                      <option value="OUT">OUT</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="OK">OK</option>
+                      <option value="REPRICE">REPRICE</option>
+                      <option value="CHECK">CHECK</option>
+                      <option value="RE_ENGINEER_PORTION">RE_ENGINEER_PORTION</option>
+                    </>
+                  )}
+                </select>
+              </div>
+            </div>
+
+            <div style={{ overflowX: "auto", backgroundColor: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "0.85rem", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+              {tab === "inventory" ? (
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
+                  <thead>
+                    <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#FFFFFF", textAlign: "left" }}>
+                      <th style={{ padding: "0.75rem" }}>Code</th>
+                      <th style={{ padding: "0.75rem" }}>Item</th>
+                      <th style={{ padding: "0.75rem" }}>Category</th>
+                      <th style={{ padding: "0.75rem" }}>Location</th>
+                      <th style={{ padding: "0.75rem" }}>Book Qty</th>
+                      <th style={{ padding: "0.75rem" }}>Unit Cost (GHS)</th>
+                      <th style={{ padding: "0.75rem" }}>Total Value (GHS)</th>
+                      <th style={{ padding: "0.75rem" }}>Cost / Stock Status</th>
+                      {canManageItems && <th style={{ padding: "0.75rem" }}>Action</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredInventory.length === 0 ? (
+                      <tr>
+                        <td colSpan={canManageItems ? 9 : 8} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
+                          No inventory items match your filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredInventory.map((r, idx) => (
+                        <tr key={`${r.itemId}-${r.locationCode}-${idx}`} style={{ borderTop: "1px solid #E2E8F0" }}>
+                          <td style={{ padding: "0.7rem", fontFamily: "monospace" }}>{r.code}</td>
+                          <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.name}</td>
+                          <td style={{ padding: "0.7rem" }}>{r.category}</td>
+                          <td style={{ padding: "0.7rem" }}>{r.locationCode}</td>
+                          <td style={{ padding: "0.7rem" }}>{r.bookQty} {r.baseUnit}</td>
+                          <td style={{ padding: "0.7rem" }}>
+                            {r.unitCostGhs !== null ? Number(r.unitCostGhs).toFixed(2) : <StatusBadge label="UNCOSTED" />}
+                          </td>
+                          <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.totalValueGhs}</td>
+                          <td style={{ padding: "0.7rem", display: "flex", gap: "0.35rem", alignItems: "center" }}>
+                            <StatusBadge label={r.costStatus} />
+                            <StatusBadge label={r.stockStatus} />
+                          </td>
+                          {canManageItems && (
+                            <td style={{ padding: "0.7rem" }}>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeactivateItem(r.itemId, r.code)}
+                                style={{
+                                  padding: "0.3rem 0.6rem",
+                                  borderRadius: "0.35rem",
+                                  backgroundColor: "#FEE2E2",
+                                  color: "#991B1B",
+                                  border: "1px solid #FCA5A5",
+                                  fontSize: "0.78rem",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                Remove
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              ) : (
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
+                  <thead>
+                    <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#FFFFFF", textAlign: "left" }}>
+                      <th style={{ padding: "0.75rem" }}>Code</th>
+                      <th style={{ padding: "0.75rem" }}>Outlet</th>
+                      <th style={{ padding: "0.75rem" }}>Menu / Bar Item</th>
+                      <th style={{ padding: "0.75rem" }}>Sell Price (GHS)</th>
+                      <th style={{ padding: "0.75rem" }}>Ing. Cost (GHS)</th>
+                      <th style={{ padding: "0.75rem" }}>Pack (GHS)</th>
+                      <th style={{ padding: "0.75rem" }}>Total Cost (GHS)</th>
+                      <th style={{ padding: "0.75rem" }}>GP / Unit (GHS)</th>
+                      <th style={{ padding: "0.75rem" }}>GP %</th>
+                      <th style={{ padding: "0.75rem" }}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredMargins.length === 0 ? (
+                      <tr>
+                        <td colSpan={10} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
+                          No menu or bar margin records yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredMargins.map((r) => (
+                        <tr key={r.code} style={{ borderTop: "1px solid #E2E8F0" }}>
+                          <td style={{ padding: "0.7rem", fontFamily: "monospace" }}>{r.code}</td>
+                          <td style={{ padding: "0.7rem" }}>{r.outlet}</td>
+                          <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.item}</td>
+                          <td style={{ padding: "0.7rem" }}>{r.sellingPriceGhs}</td>
+                          <td style={{ padding: "0.7rem" }}>{r.ingredientCostGhs}</td>
+                          <td style={{ padding: "0.7rem" }}>{r.packagingCostGhs}</td>
+                          <td style={{ padding: "0.7rem" }}>{r.totalCostGhs}</td>
+                          <td style={{ padding: "0.7rem", fontWeight: 700, color: oystaTheme.colors.status.ok }}>{r.gpPerUnitGhs ?? "N/A"}</td>
+                          <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.gpPct ? `${r.gpPct}%` : "N/A"}</td>
+                          <td style={{ padding: "0.7rem" }}><StatusBadge label={r.status} /></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </>
+        )}
+      </main>
+    </AuthGuard>
+  );
+}
