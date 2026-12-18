@@ -38,8 +38,8 @@ input:focus,
 select:focus,
 textarea:focus {
   outline: none;
-  border-color: #ea580c;
-  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.15);
+  border-color: #d89040;
+  box-shadow: 0 0 0 3px rgba(216, 144, 64, 0.2);
 }
 
 button {
@@ -88,8 +88,8 @@ tbody tr:hover {
 
 .oysta-tile:hover {
   transform: translateY(-2px);
-  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.1), 0 4px 10px -4px rgba(15, 23, 42, 0.06);
-  border-color: #ea580c !important;
+  box-shadow: 0 10px 25px -5px rgba(40, 32, 80, 0.12), 0 4px 10px -4px rgba(40, 32, 80, 0.06);
+  border-color: #d89040 !important;
 }
 
 @keyframes oysta-spin {
@@ -98,13 +98,92 @@ tbody tr:hover {
   }
 }
 
+@keyframes oysta-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes oysta-slide-right {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes oysta-bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+main,
+form {
+  animation: oysta-fade-up 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+section > div {
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease;
+}
+
+button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(40, 32, 80, 0.14);
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.oysta-nav-link:hover {
+  transform: translateX(3px);
+}
+
+.oysta-drawer {
+  animation: oysta-slide-right 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.oysta-bar-fill {
+  transform-origin: left center;
+  animation: oysta-bar-grow 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.oysta-logo-mark {
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.oysta-logo-mark:hover {
+  transform: scale(1.08) rotate(8deg);
+}
+
 .oysta-spinner {
   width: 28px;
   height: 28px;
   border: 3px solid #e2e8f0;
-  border-top-color: #ea580c;
+  border-top-color: #d89040;
   border-radius: 9999px;
   animation: oysta-spin 0.75s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 .oysta-main-pad {

@@ -53,7 +53,7 @@ interface ExecutiveDetailResponse {
   marginRows: MarginDetailRow[];
 }
 
-const CHART_COLORS = ["#0F172A", "#EA580C", "#F59E0B", "#0EA5E9", "#10B981", "#8B5CF6", "#EC4899"];
+const CHART_COLORS = ["#282050", "#D89040", "#DFC16B", "#302870", "#10B981", "#6366F1", "#EC4899"];
 
 function StatusBadge({ label }: { label: string }) {
   const isOk = label === "OK" || label === "MOVING_AVG" || label === "APPROVED";
@@ -342,12 +342,12 @@ export default function DashboardPage() {
                           </div>
                           <div style={{ height: "10px", backgroundColor: "#F1F5F9", borderRadius: "999px", overflow: "hidden" }}>
                             <div
+                              className="oysta-bar-fill"
                               style={{
                                 width: `${pct}%`,
                                 height: "100%",
                                 borderRadius: "999px",
                                 backgroundColor: CHART_COLORS[i % CHART_COLORS.length],
-                                transition: "width 0.4s ease",
                               }}
                             />
                           </div>

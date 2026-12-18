@@ -3,8 +3,8 @@ import { oystaTheme } from "./theme.js";
 
 describe("oystaTheme", () => {
   it("defines navy, gold, and orange brand tokens", () => {
-    expect(oystaTheme.colors.navy[900]).toBe("#0F213E");
-    expect(oystaTheme.colors.gold[500]).toBe("#D4A017");
-    expect(oystaTheme.colors.orange[500]).toBe("#F06D22");
+    expect(oystaTheme.colors.navy[900]).toBe("#282050");
+    expect(oystaTheme.colors.gold[500]).toBe("#DFC16B");
+    expect(oystaTheme.colors.orange[500]).toBe("#D89040");
   });
 });

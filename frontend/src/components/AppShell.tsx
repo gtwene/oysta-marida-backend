@@ -107,29 +107,20 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
   const sidebarContent = (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", justifyContent: "space-between" }}>
       <div>
-        <div style={{ padding: "1.15rem 1rem", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-          <Link href="/" style={{ textDecoration: "none", display: "flex", alignItems: "center", gap: "0.7rem" }}>
-            <div
-              style={{
-                width: "34px",
-                height: "34px",
-                borderRadius: "0.55rem",
-                background: `linear-gradient(135deg, ${oystaTheme.colors.gold[400]}, ${oystaTheme.colors.orange[500]})`,
-                color: "#0F172A",
-                display: "grid",
-                placeItems: "center",
-                fontWeight: 900,
-                fontSize: "0.95rem",
-                flexShrink: 0,
-              }}
-            >
-              OM
-            </div>
+        <div style={{ padding: "1.15rem 1rem", borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
+          <Link href="/" style={{ textDecoration: "none", display: "flex", alignItems: "center", gap: "0.65rem" }}>
+            <img
+              src="/oysta-mark.png"
+              alt="OYSTA-Marida"
+              className="oysta-logo-mark"
+              style={{ width: "38px", height: "38px", objectFit: "contain", flexShrink: 0 }}
+            />
             <div>
-              <div style={{ color: "#FFFFFF", fontWeight: 800, fontSize: "1.02rem", letterSpacing: "0.01em" }}>
-                OYSTA-Marida
+              <div style={{ fontWeight: 800, fontSize: "1.05rem", letterSpacing: "0.01em" }}>
+                <span style={{ color: "#FFFFFF" }}>OYSTA</span>
+                <span style={{ color: oystaTheme.colors.orange[500] }}>Marida</span>
               </div>
-              <div style={{ color: "#94A3B8", fontSize: "0.7rem", marginTop: "0.1rem" }}>
+              <div style={{ color: "#CBD5E1", fontSize: "0.7rem", marginTop: "0.1rem" }}>
                 Operations &amp; Margin Control
               </div>
             </div>
@@ -162,7 +153,7 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                         fontWeight: active ? 700 : 500,
                         backgroundColor: active ? oystaTheme.colors.orange[500] : "transparent",
                         color: active ? "#FFFFFF" : "#CBD5E1",
-                        boxShadow: active ? "0 4px 12px rgba(234, 88, 12, 0.3)" : "none",
+                        boxShadow: active ? "0 4px 12px rgba(216, 144, 64, 0.35)" : "none",
                       }}
                     >
                       <NavIcon name={item.icon} />
@@ -199,7 +190,7 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                         fontWeight: active ? 700 : 500,
                         backgroundColor: active ? oystaTheme.colors.orange[500] : "transparent",
                         color: active ? "#FFFFFF" : "#CBD5E1",
-                        boxShadow: active ? "0 4px 12px rgba(234, 88, 12, 0.3)" : "none",
+                        boxShadow: active ? "0 4px 12px rgba(216, 144, 64, 0.35)" : "none",
                       }}
                     >
                       <NavIcon name={item.icon} />
@@ -296,13 +287,13 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
       <aside
         className="oysta-sidebar-desktop"
         style={{
-          background: "linear-gradient(180deg, #0B1528 0%, #0F172A 100%)",
+          background: "linear-gradient(180deg, #1E1842 0%, #282050 100%)",
           color: "#FFFFFF",
           position: "sticky",
           top: 0,
           height: "100vh",
           overflowY: "auto",
-          borderRight: "1px solid rgba(255,255,255,0.06)",
+          borderRight: "1px solid rgba(255,255,255,0.08)",
         }}
       >
         {sidebarContent}
@@ -320,11 +311,12 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
           }}
         >
           <aside
+            className="oysta-drawer"
             onClick={(e) => e.stopPropagation()}
             style={{
               width: "264px",
               height: "100%",
-              background: "linear-gradient(180deg, #0B1528 0%, #0F172A 100%)",
+              background: "linear-gradient(180deg, #1E1842 0%, #282050 100%)",
               color: "#FFFFFF",
               overflowY: "auto",
             }}

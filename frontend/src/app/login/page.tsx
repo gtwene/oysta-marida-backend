@@ -9,7 +9,6 @@ export default function LoginPage() {
   const router = useRouter();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
-  const [twoFactorCode, setTwoFactorCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -25,7 +24,6 @@ export default function LoginPage() {
         body: JSON.stringify({
           identifier,
           password,
-          ...(twoFactorCode ? { twoFactorCode } : {}),
         }),
       });
       const data = (await res.json()) as {
@@ -70,9 +68,14 @@ export default function LoginPage() {
           gap: "1rem",
         }}
       >
-        <div>
-          <h1 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.35rem", fontWeight: 700 }}>
-            OYSTA-Marida Sign In
+        <div style={{ textAlign: "center" }}>
+          <img
+            src="/oysta-logo.png"
+            alt="OYSTA-Marida"
+            style={{ height: "54px", width: "auto", margin: "0 auto 0.75rem", objectFit: "contain", display: "block" }}
+          />
+          <h1 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 700, margin: 0 }}>
+            Management &amp; Operations Sign In
           </h1>
           <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.85rem", marginTop: "0.25rem" }}>
             Individual account required — permissions and outlet scope are enforced by your role.
@@ -97,16 +100,6 @@ export default function LoginPage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
-            style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
-          />
-        </label>
-
-        <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.875rem" }}>
-          <span>2FA Code (Admin/Finance if enabled)</span>
-          <input
-            value={twoFactorCode}
-            onChange={(e) => setTwoFactorCode(e.target.value)}
-            placeholder="Optional"
             style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
           />
         </label>

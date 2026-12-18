@@ -270,7 +270,7 @@ export default function BulkYieldMarginPage() {
                   {result.usableYieldPct}% <span style={{ fontSize: "0.9rem", color: "#B45309", fontWeight: 600 }}>({result.lossGrams} loss)</span>
                 </div>
                 <div style={{ height: "8px", backgroundColor: "#FEF3C7", borderRadius: "999px", overflow: "hidden", marginTop: "0.55rem" }}>
-                  <div style={{ width: `${yieldPctNum}%`, height: "100%", backgroundColor: "#10B981", borderRadius: "999px" }} />
+                  <div className="oysta-bar-fill" style={{ width: `${yieldPctNum}%`, height: "100%", backgroundColor: "#10B981", borderRadius: "999px" }} />
                 </div>
               </div>
 
