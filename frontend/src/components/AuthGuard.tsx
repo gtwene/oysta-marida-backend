@@ -8,6 +8,7 @@ import {
   clearAuthSession,
   getApiUrl,
   getStoredToken,
+  getStoredUser,
   saveAuthSession,
   type ClientAuthUser,
 } from "../lib/auth-client";
@@ -38,6 +39,23 @@ export function AuthGuard({
       if (!token) {
         router.replace(loginPath);
         return;
+      }
+
+      const cachedUser = getStoredUser();
+      if (cachedUser) {
+        const hasRole =
+          !requiredRoles ||
+          requiredRoles.length === 0 ||
+          cachedUser.roles.some((r) => requiredRoles.includes(r));
+        const hasPerm =
+          !requiredPermission ||
+          cachedUser.roles.includes("ADMIN") ||
+          cachedUser.permissions.includes("*") ||
+          cachedUser.permissions.includes(requiredPermission);
+        if (hasRole && hasPerm) {
+          setUser(cachedUser);
+          setStatus("authorized");
+        }
       }
 
       try {
@@ -94,8 +112,8 @@ export function AuthGuard({
 
   if (status === "checking") {
     return (
-      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", fontFamily: "system-ui, sans-serif", color: oystaTheme.colors.navy[900] }}>
-        Verifying session...
+      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", backgroundColor: "#F1F5F9" }}>
+        <div className="oysta-spinner" aria-label="Loading" />
       </div>
     );
   }
