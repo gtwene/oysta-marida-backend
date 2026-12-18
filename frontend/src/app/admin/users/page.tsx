@@ -37,6 +37,24 @@ interface OutletDto {
   name: string;
 }
 
+function generateUsernameFromFullName(name: string, existingUsernames: string[]): string {
+  const parts = name
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .map((p) => p.replace(/[^a-z0-9]/g, ""))
+    .filter(Boolean);
+  if (parts.length === 0) return "";
+  const base = parts.length === 1 ? parts[0]! : `${parts[0]![0]}.${parts[parts.length - 1]}`;
+  const taken = new Set(existingUsernames.map((u) => u.toLowerCase()));
+  if (!taken.has(base)) return base;
+  let suffix = 2;
+  while (taken.has(`${base}${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base}${suffix}`;
+}
+
 export default function AdminUsersPage() {
   const [roles, setRoles] = useState<RoleDto[]>([]);
   const [users, setUsers] = useState<UserDto[]>([]);
@@ -105,6 +123,15 @@ export default function AdminUsersPage() {
     const token = getStoredToken();
     if (!token) return;
 
+    const resolvedUsername = generateUsernameFromFullName(
+      fullName,
+      users.map((u) => u.username),
+    );
+    if (resolvedUsername.length < 3) {
+      setError("Enter a full name (e.g. Godfrey Twene) so username can be generated.");
+      return;
+    }
+
     const locObj = locations.find((l) => l.id === selectedLocationId);
     const res = await fetch(`${getApiUrl()}/api/v1/admin/users`, {
       method: "POST",
@@ -113,7 +140,7 @@ export default function AdminUsersPage() {
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
-        username,
+        username: resolvedUsername,
         fullName,
         ...(password ? { password } : {}),
         ...(pin ? { pin } : {}),
@@ -312,12 +339,27 @@ export default function AdminUsersPage() {
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.85rem" }}>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                  <span>Username</span>
-                  <input value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="e.g. tayiba.sup" style={{ padding: "0.55rem 0.65rem" }} />
+                  <span>Full Name</span>
+                  <input
+                    value={fullName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFullName(val);
+                      setUsername(generateUsernameFromFullName(val, users.map((u) => u.username)));
+                    }}
+                    required
+                    placeholder="e.g. Godfrey Twene"
+                    style={{ padding: "0.55rem 0.65rem" }}
+                  />
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                  <span>Full Name</span>
-                  <input value={fullName} onChange={(e) => setFullName(e.target.value)} required placeholder="Ama Mensah" style={{ padding: "0.55rem 0.65rem" }} />
+                  <span>Username (Auto-generated)</span>
+                  <input
+                    value={username}
+                    readOnly
+                    placeholder="e.g. g.twene"
+                    style={{ padding: "0.55rem 0.65rem", backgroundColor: "#F8FAFC", color: oystaTheme.colors.navy[800], fontWeight: 600 }}
+                  />
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                   <span>Password (Web)</span>
