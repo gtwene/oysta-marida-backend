@@ -1,7 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { ALL_ITEM_CATEGORIES } from "@oysta/shared";
+import {
+  ALL_ITEM_CATEGORIES,
+  getMeasurementUnit,
+  MEASUREMENT_UNITS,
+  toBaseQuantity,
+  type MeasurementUnitCode,
+} from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { getApiUrl, getStoredToken } from "../lib/auth-client";
 import { SearchableSelect } from "./SearchableSelect";
@@ -27,7 +33,7 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [category, setCategory] = useState("Dry Foods");
-  const [baseUnit, setBaseUnit] = useState<"G" | "ML" | "PIECE">("G");
+  const [measurementUnit, setMeasurementUnit] = useState<MeasurementUnitCode>("KG");
   const [packName, setPackName] = useState("");
   const [baseUnitsPerPack, setBaseUnitsPerPack] = useState("");
   const [saving, setSaving] = useState(false);
@@ -66,16 +72,21 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
         .replace(/^-|-$/g, "")
         .slice(0, 24)}-${Math.floor(100 + Math.random() * 900)}`;
 
-    const packs =
-      packName.trim() && baseUnitsPerPack.trim()
-        ? [
-            {
-              packName: packName.trim(),
-              baseUnitsPerPack: baseUnitsPerPack.trim(),
-              isDefaultPurchase: true,
-            },
-          ]
-        : [];
+    const unitDef = getMeasurementUnit(measurementUnit);
+    const packs: Array<{ packName: string; baseUnitsPerPack: string; isDefaultPurchase: boolean }> = [];
+    if (packName.trim() && baseUnitsPerPack.trim()) {
+      packs.push({
+        packName: packName.trim(),
+        baseUnitsPerPack: toBaseQuantity(baseUnitsPerPack.trim(), unitDef.factorToBase),
+        isDefaultPurchase: true,
+      });
+    } else if (unitDef.defaultPackName) {
+      packs.push({
+        packName: unitDef.defaultPackName,
+        baseUnitsPerPack: unitDef.factorToBase,
+        isDefaultPurchase: true,
+      });
+    }
 
     setSaving(true);
     try {
@@ -89,7 +100,7 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
           code: generatedCode,
           name: name.trim(),
           category: category.trim() || "General",
-          baseUnit,
+          baseUnit: unitDef.baseUnit,
           packs,
         }),
       });
@@ -166,18 +177,27 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
           />
         </label>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
-          <span>Base Unit</span>
+          <span>Measurement Unit</span>
           <SearchableSelect
-            value={baseUnit}
-            onChange={(val) => setBaseUnit(val as "G" | "ML" | "PIECE")}
-            placeholder="Select base unit..."
-            searchPlaceholder="Search unit..."
-            options={[
-              { value: "G", label: "Grams (G) — weight" },
-              { value: "ML", label: "Millilitres (ML) — volume" },
-              { value: "PIECE", label: "Piece (PIECE) — portions/units" },
-            ]}
+            value={measurementUnit}
+            onChange={(val) => setMeasurementUnit(val as MeasurementUnitCode)}
+            placeholder="Select unit..."
+            searchPlaceholder="Search kg, L, g, ml, bottle..."
+            options={MEASUREMENT_UNITS.map((u) => ({
+              value: u.code,
+              label: u.label,
+              keywords: `${u.code} ${u.shortLabel} ${u.label}`,
+            }))}
           />
+          {(() => {
+            const u = getMeasurementUnit(measurementUnit);
+            return u.factorToBase !== "1" || u.defaultPackName ? (
+              <span style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>
+                Ledger unit: <strong>{u.baseUnit}</strong>
+                {u.factorToBase !== "1" ? ` (1 ${u.shortLabel} = ${Number(u.factorToBase).toLocaleString()} ${u.baseUnit})` : ""}
+              </span>
+            ) : null;
+          })()}
         </label>
       </div>
 
@@ -192,12 +212,12 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
           />
         </label>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
-          <span>{baseUnit} per Pack (Optional)</span>
+          <span>{getMeasurementUnit(measurementUnit).shortLabel} per Pack (Optional)</span>
           <input
             inputMode="decimal"
             value={baseUnitsPerPack}
             onChange={(e) => setBaseUnitsPerPack(e.target.value)}
-            placeholder="e.g. 25000"
+            placeholder={getMeasurementUnit(measurementUnit).code === "KG" ? "e.g. 25" : getMeasurementUnit(measurementUnit).code === "L" ? "e.g. 5" : "e.g. 20"}
             style={{ padding: "0.5rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem" }}
           />
         </label>

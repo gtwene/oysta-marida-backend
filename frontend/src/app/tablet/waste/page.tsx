@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import {
+  getCompatibleInputUnits,
+  getDefaultInputUnitValue,
+  toBaseQuantity,
+} from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { SearchableSelect } from "../../../components/SearchableSelect";
@@ -24,6 +29,7 @@ export default function TabletWastePage() {
   const [items, setItems] = useState<ItemOption[]>([]);
   const [locationId, setLocationId] = useState("");
   const [itemId, setItemId] = useState("");
+  const [unitValue, setUnitValue] = useState("");
   const [baseQty, setBaseQty] = useState("");
   const [wasteType, setWasteType] = useState("SPOILAGE");
   const [reason, setReason] = useState("");
@@ -50,13 +56,18 @@ export default function TabletWastePage() {
           const d = (await itemRes.json()) as { items?: ItemOption[] };
           const list = d.items ?? [];
           setItems(list);
-          if (list.length > 0) setItemId(list[0]!.id);
+          if (list.length > 0) {
+            setItemId(list[0]!.id);
+            setUnitValue(getDefaultInputUnitValue(list[0]!.baseUnit));
+          }
         }
       })
       .catch(() => undefined);
   }, []);
 
   const selectedItem = items.find((i) => i.id === itemId);
+  const compatUnits = getCompatibleInputUnits(selectedItem?.baseUnit ?? "PIECE");
+  const activeUnit = compatUnits.find((u) => u.value === unitValue) ?? compatUnits[0]!;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -86,6 +97,7 @@ export default function TabletWastePage() {
 
     setSubmitting(true);
     try {
+      const convertedBaseQty = toBaseQuantity(baseQty, activeUnit.factorToBase);
       const res = await fetch(`${getApiUrl()}/api/v1/waste`, {
         method: "POST",
         headers: {
@@ -97,7 +109,7 @@ export default function TabletWastePage() {
           businessDate: new Date().toISOString().slice(0, 10),
           locationId,
           itemId,
-          baseQty,
+          baseQty: convertedBaseQty,
           wasteType,
           reason: reason.trim(),
         }),
@@ -107,7 +119,7 @@ export default function TabletWastePage() {
         setErrorMsg(data.error?.message ?? "Failed to record wastage.");
         return;
       }
-      setMsg(`Wastage recorded (${wasteType}: ${baseQty} ${selectedItem?.baseUnit ?? ""}) and deducted from stock.`);
+      setMsg(`Wastage recorded (${wasteType}: ${baseQty} ${activeUnit.shortLabel}) and deducted from stock.`);
       setBaseQty("");
       setReason("");
     } catch {
@@ -145,7 +157,11 @@ export default function TabletWastePage() {
             <span>Item</span>
             <SearchableSelect
               value={itemId}
-              onChange={setItemId}
+              onChange={(val) => {
+                setItemId(val);
+                const next = items.find((i) => i.id === val);
+                setUnitValue(next ? getDefaultInputUnitValue(next.baseUnit) : "");
+              }}
               required
               placeholder={items.length === 0 ? "No items in catalog" : "Select item..."}
               searchPlaceholder="Search item name or code..."
@@ -158,11 +174,25 @@ export default function TabletWastePage() {
           </label>
         </div>
 
-        <div className="oysta-grid-2">
+        <div className="oysta-form-grid">
           <label style={{ display: "grid", gap: "0.25rem" }}>
-            <span>Quantity ({selectedItem?.baseUnit ?? "base units"})</span>
+            <span>Unit</span>
+            <SearchableSelect
+              value={activeUnit.value}
+              onChange={setUnitValue}
+              searchPlaceholder="Search kg, L, g, ml..."
+              options={compatUnits.map((u) => ({
+                value: u.value,
+                label: u.label,
+                keywords: `${u.shortLabel} ${u.label}`,
+              }))}
+            />
+          </label>
+
+          <label style={{ display: "grid", gap: "0.25rem" }}>
+            <span>Quantity ({activeUnit.shortLabel})</span>
             <input
-              placeholder="e.g. 500"
+              placeholder={activeUnit.shortLabel === "kg" ? "e.g. 0.5" : activeUnit.shortLabel === "L" ? "e.g. 1.5" : "e.g. 5"}
               value={baseQty}
               onChange={(e) => setBaseQty(e.target.value)}
               required

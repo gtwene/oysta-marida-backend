@@ -1,7 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { ALL_ITEM_CATEGORIES } from "@oysta/shared";
+import {
+  ALL_ITEM_CATEGORIES,
+  getMeasurementUnit,
+  inferMeasurementUnit,
+  MEASUREMENT_UNITS,
+  toBaseQuantity,
+  toBaseUnitCost,
+  type MeasurementUnitCode,
+} from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { PageLoader } from "../../../components/PageLoader";
@@ -54,7 +62,7 @@ export default function StockItemsManagementPage() {
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [category, setCategory] = useState("Dry Foods");
-  const [baseUnit, setBaseUnit] = useState<"G" | "ML" | "PIECE">("G");
+  const [measurementUnit, setMeasurementUnit] = useState<MeasurementUnitCode>("KG");
   const [handlingMode, setHandlingMode] = useState<"PASS_THROUGH" | "PROCESSED">("PASS_THROUGH");
   const [storageType, setStorageType] = useState<"DRY" | "CHILLED" | "FROZEN" | "AMBIENT">("DRY");
   const [packName, setPackName] = useState("");
@@ -114,7 +122,7 @@ export default function StockItemsManagementPage() {
     setCode("");
     setName("");
     setCategory("Dry Foods");
-    setBaseUnit("G");
+    setMeasurementUnit("KG");
     setHandlingMode("PASS_THROUGH");
     setStorageType("DRY");
     setPackName("");
@@ -128,15 +136,21 @@ export default function StockItemsManagementPage() {
 
   function openEdit(item: ItemRow) {
     const defPack = item.packConversions.find((p) => p.isDefaultPurchase) ?? item.packConversions[0];
+    const inferred = inferMeasurementUnit(item.baseUnit, defPack?.packName, defPack?.baseUnitsPerPack);
+    const unitDef = getMeasurementUnit(inferred);
     setEditingItem(item);
     setCode(item.code);
     setName(item.name);
     setCategory(item.category);
-    setBaseUnit(item.baseUnit);
+    setMeasurementUnit(inferred);
     setHandlingMode(item.handlingMode);
     setStorageType(item.storageType);
     setPackName(defPack?.packName ?? "");
-    setBaseUnitsPerPack(defPack?.baseUnitsPerPack ?? "");
+    setBaseUnitsPerPack(
+      defPack
+        ? toBaseUnitCost(defPack.baseUnitsPerPack, unitDef.factorToBase)
+        : "",
+    );
     setUnitCostPerBase("");
     setIsCritical(item.isCritical);
     setErr(null);
@@ -151,10 +165,25 @@ export default function StockItemsManagementPage() {
     const token = getStoredToken();
     if (!token) return;
 
-    const packs =
-      packName.trim() && Number(baseUnitsPerPack) > 0
-        ? [{ packName: packName.trim(), baseUnitsPerPack: baseUnitsPerPack.trim(), isDefaultPurchase: true }]
-        : [];
+    const unitDef = getMeasurementUnit(measurementUnit);
+    const packs: Array<{ packName: string; baseUnitsPerPack: string; isDefaultPurchase: boolean }> = [];
+    if (packName.trim() && Number(baseUnitsPerPack) > 0) {
+      packs.push({
+        packName: packName.trim(),
+        baseUnitsPerPack: toBaseQuantity(baseUnitsPerPack.trim(), unitDef.factorToBase),
+        isDefaultPurchase: true,
+      });
+    } else if (unitDef.defaultPackName) {
+      packs.push({
+        packName: unitDef.defaultPackName,
+        baseUnitsPerPack: unitDef.factorToBase,
+        isDefaultPurchase: true,
+      });
+    }
+    const costPerBase =
+      unitCostPerBase.trim() && Number(unitCostPerBase) > 0
+        ? toBaseUnitCost(unitCostPerBase.trim(), unitDef.factorToBase)
+        : null;
 
     setSaving(true);
     try {
@@ -165,14 +194,12 @@ export default function StockItemsManagementPage() {
           body: JSON.stringify({
             name: name.trim(),
             category,
-            baseUnit,
+            baseUnit: unitDef.baseUnit,
             handlingMode,
             storageType,
             isCritical,
             ...(packs.length > 0 ? { packs } : {}),
-            ...(unitCostPerBase.trim() && Number(unitCostPerBase) > 0
-              ? { newUnitCostPerBase: unitCostPerBase.trim() }
-              : {}),
+            ...(costPerBase ? { newUnitCostPerBase: costPerBase } : {}),
           }),
         });
         const body = (await res.json()) as { error?: { message: string } };
@@ -189,14 +216,12 @@ export default function StockItemsManagementPage() {
             code: code.trim().toUpperCase(),
             name: name.trim(),
             category,
-            baseUnit,
+            baseUnit: unitDef.baseUnit,
             handlingMode,
             storageType,
             isCritical,
             packs,
-            ...(unitCostPerBase.trim() && Number(unitCostPerBase) > 0
-              ? { initialUnitCostPerBase: unitCostPerBase.trim() }
-              : {}),
+            ...(costPerBase ? { initialUnitCostPerBase: costPerBase } : {}),
           }),
         });
         const body = (await res.json()) as { error?: { message: string } };
@@ -239,31 +264,34 @@ export default function StockItemsManagementPage() {
 
   return (
     <AuthGuard requiredPermission="masters:write">
-      <main style={{ padding: "1.5rem", maxWidth: "1200px", margin: "0 auto", display: "grid", gap: "1.25rem" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
+      <main className="oysta-main-pad" style={{ maxWidth: "1200px", margin: "0 auto", display: "grid", gap: "1.15rem" }}>
+        <div className="oysta-page-header">
           <div>
-            <h1 style={{ margin: 0, color: oystaTheme.colors.navy[900], fontSize: "1.5rem", fontWeight: 800 }}>
+            <h1 style={{ margin: 0, color: oystaTheme.colors.navy[900], fontSize: "1.45rem", fontWeight: 800 }}>
               Stock Items (Add / Edit)
             </h1>
             <p style={{ margin: "0.2rem 0 0", color: oystaTheme.colors.status.neutral, fontSize: "0.875rem" }}>
               Configure whether each stock item is <strong>Pass-Through</strong> (Sub-store 1 → Sub-store 3 as-is, e.g. whisky, salt) or <strong>Processed</strong> (Sub-store 1 → Sub-store 2 → Sub-store 3, e.g. wings, goat, pineapple).
             </p>
           </div>
-          <button
-            type="button"
-            onClick={openCreate}
-            style={{
-              padding: "0.65rem 1.2rem",
-              borderRadius: "0.5rem",
-              backgroundColor: oystaTheme.colors.orange[500],
-              color: "#fff",
-              border: "none",
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
-          >
-            + Add Stock Item
-          </button>
+          <div className="oysta-page-header-actions">
+            <button
+              type="button"
+              onClick={openCreate}
+              style={{
+                padding: "0.65rem 1.2rem",
+                borderRadius: "0.5rem",
+                backgroundColor: oystaTheme.colors.orange[500],
+                color: "#fff",
+                border: "none",
+                fontWeight: 700,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              + Add Stock Item
+            </button>
+          </div>
         </div>
 
         {msg && <p style={{ margin: 0, color: oystaTheme.colors.status.ok, fontWeight: 600 }}>{msg}</p>}
@@ -274,11 +302,14 @@ export default function StockItemsManagementPage() {
             onSubmit={handleSave}
             style={{
               backgroundColor: "#fff",
-              padding: "1.25rem",
+              padding: "1.1rem 1.15rem",
               borderRadius: "0.75rem",
               border: `1px solid ${oystaTheme.colors.orange[500]}60`,
               display: "grid",
-              gap: "0.9rem",
+              gap: "1rem",
+              minWidth: 0,
+              maxWidth: "100%",
+              overflow: "visible",
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -294,7 +325,7 @@ export default function StockItemsManagementPage() {
               </button>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "0.75rem" }}>
+            <div className="oysta-form-grid">
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                 <span>Item Code</span>
                 <input
@@ -321,16 +352,28 @@ export default function StockItemsManagementPage() {
                 <SearchableSelect value={category} onChange={setCategory} options={categoryOptions} />
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>Base Unit</span>
+                <span>Measurement Unit</span>
                 <SearchableSelect
-                  value={baseUnit}
-                  onChange={(v) => setBaseUnit(v as "G" | "ML" | "PIECE")}
-                  options={[
-                    { value: "G", label: "Grams (G) — weight" },
-                    { value: "ML", label: "Millilitres (ML) — volume" },
-                    { value: "PIECE", label: "Piece (PIECE) — bottles/portions/boxes" },
-                  ]}
+                  value={measurementUnit}
+                  onChange={(v) => setMeasurementUnit(v as MeasurementUnitCode)}
+                  searchPlaceholder="Search kg, L, g, ml, bottle..."
+                  options={MEASUREMENT_UNITS.map((u) => ({
+                    value: u.code,
+                    label: u.label,
+                    keywords: `${u.code} ${u.shortLabel} ${u.label}`,
+                  }))}
                 />
+                {(() => {
+                  const u = getMeasurementUnit(measurementUnit);
+                  return u.factorToBase !== "1" || u.defaultPackName ? (
+                    <span style={{ fontSize: "0.74rem", fontWeight: 500, color: oystaTheme.colors.status.neutral }}>
+                      Ledger unit: <strong>{u.baseUnit}</strong>
+                      {u.factorToBase !== "1"
+                        ? ` (1 ${u.shortLabel} = ${Number(u.factorToBase).toLocaleString()} ${u.baseUnit})`
+                        : ""}
+                    </span>
+                  ) : null;
+                })()}
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                 <span>Stock Flow Path</span>
@@ -366,31 +409,55 @@ export default function StockItemsManagementPage() {
                 />
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>Base Units per Pack</span>
+                <span>{getMeasurementUnit(measurementUnit).shortLabel} per Pack (optional)</span>
                 <input
                   value={baseUnitsPerPack}
                   onChange={(e) => setBaseUnitsPerPack(e.target.value)}
                   inputMode="decimal"
-                  placeholder="e.g. 25000 or 20"
+                  placeholder={getMeasurementUnit(measurementUnit).code === "KG" ? "e.g. 25" : getMeasurementUnit(measurementUnit).code === "L" ? "e.g. 5" : "e.g. 20"}
                   style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
                 />
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>{editingItem ? "New Unit Cost / Base (GHS, optional)" : "Initial Unit Cost / Base (GHS)"}</span>
+                <span>
+                  {editingItem
+                    ? `New Cost per ${getMeasurementUnit(measurementUnit).shortLabel} (GHS, optional)`
+                    : `Initial Cost per ${getMeasurementUnit(measurementUnit).shortLabel} (GHS)`}
+                </span>
                 <input
                   value={unitCostPerBase}
                   onChange={(e) => setUnitCostPerBase(e.target.value)}
                   inputMode="decimal"
-                  placeholder={editingItem?.latestCostPerBase ? `Current: ${Number(editingItem.latestCostPerBase).toFixed(4)}` : "e.g. 0.025"}
+                  placeholder={
+                    editingItem?.latestCostPerBase
+                      ? `Current: ${(
+                          Number(editingItem.latestCostPerBase) *
+                          Number(getMeasurementUnit(measurementUnit).factorToBase)
+                        ).toFixed(2)} / ${getMeasurementUnit(measurementUnit).shortLabel}`
+                      : getMeasurementUnit(measurementUnit).code === "KG"
+                        ? "e.g. 25.00"
+                        : "e.g. 0.025"
+                  }
                   style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
                 />
               </label>
             </div>
 
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem", fontSize: "0.85rem", fontWeight: 600 }}>
+            <div className="oysta-form-footer">
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.55rem",
+                  fontSize: "0.86rem",
+                  fontWeight: 600,
+                  color: oystaTheme.colors.navy[900],
+                  cursor: "pointer",
+                  userSelect: "none",
+                }}
+              >
                 <input type="checkbox" checked={isCritical} onChange={(e) => setIsCritical(e.target.checked)} />
-                Critical stock item (daily check)
+                <span>Critical stock item (daily check)</span>
               </label>
               <button
                 type="submit"
@@ -412,7 +479,7 @@ export default function StockItemsManagementPage() {
           </form>
         )}
 
-        <div style={{ display: "flex", gap: "0.65rem", flexWrap: "wrap", alignItems: "center" }}>
+        <div className="oysta-filter-bar">
           <input
             value={search}
             onChange={(e) => {
@@ -420,38 +487,35 @@ export default function StockItemsManagementPage() {
               setPage(1);
             }}
             placeholder="Search item code, name, or category..."
-            style={{ padding: "0.55rem 0.75rem", flex: "1 1 240px", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
+            style={{ padding: "0.55rem 0.75rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem", minHeight: "44px" }}
           />
-          <div style={{ minWidth: "200px" }}>
-            <SearchableSelect
-              value={modeFilter}
-              onChange={(v) => {
-                setModeFilter(v);
-                setPage(1);
-              }}
-              options={[
-                { value: "ALL", label: "All Flow Paths" },
-                { value: "PASS_THROUGH", label: "Pass-Through Only" },
-                { value: "PROCESSED", label: "Processed Only" },
-              ]}
-            />
-          </div>
-          <div style={{ minWidth: "200px" }}>
-            <SearchableSelect
-              value={catFilter}
-              onChange={(v) => {
-                setCatFilter(v);
-                setPage(1);
-              }}
-              options={[{ value: "ALL", label: "All Categories" }, ...categoryOptions]}
-            />
-          </div>
+          <SearchableSelect
+            value={modeFilter}
+            onChange={(v) => {
+              setModeFilter(v);
+              setPage(1);
+            }}
+            options={[
+              { value: "ALL", label: "All Flow Paths" },
+              { value: "PASS_THROUGH", label: "Pass-Through Only" },
+              { value: "PROCESSED", label: "Processed Only" },
+            ]}
+          />
+          <SearchableSelect
+            value={catFilter}
+            onChange={(v) => {
+              setCatFilter(v);
+              setPage(1);
+            }}
+            options={[{ value: "ALL", label: "All Categories" }, ...categoryOptions]}
+          />
         </div>
 
         {loading ? (
           <PageLoader label="Loading stock items..." />
         ) : (
-          <div style={{ overflowX: "auto", backgroundColor: "#fff", border: "1px solid #E2E8F0", borderRadius: "0.75rem" }}>
+          <div style={{ backgroundColor: "#fff", border: "1px solid #E2E8F0", borderRadius: "0.75rem", overflow: "hidden" }}>
+            <div className="oysta-table-wrap">
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
               <thead>
                 <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#fff", textAlign: "left" }}>
@@ -481,7 +545,13 @@ export default function StockItemsManagementPage() {
                         <td style={{ padding: "0.68rem", fontFamily: "monospace", fontWeight: 600 }}>{item.code}</td>
                         <td style={{ padding: "0.68rem", fontWeight: 700 }}>{item.name}</td>
                         <td style={{ padding: "0.68rem" }}>{item.category}</td>
-                        <td style={{ padding: "0.68rem" }}>{item.baseUnit}</td>
+                        <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
+                          {item.baseUnit === "G"
+                            ? "G (kg)"
+                            : item.baseUnit === "ML"
+                              ? "ML (L / cl)"
+                              : "PIECE"}
+                        </td>
                         <td style={{ padding: "0.68rem" }}>
                           <span
                             style={{
@@ -546,6 +616,7 @@ export default function StockItemsManagementPage() {
                 )}
               </tbody>
             </table>
+            </div>
             <Pagination
               totalItems={filtered.length}
               page={page}

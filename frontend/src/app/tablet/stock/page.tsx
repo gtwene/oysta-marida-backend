@@ -269,7 +269,7 @@ export default function TabletStockPage() {
 
         {/* Summary KPI Cards for 3-stage zero double counting */}
         {chainSummary && (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))", gap: "0.75rem" }}>
+          <div className="oysta-kpi-grid">
             <div style={{ padding: "0.85rem", borderRadius: "0.6rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.navy[900]}`, backgroundColor: "#F8FAFC" }}>
               <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Sub-store 1 · Bulk</div>
               <div style={{ fontSize: "1.2rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>GHS {chainSummary.stage1ValueGhs}</div>
@@ -357,7 +357,7 @@ export default function TabletStockPage() {
                   <div style={{ fontSize: "0.72rem", fontWeight: 700, color: oystaTheme.colors.status.neutral, textTransform: "uppercase", letterSpacing: "0.04em" }}>
                     Food &amp; Store ({foodCats.length})
                   </div>
-                  <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+                  <div className="oysta-pill-strip">
                     {foodCats.map(renderPill)}
                   </div>
                 </div>
@@ -368,7 +368,7 @@ export default function TabletStockPage() {
                   <div style={{ fontSize: "0.72rem", fontWeight: 700, color: oystaTheme.colors.status.neutral, textTransform: "uppercase", letterSpacing: "0.04em" }}>
                     Beverages &amp; Bar ({bevCats.length})
                   </div>
-                  <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+                  <div className="oysta-pill-strip">
                     {bevCats.map(renderPill)}
                   </div>
                 </div>
@@ -379,7 +379,7 @@ export default function TabletStockPage() {
                   <div style={{ fontSize: "0.72rem", fontWeight: 700, color: oystaTheme.colors.status.neutral, textTransform: "uppercase", letterSpacing: "0.04em" }}>
                     Other Operating Categories ({otherCats.length})
                   </div>
-                  <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+                  <div className="oysta-pill-strip">
                     {otherCats.map(renderPill)}
                   </div>
                 </div>
@@ -418,7 +418,7 @@ export default function TabletStockPage() {
             ))}
           </div>
 
-          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+          <div className="oysta-filter-bar" style={{ width: "100%" }}>
             {tab === "daily" && (
               <>
                 <input

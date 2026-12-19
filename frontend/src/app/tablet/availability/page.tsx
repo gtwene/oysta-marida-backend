@@ -330,16 +330,16 @@ export default function CashierAvailabilityPage() {
   return (
     <div style={{ display: "grid", gap: "1.2rem" }}>
       {/* Header */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.75rem" }}>
+      <div className="oysta-page-header">
         <div>
-          <h1 style={{ margin: 0, fontSize: "1.5rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
+          <h1 style={{ margin: 0, fontSize: "1.45rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
             Check Food &amp; Drink Availability
           </h1>
           <p style={{ margin: "0.25rem 0 0", fontSize: "0.9rem", color: oystaTheme.colors.status.neutral }}>
             Verify if kitchen or bar staff claims are true — checks live stock across Kitchen/Bar, Portioned Store, and Bulk Main Store.
           </p>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+        <div className="oysta-page-header-actions">
           {data?.checkedAt && (
             <span style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral }}>
               Live as of {new Date(data.checkedAt).toLocaleTimeString()}
@@ -411,7 +411,7 @@ export default function CashierAvailabilityPage() {
       )}
 
       {/* 4 Summary KPI Cards (Clickable Filters) */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "0.85rem" }}>
+      <div className="oysta-kpi-grid">
         {[
           {
             key: "AVAILABLE_IN_UNIT",
@@ -528,7 +528,7 @@ export default function CashierAvailabilityPage() {
           </button>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.75rem" }}>
+        <div className="oysta-filter-bar">
           <input
             type="text"
             value={search}
@@ -567,7 +567,7 @@ export default function CashierAvailabilityPage() {
         <PageLoader label="Checking live stock across Kitchen/Bar & Main Store..." />
       ) : activeTab === "dishes" ? (
         <section style={{ backgroundColor: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "0.75rem", overflow: "hidden" }}>
-          <div style={{ overflowX: "auto" }}>
+          <div className="oysta-table-wrap">
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
               <thead>
                 <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#FFFFFF", textAlign: "left" }}>
@@ -684,7 +684,7 @@ export default function CashierAvailabilityPage() {
         </section>
       ) : (
         <section style={{ backgroundColor: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "0.75rem", overflow: "hidden" }}>
-          <div style={{ overflowX: "auto" }}>
+          <div className="oysta-table-wrap">
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
               <thead>
                 <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#FFFFFF", textAlign: "left" }}>

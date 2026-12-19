@@ -70,7 +70,7 @@ export function SearchableSelect({
   }, [open]);
 
   return (
-    <div ref={containerRef} style={{ position: "relative", width: "100%", ...style }}>
+    <div ref={containerRef} style={{ position: "relative", width: "100%", minWidth: 0, maxWidth: "100%", ...style }}>
       {/* Hidden native input for HTML5 required validation */}
       {required && (
         <input
@@ -108,10 +108,12 @@ export function SearchableSelect({
           color: selectedOption ? oystaTheme.colors.navy[900] : oystaTheme.colors.status.neutral,
           cursor: disabled ? "not-allowed" : "pointer",
           textAlign: "left",
-          minHeight: "2.45rem",
+          minHeight: "44px",
+          minWidth: 0,
+          maxWidth: "100%",
         }}
       >
-        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {selectedOption ? selectedOption.label : placeholder}
         </span>
         <span style={{ fontSize: "0.7rem", color: oystaTheme.colors.status.neutral, flexShrink: 0 }}>
@@ -127,6 +129,7 @@ export function SearchableSelect({
             left: 0,
             right: 0,
             zIndex: 60,
+            maxWidth: "100%",
             backgroundColor: "#FFFFFF",
             border: "1px solid #CBD5E1",
             borderRadius: "0.55rem",
@@ -146,7 +149,8 @@ export function SearchableSelect({
                 padding: "0.45rem 0.6rem",
                 border: "1px solid #CBD5E1",
                 borderRadius: "0.4rem",
-                fontSize: "0.85rem",
+                fontSize: "16px",
+                minHeight: "40px",
                 outline: "none",
                 backgroundColor: "#FFFFFF",
               }}
@@ -172,7 +176,8 @@ export function SearchableSelect({
                       display: "block",
                       width: "100%",
                       textAlign: "left",
-                      padding: "0.55rem 0.75rem",
+                      padding: "0.65rem 0.75rem",
+                      minHeight: "42px",
                       border: "none",
                       borderBottom: "1px solid #F1F5F9",
                       backgroundColor: isSelected ? "#FFF7ED" : "#FFFFFF",

@@ -1,6 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  getCompatibleInputUnits,
+  getDefaultInputUnitValue,
+  toBaseQuantity,
+} from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { PageLoader } from "../../../components/PageLoader";
@@ -49,6 +54,7 @@ export default function RequisitionsPage() {
   const [locationId, setLocationId] = useState("");
   const [sourceLocationId, setSourceLocationId] = useState("");
   const [itemId, setItemId] = useState("");
+  const [unitValue, setUnitValue] = useState("");
   const [requestedQty, setRequestedQty] = useState("");
   const [neededByDate, setNeededByDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [reason, setReason] = useState("");
@@ -95,6 +101,7 @@ export default function RequisitionsPage() {
         setItems(list);
         if (list.length > 0) {
           setItemId((prev) => prev || list[0]!.id);
+          setUnitValue((prev) => prev || getDefaultInputUnitValue(list[0]!.baseUnit));
         }
       }
 
@@ -118,6 +125,8 @@ export default function RequisitionsPage() {
   }, [loadData]);
 
   const selectedItem = items.find((i) => i.id === itemId);
+  const compatUnits = getCompatibleInputUnits(selectedItem?.baseUnit ?? "PIECE");
+  const activeUnit = compatUnits.find((u) => u.value === unitValue) ?? compatUnits[0]!;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -147,6 +156,7 @@ export default function RequisitionsPage() {
 
     setSubmitting(true);
     try {
+      const convertedBaseQty = toBaseQuantity(requestedQty, activeUnit.factorToBase);
       const res = await fetch(`${getApiUrl()}/api/v1/inventory/requisitions`, {
         method: "POST",
         headers: {
@@ -161,7 +171,7 @@ export default function RequisitionsPage() {
           lines: [
             {
               itemId,
-              requestedQty,
+              requestedQty: convertedBaseQty,
               unit: selectedItem?.baseUnit ?? "G",
             },
           ],
@@ -250,16 +260,6 @@ export default function RequisitionsPage() {
               }))}
             />
           </label>
-          {showAddItem && (
-            <QuickAddItemForm
-              onCancel={() => setShowAddItem(false)}
-              onCreated={(created: CreatedItemOption) => {
-                setItems((prev) => [...prev, created]);
-                setItemId(created.id);
-                setShowAddItem(false);
-              }}
-            />
-          )}
 
           <label style={{ display: "grid", gap: "0.25rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -274,7 +274,11 @@ export default function RequisitionsPage() {
             </div>
             <SearchableSelect
               value={itemId}
-              onChange={setItemId}
+              onChange={(val) => {
+                setItemId(val);
+                const next = items.find((i) => i.id === val);
+                setUnitValue(next ? getDefaultInputUnitValue(next.baseUnit) : "");
+              }}
               required
               placeholder={items.length === 0 ? "No items in catalog" : "Select item..."}
               searchPlaceholder="Search item name or code..."
@@ -291,20 +295,34 @@ export default function RequisitionsPage() {
               onCreated={(created: CreatedItemOption) => {
                 setItems((prev) => [...prev, created]);
                 setItemId(created.id);
+                setUnitValue(getDefaultInputUnitValue(created.baseUnit));
                 setShowAddItem(false);
               }}
             />
           )}
 
-          <div className="oysta-grid-2">
+          <div className="oysta-form-grid">
             <label style={{ display: "grid", gap: "0.25rem" }}>
-              <span>Requested Quantity ({selectedItem?.baseUnit ?? "unit"})</span>
+              <span>Unit</span>
+              <SearchableSelect
+                value={activeUnit.value}
+                onChange={setUnitValue}
+                searchPlaceholder="Search kg, L, g, ml..."
+                options={compatUnits.map((u) => ({
+                  value: u.value,
+                  label: u.label,
+                  keywords: `${u.shortLabel} ${u.label}`,
+                }))}
+              />
+            </label>
+            <label style={{ display: "grid", gap: "0.25rem" }}>
+              <span>Requested Quantity ({activeUnit.shortLabel})</span>
               <input
                 value={requestedQty}
                 onChange={(e) => setRequestedQty(e.target.value)}
                 required
                 inputMode="decimal"
-                placeholder="e.g. 5000"
+                placeholder={activeUnit.shortLabel === "kg" ? "e.g. 5" : activeUnit.shortLabel === "L" ? "e.g. 2" : "e.g. 10"}
                 style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
               />
             </label>

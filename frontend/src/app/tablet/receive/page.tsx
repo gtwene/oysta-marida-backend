@@ -1,6 +1,13 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import {
+  getCompatibleInputUnits,
+  getDefaultInputUnitValue,
+  isVirtualUnitValue,
+  toBaseQuantity,
+  toBaseUnitCost,
+} from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { QuickAddItemForm, type CreatedItemOption } from "../../../components/QuickAddItemForm";
@@ -66,6 +73,7 @@ export default function ReceivePage() {
           if (d?.items && d.items.length > 0) {
             setItems(d.items);
             setItemId(d.items[0]!.id);
+            setPackConversionId(getDefaultInputUnitValue(d.items[0]!.baseUnit));
           }
         }
       })
@@ -75,6 +83,15 @@ export default function ReceivePage() {
 
   const selectedItem = items.find((i) => i.id === itemId);
   const itemPacks = selectedItem?.packConversions ?? [];
+  const compatUnits = getCompatibleInputUnits(selectedItem?.baseUnit ?? "PIECE");
+  const activeVirtualUnit = isVirtualUnitValue(packConversionId)
+    ? compatUnits.find((u) => u.value === packConversionId) ?? null
+    : null;
+  const activeUnitLabel = activeVirtualUnit
+    ? activeVirtualUnit.shortLabel
+    : packConversionId
+      ? itemPacks.find((p) => p.id === packConversionId)?.packName ?? "pack"
+      : selectedItem?.baseUnit ?? "base unit";
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -104,6 +121,15 @@ export default function ReceivePage() {
     try {
       const today = new Date().toISOString().slice(0, 10);
       const token = getStoredToken();
+      const isVirtual = isVirtualUnitValue(packConversionId);
+      const lineQty =
+        isVirtual && activeVirtualUnit
+          ? toBaseQuantity(acceptedQty, activeVirtualUnit.factorToBase)
+          : acceptedQty;
+      const lineCost =
+        isVirtual && activeVirtualUnit
+          ? toBaseUnitCost(unitCost, activeVirtualUnit.factorToBase)
+          : unitCost;
       const result = await enqueueAndSyncIfOnline(
         "RECEIPT",
         today,
@@ -113,9 +139,9 @@ export default function ReceivePage() {
           lines: [
             {
               itemId,
-              ...(packConversionId ? { packConversionId } : {}),
-              acceptedQty,
-              unitCost,
+              ...(packConversionId && !isVirtual ? { packConversionId } : {}),
+              acceptedQty: lineQty,
+              unitCost: lineCost,
             },
           ],
         },
@@ -180,7 +206,8 @@ export default function ReceivePage() {
             value={itemId}
             onChange={(val) => {
               setItemId(val);
-              setPackConversionId("");
+              const next = items.find((i) => i.id === val);
+              setPackConversionId(next ? getDefaultInputUnitValue(next.baseUnit) : "");
             }}
             required
             placeholder={items.length === 0 ? "No items in catalog yet" : "Select item..."}
@@ -193,14 +220,18 @@ export default function ReceivePage() {
           />
         </label>
         <label style={{ display: "grid", gap: "0.25rem" }}>
-          <span>Pack / Weight Unit</span>
+          <span>Pack / Measurement Unit</span>
           <SearchableSelect
             value={packConversionId}
             onChange={setPackConversionId}
-            placeholder={`Base Unit (${selectedItem?.baseUnit ?? "G/ML/PIECE"})`}
-            searchPlaceholder="Search pack unit..."
+            placeholder="Select unit (kg, L, pack...)"
+            searchPlaceholder="Search kg, L, g, ml, pack..."
             options={[
-              { value: "", label: `Base Unit (${selectedItem?.baseUnit ?? "G/ML/PIECE"})` },
+              ...compatUnits.map((u) => ({
+                value: u.value,
+                label: u.label,
+                keywords: `${u.shortLabel} ${u.label}`,
+              })),
               ...itemPacks.map((p) => ({
                 value: p.id,
                 label: `${p.packName} (${p.baseUnitsPerPack} ${selectedItem?.baseUnit})`,
@@ -216,19 +247,23 @@ export default function ReceivePage() {
           onCreated={(created: CreatedItemOption) => {
             setItems((prev) => [...prev, created]);
             setItemId(created.id);
-            setPackConversionId(created.packConversions?.[0]?.id ?? "");
+            setPackConversionId(
+              created.packConversions?.[0]?.id ?? getDefaultInputUnitValue(created.baseUnit),
+            );
             setShowAddItem(false);
           }}
         />
       )}
-      <label style={{ display: "grid", gap: "0.25rem" }}>
-        <span>Accepted Quantity ({packConversionId ? "packs/boxes/bags" : selectedItem?.baseUnit ?? "base unit"})</span>
-        <input value={acceptedQty} onChange={(e) => setAcceptedQty(e.target.value)} required inputMode="decimal" style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }} />
-      </label>
-      <label style={{ display: "grid", gap: "0.25rem" }}>
-        <span>Unit Cost (GHS per {packConversionId ? "pack/box/bag" : selectedItem?.baseUnit ?? "unit"})</span>
-        <input value={unitCost} onChange={(e) => setUnitCost(e.target.value)} required inputMode="decimal" style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }} />
-      </label>
+      <div className="oysta-grid-2">
+        <label style={{ display: "grid", gap: "0.25rem" }}>
+          <span>Accepted Quantity ({activeUnitLabel})</span>
+          <input value={acceptedQty} onChange={(e) => setAcceptedQty(e.target.value)} required inputMode="decimal" style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }} />
+        </label>
+        <label style={{ display: "grid", gap: "0.25rem" }}>
+          <span>Unit Cost (GHS per {activeUnitLabel})</span>
+          <input value={unitCost} onChange={(e) => setUnitCost(e.target.value)} required inputMode="decimal" style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }} />
+        </label>
+      </div>
       <button
         type="submit"
         disabled={submitting || !locationId || !itemId}

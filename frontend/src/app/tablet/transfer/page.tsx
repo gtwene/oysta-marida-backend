@@ -1,6 +1,12 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import {
+  getCompatibleInputUnits,
+  getDefaultInputUnitValue,
+  isVirtualUnitValue,
+  toBaseQuantity,
+} from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { SearchableSelect } from "../../../components/SearchableSelect";
@@ -65,6 +71,7 @@ export default function TransferPage() {
           if (d?.items && d.items.length > 0) {
             setItems(d.items);
             setItemId(d.items[0]!.id);
+            setPackConversionId(getDefaultInputUnitValue(d.items[0]!.baseUnit));
           }
         }
       })
@@ -74,6 +81,15 @@ export default function TransferPage() {
 
   const selectedItem = items.find((i) => i.id === itemId);
   const itemPacks = selectedItem?.packConversions ?? [];
+  const compatUnits = getCompatibleInputUnits(selectedItem?.baseUnit ?? "PIECE");
+  const activeVirtualUnit = isVirtualUnitValue(packConversionId)
+    ? compatUnits.find((u) => u.value === packConversionId) ?? null
+    : null;
+  const activeUnitLabel = activeVirtualUnit
+    ? activeVirtualUnit.shortLabel
+    : packConversionId
+      ? itemPacks.find((p) => p.id === packConversionId)?.packName ?? "pack"
+      : selectedItem?.baseUnit ?? "base unit";
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -102,6 +118,11 @@ export default function TransferPage() {
     try {
       const today = new Date().toISOString().slice(0, 10);
       const token = getStoredToken();
+      const isVirtual = isVirtualUnitValue(packConversionId);
+      const lineQty =
+        isVirtual && activeVirtualUnit
+          ? toBaseQuantity(inputQty, activeVirtualUnit.factorToBase)
+          : inputQty;
       const result = await enqueueAndSyncIfOnline(
         "TRANSFER",
         today,
@@ -113,8 +134,8 @@ export default function TransferPage() {
           lines: [
             {
               itemId,
-              ...(packConversionId ? { packConversionId } : {}),
-              inputQty,
+              ...(packConversionId && !isVirtual ? { packConversionId } : {}),
+              inputQty: lineQty,
             },
           ],
         },
@@ -184,7 +205,8 @@ export default function TransferPage() {
             value={itemId}
             onChange={(val) => {
               setItemId(val);
-              setPackConversionId("");
+              const next = items.find((i) => i.id === val);
+              setPackConversionId(next ? getDefaultInputUnitValue(next.baseUnit) : "");
             }}
             required
             placeholder={items.length === 0 ? "No items in catalog yet" : "Select item..."}
@@ -197,14 +219,18 @@ export default function TransferPage() {
           />
         </label>
         <label style={{ display: "grid", gap: "0.25rem" }}>
-          <span>Pack / Weight Unit</span>
+          <span>Pack / Measurement Unit</span>
           <SearchableSelect
             value={packConversionId}
             onChange={setPackConversionId}
-            placeholder={`Base Unit (${selectedItem?.baseUnit ?? "G/ML/PIECE"})`}
-            searchPlaceholder="Search pack unit..."
+            placeholder="Select unit (kg, L, pack...)"
+            searchPlaceholder="Search kg, L, g, ml, pack..."
             options={[
-              { value: "", label: `Base Unit (${selectedItem?.baseUnit ?? "G/ML/PIECE"})` },
+              ...compatUnits.map((u) => ({
+                value: u.value,
+                label: u.label,
+                keywords: `${u.shortLabel} ${u.label}`,
+              })),
               ...itemPacks.map((p) => ({
                 value: p.id,
                 label: `${p.packName} (${p.baseUnitsPerPack} ${selectedItem?.baseUnit})`,
@@ -215,7 +241,7 @@ export default function TransferPage() {
         </label>
       </div>
       <label style={{ display: "grid", gap: "0.25rem" }}>
-        <span>Quantity ({packConversionId ? "packs/boxes/bags" : selectedItem?.baseUnit ?? "base unit"})</span>
+        <span>Quantity ({activeUnitLabel})</span>
         <input value={inputQty} onChange={(e) => setInputQty(e.target.value)} required inputMode="decimal" style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }} />
       </label>
       <button
