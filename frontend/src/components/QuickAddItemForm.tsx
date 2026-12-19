@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ALL_ITEM_CATEGORIES } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { getApiUrl, getStoredToken } from "../lib/auth-client";
 import { SearchableSelect } from "./SearchableSelect";
@@ -25,7 +26,7 @@ interface QuickAddItemFormProps {
 export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps) {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const [category, setCategory] = useState("Meat");
+  const [category, setCategory] = useState("Dry Foods");
   const [baseUnit, setBaseUnit] = useState<"G" | "ML" | "PIECE">("G");
   const [packName, setPackName] = useState("");
   const [baseUnitsPerPack, setBaseUnitsPerPack] = useState("");
@@ -161,17 +162,7 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
             onChange={setCategory}
             placeholder="Select category..."
             searchPlaceholder="Search category..."
-            options={[
-              { value: "Meat", label: "Meat" },
-              { value: "Poultry", label: "Poultry" },
-              { value: "Seafood & Fish", label: "Seafood & Fish" },
-              { value: "Dry Goods", label: "Dry Goods" },
-              { value: "Portions", label: "Portions" },
-              { value: "Vegetables & Produce", label: "Vegetables & Produce" },
-              { value: "Beverages", label: "Beverages" },
-              { value: "Packaging", label: "Packaging" },
-              { value: "Other", label: "Other" },
-            ]}
+            options={ALL_ITEM_CATEGORIES.map((c) => ({ value: c, label: c, keywords: c }))}
           />
         </label>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>

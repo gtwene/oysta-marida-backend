@@ -5,6 +5,8 @@ import {
   createRequisition,
   fulfillRequisition,
   getBalances,
+  getDailyStockSummary,
+  getStockChain,
   listRequisitions,
   postStockBreakdown,
   postTransfer,
@@ -123,6 +125,43 @@ inventoryRouter.post(
   },
 );
 
+inventoryRouter.get(
+  "/chain",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const q = typeof req.query.q === "string" ? req.query.q : undefined;
+      const category = typeof req.query.category === "string" ? req.query.category : undefined;
+      const handlingMode =
+        req.query.handlingMode === "PASS_THROUGH" || req.query.handlingMode === "PROCESSED"
+          ? req.query.handlingMode
+          : undefined;
+      const chain = await getStockChain(req.auth!, { q, category, handlingMode });
+      res.json(chain);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+inventoryRouter.get(
+  "/daily-stock",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const date =
+        typeof req.query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+          ? req.query.date
+          : new Date().toISOString().slice(0, 10);
+      const locationId = typeof req.query.locationId === "string" ? req.query.locationId : undefined;
+      const daily = await getDailyStockSummary(req.auth!, { date, locationId });
+      res.json(daily);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 inventoryRouter.post(
   "/breakdown",
   authenticate,
@@ -133,10 +172,15 @@ inventoryRouter.post(
         .object({
           requestId: z.string().min(8),
           businessDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-          locationId: z.string().uuid(),
+          locationId: z.string().uuid().optional(),
+          sourceLocationId: z.string().uuid().optional(),
+          destinationLocationId: z.string().uuid().optional(),
           sourceItemId: z.string().uuid(),
           sourcePackConversionId: z.string().uuid().optional(),
           sourceQty: z.string(),
+          wasteQtyBase: z.string().optional(),
+          wasteType: z.enum(["SPOILAGE", "PREP_LOSS", "REJECT"]).optional(),
+          wasteReason: z.string().optional(),
           reason: z.string().optional(),
           outputs: z
             .array(

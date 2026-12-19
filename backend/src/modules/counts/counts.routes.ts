@@ -4,12 +4,22 @@ import { authenticate, requirePermission, type AuthenticatedRequest } from "../a
 import {
   approveCountAdjustment,
   getCountSession,
+  listCountSessions,
   openCountSession,
   recordCountLines,
   submitCountSession,
 } from "./counts.service.js";
 
 export const countsRouter: Router = Router();
+
+countsRouter.get("/", authenticate, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const counts = await listCountSessions(req.auth!);
+    res.json({ counts });
+  } catch (err) {
+    next(err);
+  }
+});
 
 countsRouter.post(
   "/",

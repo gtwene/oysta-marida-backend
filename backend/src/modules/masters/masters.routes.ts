@@ -14,6 +14,7 @@ import {
   listOutlets,
   listSuppliers,
   searchItems,
+  updateItemWithPacks,
 } from "./masters.service.js";
 
 export const mastersRouter: Router = Router();
@@ -24,12 +25,14 @@ const createItemSchema = z.object({
   specification: z.string().optional(),
   category: z.string().min(2),
   baseUnit: z.enum(["G", "ML", "PIECE"]),
+  handlingMode: z.enum(["PASS_THROUGH", "PROCESSED"]).default("PASS_THROUGH"),
   storageType: z.enum(["DRY", "CHILLED", "FROZEN", "AMBIENT"]).optional(),
   shelfLifeDays: z.number().int().positive().optional(),
   isPerishable: z.boolean().optional(),
   trackLots: z.boolean().optional(),
   isCritical: z.boolean().optional(),
   densityGPerMl: z.string().optional(),
+  initialUnitCostPerBase: z.string().optional(),
   packs: z
     .array(
       z.object({
@@ -39,6 +42,30 @@ const createItemSchema = z.object({
       }),
     )
     .default([]),
+});
+
+const updateItemSchema = z.object({
+  name: z.string().min(2).max(200).optional(),
+  specification: z.string().nullable().optional(),
+  category: z.string().min(2).optional(),
+  baseUnit: z.enum(["G", "ML", "PIECE"]).optional(),
+  handlingMode: z.enum(["PASS_THROUGH", "PROCESSED"]).optional(),
+  storageType: z.enum(["DRY", "CHILLED", "FROZEN", "AMBIENT"]).optional(),
+  shelfLifeDays: z.number().int().positive().nullable().optional(),
+  isPerishable: z.boolean().optional(),
+  trackLots: z.boolean().optional(),
+  isCritical: z.boolean().optional(),
+  isActive: z.boolean().optional(),
+  newUnitCostPerBase: z.string().optional(),
+  packs: z
+    .array(
+      z.object({
+        packName: z.string().min(1),
+        baseUnitsPerPack: z.string().min(1),
+        isDefaultPurchase: z.boolean().optional(),
+      }),
+    )
+    .optional(),
 });
 
 mastersRouter.get("/outlets", authenticate, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
@@ -63,9 +90,14 @@ mastersRouter.get("/items", authenticate, async (req: AuthenticatedRequest, res:
   try {
     const q = typeof req.query.q === "string" ? req.query.q : undefined;
     const category = typeof req.query.category === "string" ? req.query.category : undefined;
+    const handlingMode =
+      req.query.handlingMode === "PASS_THROUGH" || req.query.handlingMode === "PROCESSED"
+        ? req.query.handlingMode
+        : undefined;
+    const includeInactive = req.query.includeInactive === "true";
     const isCritical =
       req.query.isCritical === "true" ? true : req.query.isCritical === "false" ? false : undefined;
-    const items = await searchItems({ q, category, isCritical });
+    const items = await searchItems({ q, category, handlingMode, isCritical, includeInactive });
     res.json({ items });
   } catch (err) {
     next(err);
@@ -81,6 +113,21 @@ mastersRouter.post(
       const body = createItemSchema.parse(req.body);
       const item = await createItemWithPacks(body, req.auth!.userId);
       res.status(201).json({ item });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+mastersRouter.patch(
+  "/items/:id",
+  authenticate,
+  requirePermission("masters:write"),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const body = updateItemSchema.parse(req.body);
+      const item = await updateItemWithPacks(String(req.params.id), body, req.auth!.userId);
+      res.json({ item });
     } catch (err) {
       next(err);
     }

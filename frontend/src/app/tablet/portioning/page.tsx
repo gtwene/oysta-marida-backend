@@ -11,6 +11,7 @@ interface LocationOption {
   id: string;
   code: string;
   name: string;
+  stockStage?: string;
 }
 
 interface PackOption {
@@ -24,6 +25,7 @@ interface ItemOption {
   code: string;
   name: string;
   baseUnit: string;
+  handlingMode?: string;
   packConversions?: PackOption[];
 }
 
@@ -36,10 +38,14 @@ interface PortionOutputRow {
 export default function PortioningPage() {
   const [locations, setLocations] = useState<LocationOption[]>([]);
   const [items, setItems] = useState<ItemOption[]>([]);
-  const [locationId, setLocationId] = useState("");
+  const [sourceLocationId, setSourceLocationId] = useState("");
+  const [destinationLocationId, setDestinationLocationId] = useState("");
   const [sourceItemId, setSourceItemId] = useState("");
   const [sourcePackId, setSourcePackId] = useState("");
   const [sourceQty, setSourceQty] = useState("");
+  const [wasteQtyBase, setWasteQtyBase] = useState("");
+  const [wasteType, setWasteType] = useState<"SPOILAGE" | "PREP_LOSS" | "REJECT">("SPOILAGE");
+  const [wasteReason, setWasteReason] = useState("");
   const [reason, setReason] = useState("");
   const [outputs, setOutputs] = useState<PortionOutputRow[]>([
     { outputItemId: "", portionCount: "", weightPerPortionBase: "" },
@@ -63,18 +69,19 @@ export default function PortioningPage() {
           const d = (await locRes.json()) as { locations?: LocationOption[] };
           const locs = d.locations ?? [];
           setLocations(locs);
-          if (locs.length > 0) {
-            const central = locs.find((l) => l.code.startsWith("CENTRAL")) ?? locs[0]!;
-            setLocationId(central.id);
-          }
+          const sub1 = locs.find((l) => l.code === "CENTRAL-STORE") ?? locs.find((l) => l.stockStage === "SUB_STORE_1_BULK") ?? locs[0];
+          const sub2 = locs.find((l) => l.code === "CENTRAL-PROCESSED") ?? locs.find((l) => l.stockStage === "SUB_STORE_2_PROCESSED") ?? sub1;
+          if (sub1) setSourceLocationId(sub1.id);
+          if (sub2) setDestinationLocationId(sub2.id);
         }
         if (itemRes.ok) {
           const d = (await itemRes.json()) as { items?: ItemOption[] };
           const list = d.items ?? [];
           setItems(list);
           if (list.length > 0) {
-            setSourceItemId(list[0]!.id);
-            setOutputs([{ outputItemId: list[0]!.id, portionCount: "", weightPerPortionBase: "" }]);
+            const proc = list.find((i) => i.handlingMode === "PROCESSED") ?? list[0]!;
+            setSourceItemId(proc.id);
+            setOutputs([{ outputItemId: proc.id, portionCount: "", weightPerPortionBase: "1" }]);
           }
         }
       })
@@ -87,7 +94,7 @@ export default function PortioningPage() {
   function addOutputRow() {
     setOutputs((prev) => [
       ...prev,
-      { outputItemId: items[0]?.id ?? "", portionCount: "", weightPerPortionBase: "" },
+      { outputItemId: items[0]?.id ?? "", portionCount: "", weightPerPortionBase: "1" },
     ]);
   }
 
@@ -104,12 +111,12 @@ export default function PortioningPage() {
     setStatusMsg(null);
     setErrorMsg(null);
 
-    if (!locationId) {
-      setErrorMsg("Please select a store location.");
+    if (!sourceLocationId || !destinationLocationId) {
+      setErrorMsg("Please select both Source (Sub-store 1) and Destination (Sub-store 2) locations.");
       return;
     }
     if (!sourceItemId) {
-      setErrorMsg("Please select a bulk item to break down.");
+      setErrorMsg("Please select a bulk item to process.");
       return;
     }
     const srcNum = Number(sourceQty);
@@ -125,12 +132,12 @@ export default function PortioningPage() {
       }
       const countNum = Number(row.portionCount);
       if (!Number.isInteger(countNum) || countNum <= 0) {
-        setErrorMsg(`Portions count on row ${i + 1} must be a whole number greater than 0.`);
+        setErrorMsg(`Portions/bottles count on row ${i + 1} must be a whole number > 0.`);
         return;
       }
       const weightNum = Number(row.weightPerPortionBase);
       if (!Number.isFinite(weightNum) || weightNum <= 0) {
-        setErrorMsg(`Weight per portion on row ${i + 1} must be greater than 0.`);
+        setErrorMsg(`Weight/measure per unit on row ${i + 1} must be > 0.`);
         return;
       }
     }
@@ -142,17 +149,22 @@ export default function PortioningPage() {
     try {
       const res = await fetch(`${getApiUrl()}/api/v1/inventory/breakdown`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           requestId: crypto.randomUUID(),
           businessDate: new Date().toISOString().slice(0, 10),
-          locationId,
+          sourceLocationId,
+          destinationLocationId,
           sourceItemId,
           ...(sourcePackId ? { sourcePackConversionId: sourcePackId } : {}),
           sourceQty,
+          ...(wasteQtyBase.trim() && Number(wasteQtyBase) > 0
+            ? {
+                wasteQtyBase: wasteQtyBase.trim(),
+                wasteType,
+                wasteReason: wasteReason.trim() || reason.trim() || "Spoilage during processing",
+              }
+            : {}),
           reason: reason || undefined,
           outputs: outputs.map((o) => ({
             outputItemId: o.outputItemId,
@@ -164,19 +176,23 @@ export default function PortioningPage() {
 
       const data = (await res.json()) as {
         sourceBaseQty?: string;
-        totalUsableOutputWeight?: string;
-        trimOrWasteWeight?: string;
+        totalSourceValueGhs?: string;
+        transferredValueGhs?: string;
+        wasteLossValueGhs?: string;
         error?: { message: string };
       };
       if (!res.ok) {
-        setErrorMsg(data.error?.message ?? "Failed to post stock breakdown");
+        setErrorMsg(data.error?.message ?? "Failed to post processing breakdown");
         return;
       }
 
       setStatusMsg(
-        `Breakdown posted! Used ${data.sourceBaseQty} -> Usable Portions: ${data.totalUsableOutputWeight} (Trim/Loss: ${data.trimOrWasteWeight})`,
+        `Processed! Source value GHS ${data.totalSourceValueGhs} = Transferred to Sub-store 2: GHS ${data.transferredValueGhs}` +
+          (Number(data.wasteLossValueGhs ?? 0) > 0 ? ` + Recorded Waste Loss: GHS ${data.wasteLossValueGhs}` : " (Zero double counting!)"),
       );
       setSourceQty("");
+      setWasteQtyBase("");
+      setWasteReason("");
       setReason("");
     } catch {
       setErrorMsg("Network error while posting stock breakdown.");
@@ -189,30 +205,49 @@ export default function PortioningPage() {
     <AuthGuard loginPath="/tablet/pin" requiredPermission="transfers:create">
       <form
         onSubmit={handleSubmit}
-        style={{ backgroundColor: "#fff", padding: "1.25rem", borderRadius: "0.75rem", display: "grid", gap: "0.9rem" }}
+        style={{ backgroundColor: "#fff", padding: "1.25rem", borderRadius: "0.75rem", display: "grid", gap: "0.95rem" }}
       >
-        <h2 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 700 }}>
-          Break Down &amp; Portion Bulk Stock
-        </h2>
-        <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.875rem" }}>
-          Record Storekeeper-supervised cutting/portioning (e.g., whole goat, chicken/beef boxes, or 25kg rice bags into kitchen-ready portions).
-        </p>
+        <div>
+          <h2 style={{ margin: 0, color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 800 }}>
+            Process &amp; Portion (Sub-store 1 → Sub-store 2)
+          </h2>
+          <p style={{ margin: "0.2rem 0 0", color: oystaTheme.colors.status.neutral, fontSize: "0.86rem" }}>
+            Move bulk items (e.g. chicken wings box, whole goat, fresh pineapple) from <strong>Sub-store 1</strong> into portions or bottles in <strong>Sub-store 2</strong>. Value transfers cleanly with <strong>zero double counting</strong>. Any spoiled stock is recorded as a loss.
+          </p>
+        </div>
 
-        <label style={{ display: "grid", gap: "0.25rem" }}>
-          <span>Store Location</span>
-          <SearchableSelect
-            value={locationId}
-            onChange={setLocationId}
-            required
-            placeholder="Select store location..."
-            searchPlaceholder="Search location..."
-            options={locations.map((loc) => ({
-              value: loc.id,
-              label: `${loc.name} (${loc.code})`,
-              keywords: `${loc.code} ${loc.name}`,
-            }))}
-          />
-        </label>
+        <div className="oysta-grid-2">
+          <label style={{ display: "grid", gap: "0.25rem" }}>
+            <span>From: Source Location (Sub-store 1)</span>
+            <SearchableSelect
+              value={sourceLocationId}
+              onChange={setSourceLocationId}
+              required
+              placeholder="Select Sub-store 1..."
+              searchPlaceholder="Search location..."
+              options={locations.map((loc) => ({
+                value: loc.id,
+                label: `${loc.name} (${loc.code})`,
+                keywords: `${loc.code} ${loc.name} ${loc.stockStage ?? ""}`,
+              }))}
+            />
+          </label>
+          <label style={{ display: "grid", gap: "0.25rem" }}>
+            <span>To: Destination Location (Sub-store 2)</span>
+            <SearchableSelect
+              value={destinationLocationId}
+              onChange={setDestinationLocationId}
+              required
+              placeholder="Select Sub-store 2..."
+              searchPlaceholder="Search location..."
+              options={locations.map((loc) => ({
+                value: loc.id,
+                label: `${loc.name} (${loc.code})`,
+                keywords: `${loc.code} ${loc.name} ${loc.stockStage ?? ""}`,
+              }))}
+            />
+          </label>
+        </div>
 
         <div className="oysta-grid-2">
           <label style={{ display: "grid", gap: "0.25rem" }}>
@@ -224,7 +259,7 @@ export default function PortioningPage() {
                 setSourcePackId("");
               }}
               required
-              placeholder={items.length === 0 ? "No items in catalog" : "Select bulk/raw item..."}
+              placeholder="Select bulk/raw item..."
               searchPlaceholder="Search item name or code..."
               options={items.map((item) => ({
                 value: item.id,
@@ -254,20 +289,60 @@ export default function PortioningPage() {
         </div>
 
         <label style={{ display: "grid", gap: "0.25rem" }}>
-          <span>Bulk Quantity Used ({sourcePackId ? "packs/boxes/bags" : selectedSourceItem?.baseUnit ?? "g"})</span>
+          <span>Bulk Quantity Released ({sourcePackId ? "packs/boxes/bags" : selectedSourceItem?.baseUnit ?? "g"})</span>
           <input
             value={sourceQty}
             onChange={(e) => setSourceQty(e.target.value)}
             required
             inputMode="decimal"
-            placeholder="e.g. 18000 (for 18 kg) or 1 (for 1 bag/box)"
+            placeholder="e.g. 1 (for 1 box) or 18000 (for 18 kg)"
             style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
           />
         </label>
 
+        {/* Spoilage / Bad Stock Loss */}
+        <div style={{ backgroundColor: "#FEF2F2", border: "1px solid #FECACA", borderRadius: "0.6rem", padding: "0.85rem", display: "grid", gap: "0.6rem" }}>
+          <strong style={{ color: "#991B1B", fontSize: "0.88rem" }}>
+            Optional: Spoiled / Bad Stock Loss (reduces stock &amp; records loss)
+          </strong>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "0.65rem" }}>
+            <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
+              <span>Bad/Spoiled Qty ({selectedSourceItem?.baseUnit ?? "base"})</span>
+              <input
+                inputMode="decimal"
+                value={wasteQtyBase}
+                onChange={(e) => setWasteQtyBase(e.target.value)}
+                placeholder="0"
+                style={{ padding: "0.5rem", border: "1px solid #FCA5A5", borderRadius: "0.4rem", backgroundColor: "#fff" }}
+              />
+            </label>
+            <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
+              <span>Loss Type</span>
+              <SearchableSelect
+                value={wasteType}
+                onChange={(v) => setWasteType(v as "SPOILAGE" | "PREP_LOSS" | "REJECT")}
+                options={[
+                  { value: "SPOILAGE", label: "Spoilage / Gone Bad" },
+                  { value: "PREP_LOSS", label: "Trim / Prep Loss" },
+                  { value: "REJECT", label: "Rejected / Damaged" },
+                ]}
+              />
+            </label>
+            <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
+              <span>Loss Reason</span>
+              <input
+                value={wasteReason}
+                onChange={(e) => setWasteReason(e.target.value)}
+                placeholder="e.g. Rotten pineapple / bruised"
+                style={{ padding: "0.5rem", border: "1px solid #FCA5A5", borderRadius: "0.4rem", backgroundColor: "#fff" }}
+              />
+            </label>
+          </div>
+        </div>
+
         <div style={{ borderTop: "1px solid #E2E8F0", paddingTop: "0.75rem", display: "grid", gap: "0.65rem" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
-            <strong style={{ color: oystaTheme.colors.navy[900] }}>Portioned Outputs</strong>
+            <strong style={{ color: oystaTheme.colors.navy[900] }}>Processed Outputs (into Sub-store 2)</strong>
             <div style={{ display: "flex", gap: "0.5rem" }}>
               <button
                 type="button"
@@ -281,7 +356,7 @@ export default function PortioningPage() {
                 onClick={addOutputRow}
                 style={{ padding: "0.35rem 0.7rem", borderRadius: "0.4rem", backgroundColor: "#E2E8F0", border: "none", fontWeight: 600, cursor: "pointer" }}
               >
-                + Add Portion Cut
+                + Add Output Cut / Bottle
               </button>
             </div>
           </div>
@@ -298,12 +373,12 @@ export default function PortioningPage() {
           {outputs.map((row, idx) => (
             <div key={idx} className="oysta-grid-4">
               <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.85rem" }}>
-                <span>Portioned Item</span>
+                <span>Output Item (Portion / Bottle)</span>
                 <SearchableSelect
                   value={row.outputItemId}
                   onChange={(val) => updateOutputRow(idx, { outputItemId: val })}
                   required
-                  placeholder="Select portioned item..."
+                  placeholder="Select output item..."
                   searchPlaceholder="Search item..."
                   options={items.map((item) => ({
                     value: item.id,
@@ -313,54 +388,55 @@ export default function PortioningPage() {
                 />
               </label>
               <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.85rem" }}>
-                <span>Portions Count</span>
+                <span>Portions / Bottles Count</span>
                 <input
                   type="number"
                   min="1"
                   value={row.portionCount}
                   onChange={(e) => updateOutputRow(idx, { portionCount: e.target.value })}
                   required
-                  placeholder="e.g. 30"
+                  placeholder="e.g. 20"
                   style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem" }}
                 />
               </label>
               <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.85rem" }}>
-                <span>Weight / Portion ({selectedSourceItem?.baseUnit ?? "g"})</span>
+                <span>Measure / Weight per Unit</span>
                 <input
                   inputMode="decimal"
                   value={row.weightPerPortionBase}
                   onChange={(e) => updateOutputRow(idx, { weightPerPortionBase: e.target.value })}
                   required
-                  placeholder="e.g. 150"
+                  placeholder="1"
                   style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem" }}
                 />
               </label>
-              {outputs.length > 1 && (
+              <div style={{ display: "flex", alignItems: "flex-end" }}>
                 <button
                   type="button"
                   onClick={() => removeOutputRow(idx)}
-                  style={{ padding: "0.55rem", borderRadius: "0.4rem", backgroundColor: "#FEE2E2", color: "#991B1B", border: "none", fontWeight: 600, cursor: "pointer" }}
+                  disabled={outputs.length <= 1}
+                  style={{ padding: "0.55rem 0.75rem", borderRadius: "0.4rem", backgroundColor: "#FEE2E2", color: "#991B1B", border: "none", fontWeight: 600, cursor: "pointer" }}
                 >
-                  ×
+                  Remove
                 </button>
-              )}
+              </div>
             </div>
           ))}
         </div>
 
         <label style={{ display: "grid", gap: "0.25rem" }}>
-          <span>Notes (Optional)</span>
+          <span>Notes (optional)</span>
           <input
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="e.g. Morning goat butchery & portioning"
-            style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
+            placeholder="e.g. Steamed 1 box chicken wings into 20 mini-wing portions"
+            style={{ padding: "0.6rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
           />
         </label>
 
         <button
           type="submit"
-          disabled={submitting || !locationId || !sourceItemId}
+          disabled={submitting}
           style={{
             padding: "0.85rem",
             borderRadius: "0.5rem",
@@ -368,15 +444,15 @@ export default function PortioningPage() {
             color: "#fff",
             fontWeight: 700,
             border: "none",
-            cursor: submitting || !locationId || !sourceItemId ? "not-allowed" : "pointer",
-            opacity: submitting || !locationId || !sourceItemId ? 0.6 : 1,
+            cursor: submitting ? "wait" : "pointer",
+            opacity: submitting ? 0.65 : 1,
           }}
         >
-          {submitting ? "Posting Breakdown..." : "Post Stock Breakdown & Portions"}
+          {submitting ? "Processing Sub-store 1 → Sub-store 2..." : "Post Processing & Portioning"}
         </button>
 
-        {statusMsg && <p style={{ color: oystaTheme.colors.status.ok, fontWeight: 600 }}>{statusMsg}</p>}
-        {errorMsg && <p style={{ color: oystaTheme.colors.status.danger, fontWeight: 600 }}>{errorMsg}</p>}
+        {statusMsg && <p style={{ margin: 0, color: oystaTheme.colors.status.ok, fontWeight: 700 }}>{statusMsg}</p>}
+        {errorMsg && <p style={{ margin: 0, color: oystaTheme.colors.status.danger, fontWeight: 600 }}>{errorMsg}</p>}
       </form>
     </AuthGuard>
   );

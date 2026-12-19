@@ -148,4 +148,158 @@ describe("Slices 4 & 5: Atomic Transfers (T03)", () => {
     // GHS 900 / 80 total portions = GHS 11.25 per 150g portion
     expect(new Decimal(balances.get("item-soup:loc-central")!.avgUnitCost).toNumber()).toBe(11.25);
   });
+
+  it("conserves value across Sub-store 1 -> Sub-store 2: 2 boxes @ GHS 500 -> 1 box + 20 portions = GHS 1,000 (no double counting)", async () => {
+    const balances = new Map<string, { id: string; bookQty: string; usableQty: string; avgUnitCost: string }>([
+      ["item-wings:loc-sub1", { id: "bal-w1", bookQty: "2.000000", usableQty: "2.000000", avgUnitCost: "500.00000000" }],
+    ]);
+
+    const mockTx = {
+      idempotencyRecord: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      item: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
+          if (where.id === "item-wings") return { id: "item-wings", code: "WINGS-BOX", name: "Chicken Wings Box", baseUnit: "PIECE", isActive: true };
+          if (where.id === "item-mini-wings") return { id: "item-mini-wings", code: "WINGS-MINI", name: "Mini Wings Portion", baseUnit: "PIECE", isActive: true };
+          return null;
+        }),
+      },
+      location: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
+          id: where.id,
+          code: where.id === "loc-sub1" ? "CENTRAL-STORE" : "CENTRAL-PROCESSED",
+          isActive: true,
+          allowNegativeStock: false,
+        })),
+      },
+      stockBalance: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { itemId_locationId: { itemId: string; locationId: string } } }) => {
+          return balances.get(`${where.itemId_locationId.itemId}:${where.itemId_locationId.locationId}`) ?? null;
+        }),
+        create: vi.fn().mockImplementation(async ({ data }: { data: { id: string; itemId: string; locationId: string; bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          balances.set(`${data.itemId}:${data.locationId}`, data);
+          return data;
+        }),
+        update: vi.fn().mockImplementation(async ({ where, data }: { where: { id: string }; data: { bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          for (const [k, v] of balances.entries()) {
+            if (v.id === where.id) {
+              balances.set(k, { ...v, ...data });
+              return balances.get(k);
+            }
+          }
+          return null;
+        }),
+      },
+      ledgerEvent: { create: vi.fn().mockImplementation(async ({ data }: { data: unknown }) => ({ ...(data as object), postedAt: new Date() })) },
+      auditEvent: { create: vi.fn() },
+    };
+
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof postStockBreakdown>[2];
+
+    const res = await postStockBreakdown(
+      {
+        requestId: "0194-wings-chain-01",
+        businessDate: "2027-01-06",
+        sourceLocationId: "loc-sub1",
+        destinationLocationId: "loc-sub2",
+        sourceItemId: "item-wings",
+        sourceQty: "1",
+        reason: "Steam and portion 1 box of wings",
+        outputs: [{ outputItemId: "item-mini-wings", portionCount: 20, weightPerPortionBase: "1" }],
+      },
+      { ...adminAuth, locationIds: ["loc-sub1", "loc-sub2"] },
+      mockDb,
+    );
+
+    expect(res.statusCode).toBe(201);
+    const sub1Bal = balances.get("item-wings:loc-sub1")!;
+    const sub2Bal = balances.get("item-mini-wings:loc-sub2")!;
+    const sub1Val = new Decimal(sub1Bal.bookQty).mul(sub1Bal.avgUnitCost);
+    const sub2Val = new Decimal(sub2Bal.bookQty).mul(sub2Bal.avgUnitCost);
+    expect(new Decimal(sub1Bal.bookQty).toNumber()).toBe(1);
+    expect(new Decimal(sub2Bal.bookQty).toNumber()).toBe(20);
+    expect(new Decimal(sub2Bal.avgUnitCost).toNumber()).toBe(25);
+    expect(sub1Val.toNumber()).toBe(500);
+    expect(sub2Val.toNumber()).toBe(500);
+    expect(sub1Val.plus(sub2Val).toNumber()).toBe(1000);
+  });
+
+  it("records processing spoilage/waste loss separately so stock & value reduce and loss is tracked", async () => {
+    const balances = new Map<string, { id: string; bookQty: string; usableQty: string; avgUnitCost: string }>([
+      ["item-pin:loc-sub1", { id: "bal-p1", bookQty: "10000.000000", usableQty: "10000.000000", avgUnitCost: "0.05000000" }],
+    ]);
+    const wasteCreated: unknown[] = [];
+
+    const mockTx = {
+      idempotencyRecord: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      item: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
+          if (where.id === "item-pin") return { id: "item-pin", code: "PINEAPPLE", name: "Fresh Pineapple", baseUnit: "G", isActive: true };
+          if (where.id === "item-pin-btl") return { id: "item-pin-btl", code: "PINE-JUICE-BTL", name: "Pineapple Juice Bottle", baseUnit: "PIECE", isActive: true };
+          return null;
+        }),
+      },
+      location: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
+          id: where.id,
+          code: where.id === "loc-sub1" ? "CENTRAL-STORE" : "CENTRAL-PROCESSED",
+          isActive: true,
+          allowNegativeStock: false,
+        })),
+      },
+      stockBalance: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { itemId_locationId: { itemId: string; locationId: string } } }) => {
+          return balances.get(`${where.itemId_locationId.itemId}:${where.itemId_locationId.locationId}`) ?? null;
+        }),
+        create: vi.fn().mockImplementation(async ({ data }: { data: { id: string; itemId: string; locationId: string; bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          balances.set(`${data.itemId}:${data.locationId}`, data);
+          return data;
+        }),
+        update: vi.fn().mockImplementation(async ({ where, data }: { where: { id: string }; data: { bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          for (const [k, v] of balances.entries()) {
+            if (v.id === where.id) {
+              balances.set(k, { ...v, ...data });
+              return balances.get(k);
+            }
+          }
+          return null;
+        }),
+      },
+      wasteEvent: { create: vi.fn().mockImplementation(async ({ data }: { data: unknown }) => { wasteCreated.push(data); return data; }) },
+      ledgerEvent: { create: vi.fn().mockImplementation(async ({ data }: { data: unknown }) => ({ ...(data as object), postedAt: new Date() })) },
+      auditEvent: { create: vi.fn() },
+    };
+
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof postStockBreakdown>[2];
+
+    const res = await postStockBreakdown(
+      {
+        requestId: "0194-pineapple-waste-01",
+        businessDate: "2027-01-06",
+        sourceLocationId: "loc-sub1",
+        destinationLocationId: "loc-sub2",
+        sourceItemId: "item-pin",
+        sourceQty: "10000", // GHS 500
+        wasteQtyBase: "1000", // 10% spoiled -> GHS 50 loss
+        wasteType: "SPOILAGE",
+        wasteReason: "Bruised / rotten pineapples",
+        outputs: [{ outputItemId: "item-pin-btl", portionCount: 10, weightPerPortionBase: "900" }],
+      },
+      { ...adminAuth, locationIds: ["loc-sub1", "loc-sub2"] },
+      mockDb,
+    );
+
+    expect(res.statusCode).toBe(201);
+    expect(wasteCreated).toHaveLength(1);
+    const body = res.body as { transferredValueGhs: string; wasteLossValueGhs: string; totalSourceValueGhs: string };
+    expect(body.totalSourceValueGhs).toBe("500.00");
+    expect(body.wasteLossValueGhs).toBe("50.00");
+    expect(body.transferredValueGhs).toBe("450.00");
+    expect(new Decimal(balances.get("item-pin:loc-sub1")!.bookQty).toNumber()).toBe(0);
+    expect(new Decimal(balances.get("item-pin-btl:loc-sub2")!.bookQty).toNumber()).toBe(10);
+    expect(new Decimal(balances.get("item-pin-btl:loc-sub2")!.avgUnitCost).toNumber()).toBe(45);
+  });
 });

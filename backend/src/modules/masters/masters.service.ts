@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { Decimal, ErrorCode } from "@oysta/shared";
-import type { BaseUnit, PrismaClient, StorageType } from "@prisma/client";
+import type { BaseUnit, ItemHandlingMode, PrismaClient, StorageType } from "@prisma/client";
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
@@ -34,15 +34,17 @@ export async function searchItems(
   filters: {
     q?: string;
     category?: string;
+    handlingMode?: ItemHandlingMode;
     isCritical?: boolean;
     includeInactive?: boolean;
   },
   db: PrismaClient = prisma,
 ) {
-  return db.item.findMany({
+  const items = await db.item.findMany({
     where: {
       ...(filters.includeInactive ? {} : { isActive: true }),
       ...(filters.category ? { category: filters.category } : {}),
+      ...(filters.handlingMode ? { handlingMode: filters.handlingMode } : {}),
       ...(filters.isCritical !== undefined ? { isCritical: filters.isCritical } : {}),
       ...(filters.q
         ? {
@@ -60,7 +62,34 @@ export async function searchItems(
       },
     },
     orderBy: { name: "asc" },
-    take: 200,
+    take: 500,
+  });
+
+  if (items.length === 0) return [];
+  const itemIds = items.map((i) => i.id);
+  const costVersions = await db.costVersion.findMany({
+    where: { itemId: { in: itemIds } },
+    orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
+  });
+  const latestCostByItem = new Map<string, { unitCostPerBase: string; status: string; effectiveFrom: string }>();
+  for (const cv of costVersions) {
+    if (!latestCostByItem.has(cv.itemId)) {
+      latestCostByItem.set(cv.itemId, {
+        unitCostPerBase: cv.unitCostPerBase.toString(),
+        status: cv.status,
+        effectiveFrom: cv.effectiveFrom.toISOString().slice(0, 10),
+      });
+    }
+  }
+
+  return items.map((item) => {
+    const lc = latestCostByItem.get(item.id);
+    return {
+      ...item,
+      latestCostPerBase: lc?.unitCostPerBase ?? null,
+      latestCostStatus: lc?.status ?? null,
+      latestCostDate: lc?.effectiveFrom ?? null,
+    };
   });
 }
 
@@ -71,12 +100,14 @@ export async function createItemWithPacks(
     specification?: string;
     category: string;
     baseUnit: BaseUnit;
+    handlingMode?: ItemHandlingMode;
     storageType?: StorageType;
     shelfLifeDays?: number;
     isPerishable?: boolean;
     trackLots?: boolean;
     isCritical?: boolean;
     densityGPerMl?: string;
+    initialUnitCostPerBase?: string;
     packs: Array<{ packName: string; baseUnitsPerPack: string; isDefaultPurchase?: boolean }>;
   },
   actorId: string,
@@ -101,6 +132,7 @@ export async function createItemWithPacks(
         specification: input.specification ?? null,
         category: input.category.trim(),
         baseUnit: input.baseUnit,
+        handlingMode: input.handlingMode ?? "PASS_THROUGH",
         storageType: input.storageType ?? "DRY",
         shelfLifeDays: input.shelfLifeDays ?? null,
         isPerishable: input.isPerishable ?? false,
@@ -121,18 +153,173 @@ export async function createItemWithPacks(
       include: { packConversions: true },
     });
 
+    if (input.initialUnitCostPerBase && new Decimal(input.initialUnitCostPerBase).gt(0)) {
+      await tx.costVersion.create({
+        data: {
+          id: crypto.randomUUID(),
+          itemId: item.id,
+          unitCostPerBase: new Decimal(input.initialUnitCostPerBase).toFixed(8),
+          effectiveFrom: new Date(),
+          source: "MANUAL_CREATE",
+          status: "UNVERIFIED",
+          createdById: actorId,
+        },
+      });
+    }
+
     await recordAuditEvent(
       {
         actorId,
         action: "ITEM_CREATED",
         entityType: "Item",
         entityId: item.id,
-        afterJson: { code: item.code, name: item.name, baseUnit: item.baseUnit },
+        afterJson: {
+          code: item.code,
+          name: item.name,
+          baseUnit: item.baseUnit,
+          handlingMode: item.handlingMode,
+        },
       },
       tx,
     );
 
     return item;
+  });
+}
+
+export async function updateItemWithPacks(
+  itemId: string,
+  input: {
+    name?: string;
+    specification?: string | null;
+    category?: string;
+    baseUnit?: BaseUnit;
+    handlingMode?: ItemHandlingMode;
+    storageType?: StorageType;
+    shelfLifeDays?: number | null;
+    isPerishable?: boolean;
+    trackLots?: boolean;
+    isCritical?: boolean;
+    isActive?: boolean;
+    newUnitCostPerBase?: string;
+    packs?: Array<{ packName: string; baseUnitsPerPack: string; isDefaultPurchase?: boolean }>;
+  },
+  actorId: string,
+  db: PrismaClient = prisma,
+) {
+  if (input.packs) {
+    for (const pack of input.packs) {
+      if (new Decimal(pack.baseUnitsPerPack).lte(0)) {
+        throw new AppError(
+          400,
+          ErrorCode.INVALID_UNIT,
+          `Pack "${pack.packName}" must have positive baseUnitsPerPack`,
+        );
+      }
+    }
+  }
+
+  return db.$transaction(async (tx) => {
+    const existing = await tx.item.findUnique({ where: { id: itemId } });
+    if (!existing) {
+      throw new AppError(404, ErrorCode.NOT_FOUND, "Item not found");
+    }
+
+    if (input.baseUnit && input.baseUnit !== existing.baseUnit) {
+      const ledgerCount = await tx.ledgerEvent.count({ where: { itemId } });
+      if (ledgerCount > 0) {
+        throw new AppError(
+          409,
+          ErrorCode.VALIDATION_ERROR,
+          "Cannot change base unit after stock movements exist for this item",
+        );
+      }
+    }
+
+    await tx.item.update({
+      where: { id: itemId },
+      data: {
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.specification !== undefined ? { specification: input.specification } : {}),
+        ...(input.category !== undefined ? { category: input.category.trim() } : {}),
+        ...(input.baseUnit !== undefined ? { baseUnit: input.baseUnit } : {}),
+        ...(input.handlingMode !== undefined ? { handlingMode: input.handlingMode } : {}),
+        ...(input.storageType !== undefined ? { storageType: input.storageType } : {}),
+        ...(input.shelfLifeDays !== undefined ? { shelfLifeDays: input.shelfLifeDays } : {}),
+        ...(input.isPerishable !== undefined ? { isPerishable: input.isPerishable } : {}),
+        ...(input.trackLots !== undefined ? { trackLots: input.trackLots } : {}),
+        ...(input.isCritical !== undefined ? { isCritical: input.isCritical } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      },
+    });
+
+    if (input.packs) {
+      for (const pack of input.packs) {
+        const cleanName = pack.packName.trim();
+        await tx.packConversion.upsert({
+          where: { itemId_packName: { itemId, packName: cleanName } },
+          update: {
+            baseUnitsPerPack: pack.baseUnitsPerPack,
+            isDefaultPurchase: pack.isDefaultPurchase ?? false,
+            isActive: true,
+          },
+          create: {
+            id: crypto.randomUUID(),
+            itemId,
+            packName: cleanName,
+            baseUnitsPerPack: pack.baseUnitsPerPack,
+            isDefaultPurchase: pack.isDefaultPurchase ?? false,
+            isActive: true,
+            createdById: actorId,
+          },
+        });
+      }
+    }
+
+    if (input.newUnitCostPerBase && new Decimal(input.newUnitCostPerBase).gt(0)) {
+      await tx.costVersion.create({
+        data: {
+          id: crypto.randomUUID(),
+          itemId,
+          unitCostPerBase: new Decimal(input.newUnitCostPerBase).toFixed(8),
+          effectiveFrom: new Date(),
+          source: "MANUAL_EDIT",
+          status: "UNVERIFIED",
+          createdById: actorId,
+        },
+      });
+    }
+
+    const updated = await tx.item.findUnique({
+      where: { id: itemId },
+      include: { packConversions: { where: { isActive: true }, orderBy: { isDefaultPurchase: "desc" } } },
+    });
+
+    await recordAuditEvent(
+      {
+        actorId,
+        action: "ITEM_UPDATED",
+        entityType: "Item",
+        entityId: itemId,
+        beforeJson: {
+          name: existing.name,
+          category: existing.category,
+          baseUnit: existing.baseUnit,
+          handlingMode: existing.handlingMode,
+          isActive: existing.isActive,
+        },
+        afterJson: {
+          name: updated?.name,
+          category: updated?.category,
+          baseUnit: updated?.baseUnit,
+          handlingMode: updated?.handlingMode,
+          isActive: updated?.isActive,
+        },
+      },
+      tx,
+    );
+
+    return updated!;
   });
 }
 

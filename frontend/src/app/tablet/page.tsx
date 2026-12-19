@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { PageLoader } from "../../components/PageLoader";
@@ -85,21 +86,39 @@ export default function TabletHomePage() {
             Live shift summary — select an action from the left sidebar to record stock or requests.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void handleSyncNow()}
-          style={{
-            padding: "0.55rem 0.95rem",
-            borderRadius: "0.5rem",
-            backgroundColor: oystaTheme.colors.navy[800],
-            color: "#fff",
-            fontWeight: 600,
-            border: "none",
-            cursor: "pointer",
-          }}
-        >
-          Sync Outbox Now ({pendingOutbox})
-        </button>
+        <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap", alignItems: "center" }}>
+          <Link
+            href="/tablet/availability"
+            style={{
+              padding: "0.55rem 0.95rem",
+              borderRadius: "0.5rem",
+              backgroundColor: oystaTheme.colors.orange[500],
+              color: "#fff",
+              fontWeight: 700,
+              fontSize: "0.88rem",
+              textDecoration: "none",
+              display: "inline-flex",
+              alignItems: "center",
+            }}
+          >
+            Check Food Availability
+          </Link>
+          <button
+            type="button"
+            onClick={() => void handleSyncNow()}
+            style={{
+              padding: "0.55rem 0.95rem",
+              borderRadius: "0.5rem",
+              backgroundColor: oystaTheme.colors.navy[800],
+              color: "#fff",
+              fontWeight: 600,
+              border: "none",
+              cursor: "pointer",
+            }}
+          >
+            Sync Outbox Now ({pendingOutbox})
+          </button>
+        </div>
       </div>
 
       {syncResult && <p style={{ margin: 0, fontWeight: 600, color: oystaTheme.colors.navy[800] }}>{syncResult}</p>}

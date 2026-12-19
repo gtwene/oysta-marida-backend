@@ -313,12 +313,18 @@ export async function createManagedLocation(
     code: string;
     name: string;
     locationType: "CENTRAL_STORE" | "UNIT_STORE" | "BAR" | "KITCHEN" | "COLD_ROOM" | "HOUSEKEEPING";
+    stockStage?: "SUB_STORE_1_BULK" | "SUB_STORE_2_PROCESSED" | "SUB_STORE_3_OPERATING";
     outletId?: string | null;
   },
   actorId: string,
   db: PrismaClient = prisma,
 ) {
   const normalizedCode = input.code.trim().toUpperCase();
+  const resolvedStage =
+    input.stockStage ??
+    (input.locationType === "CENTRAL_STORE" || input.locationType === "COLD_ROOM"
+      ? "SUB_STORE_1_BULK"
+      : "SUB_STORE_3_OPERATING");
   return db.$transaction(async (tx) => {
     const existing = await tx.location.findUnique({ where: { code: normalizedCode } });
     if (existing) {
@@ -330,6 +336,7 @@ export async function createManagedLocation(
         data: {
           name: input.name.trim(),
           locationType: input.locationType,
+          stockStage: resolvedStage,
           outletId: input.outletId ?? null,
           isActive: true,
         },
@@ -340,7 +347,7 @@ export async function createManagedLocation(
           action: "LOCATION_REACTIVATED",
           entityType: "Location",
           entityId: reactivated.id,
-          afterJson: { code: reactivated.code, name: reactivated.name },
+          afterJson: { code: reactivated.code, name: reactivated.name, stockStage: reactivated.stockStage },
         },
         tx,
       );
@@ -353,6 +360,7 @@ export async function createManagedLocation(
         code: normalizedCode,
         name: input.name.trim(),
         locationType: input.locationType,
+        stockStage: resolvedStage,
         outletId: input.outletId ?? null,
         createdById: actorId,
       },
@@ -363,7 +371,7 @@ export async function createManagedLocation(
         action: "LOCATION_CREATED",
         entityType: "Location",
         entityId: created.id,
-        afterJson: { code: created.code, name: created.name, locationType: created.locationType },
+        afterJson: { code: created.code, name: created.name, locationType: created.locationType, stockStage: created.stockStage },
       },
       tx,
     );

@@ -146,6 +146,7 @@ adminRouter.post("/locations", async (req: AuthenticatedRequest, res: Response, 
         code: z.string().min(2).max(40),
         name: z.string().min(2).max(120),
         locationType: z.enum(["CENTRAL_STORE", "UNIT_STORE", "BAR", "KITCHEN", "COLD_ROOM", "HOUSEKEEPING"]),
+        stockStage: z.enum(["SUB_STORE_1_BULK", "SUB_STORE_2_PROCESSED", "SUB_STORE_3_OPERATING"]).optional(),
         outletId: z.string().uuid().nullable().optional(),
       })
       .parse(req.body);

@@ -1,5 +1,11 @@
 import crypto from "node:crypto";
-import { convertPackToBase, Decimal, ErrorCode } from "@oysta/shared";
+import {
+  convertPackToBase,
+  Decimal,
+  ErrorCode,
+  getCategoryGroup,
+  STANDARD_STORE_CATEGORIES,
+} from "@oysta/shared";
 import type { PrismaClient, TransferType } from "@prisma/client";
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
@@ -198,9 +204,11 @@ export async function getBalances(
       itemId: r.itemId,
       itemCode: r.item.code,
       itemName: r.item.name,
+      category: r.item.category,
       baseUnit: r.item.baseUnit,
       locationId: r.locationId,
       locationCode: r.location.code,
+      stockStage: r.location.stockStage,
       bookQty: r.bookQty.toString(),
       usableQty: r.usableQty.toString(),
       reservedQty: r.reservedQty.toString(),
@@ -387,10 +395,15 @@ export async function fulfillRequisition(
 export interface StockBreakdownInput {
   requestId: string;
   businessDate: string;
-  locationId: string;
+  locationId?: string;
+  sourceLocationId?: string;
+  destinationLocationId?: string;
   sourceItemId: string;
   sourcePackConversionId?: string;
   sourceQty: string;
+  wasteQtyBase?: string;
+  wasteType?: "SPOILAGE" | "PREP_LOSS" | "REJECT";
+  wasteReason?: string;
   reason?: string;
   outputs: Array<{
     outputItemId: string;
@@ -404,7 +417,14 @@ export async function postStockBreakdown(
   auth: AuthContext,
   db: PrismaClient = prisma,
 ) {
-  assertLocationScope(auth, input.locationId);
+  const sourceLocationId = input.sourceLocationId ?? input.locationId;
+  if (!sourceLocationId) {
+    throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Source location is required");
+  }
+  const destinationLocationId = input.destinationLocationId ?? sourceLocationId;
+
+  assertLocationScope(auth, sourceLocationId);
+  assertLocationScope(auth, destinationLocationId);
   if (input.outputs.length === 0) {
     throw new AppError(400, ErrorCode.VALIDATION_ERROR, "At least one portion output is required");
   }
@@ -439,8 +459,20 @@ export async function postStockBreakdown(
         sourceBaseQty = convertPackToBase(inputQty, pack.baseUnitsPerPack);
       }
 
+      const wasteQty = input.wasteQtyBase ? new Decimal(input.wasteQtyBase) : new Decimal(0);
+      if (wasteQty.lt(0)) {
+        throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Waste quantity cannot be negative");
+      }
+      if (wasteQty.gte(sourceBaseQty)) {
+        throw new AppError(
+          400,
+          ErrorCode.VALIDATION_ERROR,
+          "If all stock is spoiled/bad, use Record Wastage instead of processing",
+        );
+      }
+
       const sourceBalance = await tx.stockBalance.findUnique({
-        where: { itemId_locationId: { itemId: sourceItem.id, locationId: input.locationId } },
+        where: { itemId_locationId: { itemId: sourceItem.id, locationId: sourceLocationId } },
       });
       const usableSource = sourceBalance ? new Decimal(sourceBalance.usableQty.toString()) : new Decimal(0);
       if (usableSource.lt(sourceBaseQty)) {
@@ -451,8 +483,12 @@ export async function postStockBreakdown(
         );
       }
 
+      // Conservation of value: total source cost = good transferred cost + waste loss cost
       const sourceUnitCost = sourceBalance ? new Decimal(sourceBalance.avgUnitCost.toString()) : new Decimal(0);
       const totalSourceCost = sourceBaseQty.mul(sourceUnitCost);
+      const goodConsumedQty = sourceBaseQty.minus(wasteQty);
+      const wasteLossCost = wasteQty.mul(sourceUnitCost);
+      const goodTransferredCost = goodConsumedQty.mul(sourceUnitCost);
 
       let totalUsableOutputWeight = new Decimal(0);
       const preparedOutputs: Array<{
@@ -495,38 +531,92 @@ export async function postStockBreakdown(
         throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Total usable output weight must be positive");
       }
 
-      const costPerWeightUnit = totalSourceCost.div(totalUsableOutputWeight);
+      const costPerWeightUnit = goodTransferredCost.div(totalUsableOutputWeight);
 
-      const ledgerEntries = [
+      const ledgerEntries: Array<{
+        eventType: "PRODUCTION_CONSUME" | "WASTE" | "PRODUCTION_OUTPUT";
+        itemId: string;
+        locationId: string;
+        baseQtyDelta: string;
+        unitCost?: string;
+        packConversionId?: string | null;
+        inputQty?: string;
+        inputUnit?: string;
+        refType: string;
+        refId: string;
+        reason?: string;
+      }> = [
         {
-          eventType: "PRODUCTION_CONSUME" as const,
+          eventType: "PRODUCTION_CONSUME",
           itemId: sourceItem.id,
-          locationId: input.locationId,
-          baseQtyDelta: sourceBaseQty.negated().toFixed(6),
+          locationId: sourceLocationId,
+          baseQtyDelta: goodConsumedQty.negated().toFixed(6),
+          unitCost: sourceUnitCost.toFixed(8),
           packConversionId: input.sourcePackConversionId ?? null,
           inputQty: inputQty.toFixed(6),
           inputUnit: sourceItem.baseUnit,
           refType: "BREAKDOWN",
           refId: breakdownId,
-          reason: input.reason ?? "Storekeeper stock breakdown / portioning",
+          reason: input.reason ?? "Sub-store 1 → Sub-store 2 processing / portioning",
         },
-        ...preparedOutputs.map((out) => {
-          const allocatedCost = out.outputWeight.mul(costPerWeightUnit);
-          const outputUnitCost = allocatedCost.div(out.outputBaseQty);
-          return {
-            eventType: "PRODUCTION_OUTPUT" as const,
-            itemId: out.outputItemId,
-            locationId: input.locationId,
-            baseQtyDelta: out.outputBaseQty.toFixed(6),
-            unitCost: outputUnitCost.toFixed(8),
-            inputQty: String(out.portionCount),
-            inputUnit: out.outputItemBaseUnit === "PIECE" ? "PIECE" : sourceItem.baseUnit,
-            refType: "BREAKDOWN",
-            refId: breakdownId,
-            reason: input.reason ?? "Storekeeper portion output",
-          };
-        }),
       ];
+
+      let wasteEventId: string | null = null;
+      if (wasteQty.gt(0)) {
+        wasteEventId = crypto.randomUUID();
+        if (typeof (tx as unknown as { wasteEvent?: { create?: unknown } }).wasteEvent?.create === "function") {
+          await tx.wasteEvent.create({
+            data: {
+              id: wasteEventId,
+              requestId: `${input.requestId}-WASTE`,
+              businessDate,
+              locationId: sourceLocationId,
+              itemId: sourceItem.id,
+              baseQty: wasteQty.toFixed(6),
+              wasteType: input.wasteType ?? "SPOILAGE",
+              reason: input.wasteReason ?? input.reason ?? "Processing spoilage / bad stock loss",
+              recordedById: auth.userId,
+              createdById: auth.userId,
+            },
+          });
+        }
+        ledgerEntries.push({
+          eventType: "WASTE",
+          itemId: sourceItem.id,
+          locationId: sourceLocationId,
+          baseQtyDelta: wasteQty.negated().toFixed(6),
+          unitCost: sourceUnitCost.toFixed(8),
+          inputQty: wasteQty.toFixed(6),
+          inputUnit: sourceItem.baseUnit,
+          refType: "WasteEvent",
+          refId: wasteEventId,
+          reason: input.wasteReason ?? input.reason ?? "Processing spoilage / bad stock loss",
+        });
+      }
+
+      const outputSummaries = preparedOutputs.map((out) => {
+        const allocatedCost = out.outputWeight.mul(costPerWeightUnit);
+        const outputUnitCost = allocatedCost.div(out.outputBaseQty);
+        ledgerEntries.push({
+          eventType: "PRODUCTION_OUTPUT",
+          itemId: out.outputItemId,
+          locationId: destinationLocationId,
+          baseQtyDelta: out.outputBaseQty.toFixed(6),
+          unitCost: outputUnitCost.toFixed(8),
+          inputQty: String(out.portionCount),
+          inputUnit: out.outputItemBaseUnit === "PIECE" ? "PIECE" : sourceItem.baseUnit,
+          refType: "BREAKDOWN",
+          refId: breakdownId,
+          reason: input.reason ?? "Sub-store 2 processed / portioned output",
+        });
+        return {
+          outputItemId: out.outputItemId,
+          portionCount: out.portionCount,
+          outputBaseQty: out.outputBaseQty.toFixed(6),
+          unitCostGhs: outputUnitCost.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+          totalValueGhs: allocatedCost.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+        };
+      });
 
       const events = await postLedgerEntries(tx, ledgerEntries, {
         requestId: input.requestId,
@@ -543,15 +633,16 @@ export async function postStockBreakdown(
           entityType: "StockBreakdown",
           entityId: breakdownId,
           afterJson: {
+            sourceLocationId,
+            destinationLocationId,
             sourceItemId: sourceItem.id,
             sourceBaseQty: sourceBaseQty.toFixed(6),
-            totalUsableOutputWeight: totalUsableOutputWeight.toFixed(6),
-            trimOrWasteWeight: trimOrWasteWeight.toFixed(6),
-            outputs: preparedOutputs.map((o) => ({
-              outputItemId: o.outputItemId,
-              portionCount: o.portionCount,
-              weightPerPortionBase: o.weightPerPortionBase.toFixed(2),
-            })),
+            goodConsumedQty: goodConsumedQty.toFixed(6),
+            wasteQtyBase: wasteQty.toFixed(6),
+            totalSourceValueGhs: totalSourceCost.toFixed(2),
+            transferredValueGhs: goodTransferredCost.toFixed(2),
+            wasteLossValueGhs: wasteLossCost.toFixed(2),
+            outputs: outputSummaries,
           },
           reason: input.reason,
           requestId: input.requestId,
@@ -563,12 +654,390 @@ export async function postStockBreakdown(
         statusCode: 201,
         body: {
           breakdownId,
+          sourceLocationId,
+          destinationLocationId,
           sourceBaseQty: sourceBaseQty.toFixed(6),
+          goodConsumedQty: goodConsumedQty.toFixed(6),
+          wasteQtyBase: wasteQty.toFixed(6),
+          wasteEventId,
           totalUsableOutputWeight: totalUsableOutputWeight.toFixed(6),
           trimOrWasteWeight: trimOrWasteWeight.toFixed(6),
+          totalSourceValueGhs: totalSourceCost.toFixed(2),
+          transferredValueGhs: goodTransferredCost.toFixed(2),
+          wasteLossValueGhs: wasteLossCost.toFixed(2),
+          outputs: outputSummaries,
           ledgerEventIds: events.map((e) => e.id),
         },
       };
     },
   );
+}
+
+export async function getStockChain(
+  auth: AuthContext,
+  filters: { q?: string; category?: string; handlingMode?: "PASS_THROUGH" | "PROCESSED" },
+  db: PrismaClient = prisma,
+) {
+  const [locations, items, balances] = await Promise.all([
+    db.location.findMany({
+      where: {
+        isActive: true,
+        ...(auth.hasGlobalScope
+          ? {}
+          : { OR: [{ id: { in: auth.locationIds } }, { outletId: { in: auth.outletIds } }] }),
+      },
+      orderBy: { code: "asc" },
+    }),
+    db.item.findMany({
+      where: {
+        isActive: true,
+        ...(filters.category ? { category: filters.category } : {}),
+        ...(filters.handlingMode ? { handlingMode: filters.handlingMode } : {}),
+        ...(filters.q
+          ? {
+              OR: [
+                { name: { contains: filters.q, mode: "insensitive" } },
+                { code: { contains: filters.q, mode: "insensitive" } },
+                { category: { contains: filters.q, mode: "insensitive" } },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        packConversions: {
+          where: { isActive: true },
+          orderBy: { isDefaultPurchase: "desc" },
+        },
+      },
+      orderBy: { name: "asc" },
+    }),
+    db.stockBalance.findMany({
+      where: {
+        ...(auth.hasGlobalScope ? {} : { locationId: { in: auth.locationIds } }),
+      },
+    }),
+  ]);
+
+  const locById = new Map(locations.map((l) => [l.id, l]));
+  const balancesByItem = new Map<string, typeof balances>();
+  for (const b of balances) {
+    if (!locById.has(b.locationId)) continue;
+    const arr = balancesByItem.get(b.itemId) ?? [];
+    arr.push(b);
+    balancesByItem.set(b.itemId, arr);
+  }
+
+  let grandStage1Val = new Decimal(0);
+  let grandStage2Val = new Decimal(0);
+  let grandStage3Val = new Decimal(0);
+
+  const rows = items.map((item) => {
+    const stage1 = { qty: new Decimal(0), value: new Decimal(0), locations: [] as Array<{ locationId: string; code: string; name: string; qty: string; valueGhs: string }> };
+    const stage2 = { qty: new Decimal(0), value: new Decimal(0), locations: [] as Array<{ locationId: string; code: string; name: string; qty: string; valueGhs: string }> };
+    const stage3 = { qty: new Decimal(0), value: new Decimal(0), locations: [] as Array<{ locationId: string; code: string; name: string; qty: string; valueGhs: string }> };
+
+    for (const bal of balancesByItem.get(item.id) ?? []) {
+      const loc = locById.get(bal.locationId);
+      if (!loc) continue;
+      const qty = new Decimal(bal.bookQty.toString());
+      const value = qty.mul(new Decimal(bal.avgUnitCost.toString()));
+      const entry = {
+        locationId: loc.id,
+        code: loc.code,
+        name: loc.name,
+        qty: qty.toFixed(2),
+        valueGhs: value.toFixed(2),
+      };
+      if (loc.stockStage === "SUB_STORE_1_BULK") {
+        stage1.qty = stage1.qty.plus(qty);
+        stage1.value = stage1.value.plus(value);
+        if (!qty.isZero()) stage1.locations.push(entry);
+      } else if (loc.stockStage === "SUB_STORE_2_PROCESSED") {
+        stage2.qty = stage2.qty.plus(qty);
+        stage2.value = stage2.value.plus(value);
+        if (!qty.isZero()) stage2.locations.push(entry);
+      } else {
+        stage3.qty = stage3.qty.plus(qty);
+        stage3.value = stage3.value.plus(value);
+        if (!qty.isZero()) stage3.locations.push(entry);
+      }
+    }
+
+    grandStage1Val = grandStage1Val.plus(stage1.value);
+    grandStage2Val = grandStage2Val.plus(stage2.value);
+    grandStage3Val = grandStage3Val.plus(stage3.value);
+
+    const totalQty = stage1.qty.plus(stage2.qty).plus(stage3.qty);
+    const totalVal = stage1.value.plus(stage2.value).plus(stage3.value);
+    const defaultPack = item.packConversions[0];
+
+    return {
+      itemId: item.id,
+      code: item.code,
+      name: item.name,
+      category: item.category,
+      baseUnit: item.baseUnit,
+      handlingMode: item.handlingMode,
+      defaultPackName: defaultPack?.packName ?? null,
+      defaultPackBaseUnits: defaultPack?.baseUnitsPerPack.toString() ?? null,
+      stage1: { qty: stage1.qty.toFixed(2), valueGhs: stage1.value.toFixed(2), locations: stage1.locations },
+      stage2: { qty: stage2.qty.toFixed(2), valueGhs: stage2.value.toFixed(2), locations: stage2.locations },
+      stage3: { qty: stage3.qty.toFixed(2), valueGhs: stage3.value.toFixed(2), locations: stage3.locations },
+      totalQty: totalQty.toFixed(2),
+      totalValueGhs: totalVal.toFixed(2),
+    };
+  });
+
+  const grandTotalVal = grandStage1Val.plus(grandStage2Val).plus(grandStage3Val);
+
+  const catMap = new Map<
+    string,
+    { itemCount: number; stage1: Decimal; stage2: Decimal; stage3: Decimal; total: Decimal }
+  >();
+  // Pre-seed all 18 standard categories so they always appear across Sub-store 1, 2 & 3
+  for (const cat of STANDARD_STORE_CATEGORIES) {
+    catMap.set(cat, {
+      itemCount: 0,
+      stage1: new Decimal(0),
+      stage2: new Decimal(0),
+      stage3: new Decimal(0),
+      total: new Decimal(0),
+    });
+  }
+  for (const r of rows) {
+    const cur = catMap.get(r.category) ?? {
+      itemCount: 0,
+      stage1: new Decimal(0),
+      stage2: new Decimal(0),
+      stage3: new Decimal(0),
+      total: new Decimal(0),
+    };
+    cur.itemCount += 1;
+    cur.stage1 = cur.stage1.plus(r.stage1.valueGhs);
+    cur.stage2 = cur.stage2.plus(r.stage2.valueGhs);
+    cur.stage3 = cur.stage3.plus(r.stage3.valueGhs);
+    cur.total = cur.total.plus(r.totalValueGhs);
+    catMap.set(r.category, cur);
+  }
+
+  const standardOrder = STANDARD_STORE_CATEGORIES as readonly string[];
+  const byCategory = Array.from(catMap.entries())
+    .sort(([a], [b]) => {
+      const ia = standardOrder.indexOf(a);
+      const ib = standardOrder.indexOf(b);
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1;
+      if (ib >= 0) return 1;
+      return a.localeCompare(b);
+    })
+    .map(([category, v]) => ({
+      category,
+      group: getCategoryGroup(category),
+      isCoreStoreCategory: standardOrder.includes(category),
+      itemCount: v.itemCount,
+      stage1ValueGhs: v.stage1.toFixed(2),
+      stage2ValueGhs: v.stage2.toFixed(2),
+      stage3ValueGhs: v.stage3.toFixed(2),
+      totalValueGhs: v.total.toFixed(2),
+    }));
+
+  return {
+    summary: {
+      stage1ValueGhs: grandStage1Val.toFixed(2),
+      stage2ValueGhs: grandStage2Val.toFixed(2),
+      stage3ValueGhs: grandStage3Val.toFixed(2),
+      totalValueGhs: grandTotalVal.toFixed(2),
+      itemCount: rows.length,
+    },
+    byCategory,
+    rows,
+  };
+}
+
+export async function getDailyStockSummary(
+  auth: AuthContext,
+  filters: { date: string; locationId?: string },
+  db: PrismaClient = prisma,
+) {
+  if (filters.locationId) {
+    assertLocationScope(auth, filters.locationId);
+  }
+  const dayStart = new Date(`${filters.date}T00:00:00.000Z`);
+  const dayEnd = new Date(`${filters.date}T23:59:59.999Z`);
+
+  const locations = await db.location.findMany({
+    where: {
+      isActive: true,
+      ...(filters.locationId
+        ? { id: filters.locationId }
+        : auth.hasGlobalScope
+          ? {}
+          : { OR: [{ id: { in: auth.locationIds } }, { outletId: { in: auth.outletIds } }] }),
+    },
+  });
+  const locIds = locations.map((l) => l.id);
+  const locById = new Map(locations.map((l) => [l.id, l]));
+
+  if (locIds.length === 0) {
+    return { date: filters.date, summary: { totalWasteLossGhs: "0.00", totalClosingValueGhs: "0.00" }, rows: [] };
+  }
+
+  const [openingAgg, dayEvents, items, balances] = await Promise.all([
+    db.ledgerEvent.groupBy({
+      by: ["itemId", "locationId"],
+      where: {
+        locationId: { in: locIds },
+        businessDate: { lt: dayStart },
+      },
+      _sum: { baseQtyDelta: true },
+    }),
+    db.ledgerEvent.findMany({
+      where: {
+        locationId: { in: locIds },
+        businessDate: { gte: dayStart, lte: dayEnd },
+      },
+      select: {
+        itemId: true,
+        locationId: true,
+        eventType: true,
+        baseQtyDelta: true,
+        totalCost: true,
+      },
+    }),
+    db.item.findMany({ where: { isActive: true }, select: { id: true, code: true, name: true, category: true, baseUnit: true } }),
+    db.stockBalance.findMany({
+      where: { locationId: { in: locIds } },
+      select: { itemId: true, locationId: true, avgUnitCost: true },
+    }),
+  ]);
+
+  const itemById = new Map(items.map((i) => [i.id, i]));
+  const avgCostByKey = new Map(balances.map((b) => [`${b.itemId}::${b.locationId}`, new Decimal(b.avgUnitCost.toString())]));
+
+  interface DailyAcc {
+    itemId: string;
+    locationId: string;
+    openingQty: Decimal;
+    receiptsQty: Decimal;
+    transfersInQty: Decimal;
+    transfersOutQty: Decimal;
+    salesUsageQty: Decimal;
+    wasteLossQty: Decimal;
+    wasteLossValue: Decimal;
+    countAdjQty: Decimal;
+  }
+
+  const map = new Map<string, DailyAcc>();
+  const getOrCreate = (itemId: string, locationId: string): DailyAcc => {
+    const key = `${itemId}::${locationId}`;
+    let acc = map.get(key);
+    if (!acc) {
+      acc = {
+        itemId,
+        locationId,
+        openingQty: new Decimal(0),
+        receiptsQty: new Decimal(0),
+        transfersInQty: new Decimal(0),
+        transfersOutQty: new Decimal(0),
+        salesUsageQty: new Decimal(0),
+        wasteLossQty: new Decimal(0),
+        wasteLossValue: new Decimal(0),
+        countAdjQty: new Decimal(0),
+      };
+      map.set(key, acc);
+    }
+    return acc;
+  };
+
+  for (const o of openingAgg) {
+    const qty = new Decimal((o._sum.baseQtyDelta ?? 0).toString());
+    if (!qty.isZero()) {
+      getOrCreate(o.itemId, o.locationId).openingQty = qty;
+    }
+  }
+
+  for (const e of dayEvents) {
+    const acc = getOrCreate(e.itemId, e.locationId);
+    const delta = new Decimal(e.baseQtyDelta.toString());
+    const cost = new Decimal(e.totalCost.toString());
+    switch (e.eventType) {
+      case "OPENING":
+      case "RECEIPT":
+        acc.receiptsQty = acc.receiptsQty.plus(delta);
+        break;
+      case "TRANSFER_IN":
+      case "PRODUCTION_OUTPUT":
+        acc.transfersInQty = acc.transfersInQty.plus(delta);
+        break;
+      case "TRANSFER_OUT":
+      case "ISSUE":
+      case "SUPPLIER_RETURN":
+        acc.transfersOutQty = acc.transfersOutQty.plus(delta.abs());
+        break;
+      case "PRODUCTION_CONSUME":
+        acc.salesUsageQty = acc.salesUsageQty.plus(delta.abs());
+        break;
+      case "WASTE":
+        acc.wasteLossQty = acc.wasteLossQty.plus(delta.abs());
+        acc.wasteLossValue = acc.wasteLossValue.plus(cost.abs());
+        break;
+      case "COUNT_ADJUSTMENT":
+      case "REVERSAL":
+        acc.countAdjQty = acc.countAdjQty.plus(delta);
+        break;
+    }
+  }
+
+  let totalWasteLoss = new Decimal(0);
+  let totalClosingValue = new Decimal(0);
+
+  const rows = Array.from(map.values())
+    .map((acc) => {
+      const item = itemById.get(acc.itemId);
+      const loc = locById.get(acc.locationId);
+      if (!item || !loc) return null;
+      const closingQty = acc.openingQty
+        .plus(acc.receiptsQty)
+        .plus(acc.transfersInQty)
+        .minus(acc.transfersOutQty)
+        .minus(acc.salesUsageQty)
+        .minus(acc.wasteLossQty)
+        .plus(acc.countAdjQty);
+      const unitCost = avgCostByKey.get(`${acc.itemId}::${acc.locationId}`) ?? new Decimal(0);
+      const closingVal = closingQty.mul(unitCost);
+      totalWasteLoss = totalWasteLoss.plus(acc.wasteLossValue);
+      totalClosingValue = totalClosingValue.plus(closingVal);
+      return {
+        itemId: acc.itemId,
+        itemCode: item.code,
+        itemName: item.name,
+        category: item.category,
+        baseUnit: item.baseUnit,
+        locationId: acc.locationId,
+        locationCode: loc.code,
+        locationName: loc.name,
+        stockStage: loc.stockStage,
+        openingQty: acc.openingQty.toFixed(2),
+        receiptsQty: acc.receiptsQty.toFixed(2),
+        transfersInQty: acc.transfersInQty.toFixed(2),
+        transfersOutQty: acc.transfersOutQty.toFixed(2),
+        salesUsageQty: acc.salesUsageQty.toFixed(2),
+        wasteLossQty: acc.wasteLossQty.toFixed(2),
+        wasteLossValueGhs: acc.wasteLossValue.toFixed(2),
+        countAdjQty: acc.countAdjQty.toFixed(2),
+        closingQty: closingQty.toFixed(2),
+        closingValueGhs: closingVal.toFixed(2),
+      };
+    })
+    .filter((r): r is NonNullable<typeof r> => r !== null)
+    .sort((a, b) => a.itemName.localeCompare(b.itemName) || a.locationCode.localeCompare(b.locationCode));
+
+  return {
+    date: filters.date,
+    summary: {
+      totalWasteLossGhs: totalWasteLoss.toFixed(2),
+      totalClosingValueGhs: totalClosingValue.toFixed(2),
+    },
+    rows,
+  };
 }

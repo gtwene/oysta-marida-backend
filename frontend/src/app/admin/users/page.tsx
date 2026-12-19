@@ -30,6 +30,7 @@ interface LocationDto {
   code: string;
   name: string;
   locationType: string;
+  stockStage?: string;
   outletId?: string | null;
   outlet?: { code: string; name: string } | null;
 }
@@ -73,6 +74,7 @@ export default function AdminUsersPage() {
   const [locCode, setLocCode] = useState("");
   const [locName, setLocName] = useState("");
   const [locType, setLocType] = useState("UNIT_STORE");
+  const [locStage, setLocStage] = useState("SUB_STORE_3_OPERATING");
   const [locOutletId, setLocOutletId] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -339,6 +341,7 @@ export default function AdminUsersPage() {
           code: locCode,
           name: locName,
           locationType: locType,
+          stockStage: locStage,
           outletId: locOutletId || null,
         }),
       });
@@ -806,6 +809,20 @@ export default function AdminUsersPage() {
                   />
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
+                  <span>Stock Stage</span>
+                  <SearchableSelect
+                    value={locStage}
+                    onChange={setLocStage}
+                    placeholder="Select stock stage..."
+                    searchPlaceholder="Search stage..."
+                    options={[
+                      { value: "SUB_STORE_1_BULK", label: "Sub-store 1 · Bulk / Receiving" },
+                      { value: "SUB_STORE_2_PROCESSED", label: "Sub-store 2 · Processed / Portioned" },
+                      { value: "SUB_STORE_3_OPERATING", label: "Sub-store 3 · Operating Unit" },
+                    ]}
+                  />
+                </label>
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                   <span>Outlet</span>
                   <SearchableSelect
                     value={locOutletId}
@@ -872,6 +889,11 @@ export default function AdminUsersPage() {
                         <span style={{ fontSize: "0.74rem", fontWeight: 600, padding: "0.15rem 0.45rem", backgroundColor: "#EFF6FF", color: "#1D4ED8", borderRadius: "999px" }}>
                           {loc.locationType}
                         </span>
+                        {loc.stockStage && (
+                          <span style={{ fontSize: "0.72rem", fontWeight: 700, padding: "0.15rem 0.45rem", backgroundColor: loc.stockStage === "SUB_STORE_1_BULK" ? "#E0E7FF" : loc.stockStage === "SUB_STORE_2_PROCESSED" ? "#FEF3C7" : "#DCFCE7", color: loc.stockStage === "SUB_STORE_1_BULK" ? "#1E3A8A" : loc.stockStage === "SUB_STORE_2_PROCESSED" ? "#92400E" : "#166534", borderRadius: "999px" }}>
+                            {loc.stockStage === "SUB_STORE_1_BULK" ? "Sub-store 1 · Bulk" : loc.stockStage === "SUB_STORE_2_PROCESSED" ? "Sub-store 2 · Processed" : "Sub-store 3 · Unit"}
+                          </span>
+                        )}
                         {loc.outlet && (
                           <span style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral }}>
                             {loc.outlet.name}

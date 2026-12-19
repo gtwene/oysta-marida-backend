@@ -23,7 +23,9 @@ const MANAGEMENT_NAV: NavItem[] = [
 
 const OPERATIONS_NAV: NavItem[] = [
   { href: "/tablet", label: "Operations Home", icon: "grid" },
-  { href: "/tablet/stock", label: "Current Stock", icon: "box" },
+  { href: "/tablet/availability", label: "Check Food Availability", icon: "check" },
+  { href: "/tablet/stock", label: "Stock Chain & Daily", icon: "box" },
+  { href: "/inventory/items", label: "Stock Items (Add/Edit)", icon: "clipboard", permission: "masters:write" },
   { href: "/tablet/receive", label: "Receive Goods (GRN)", icon: "receive", permission: "receipts:create" },
   { href: "/tablet/portioning", label: "Portion / Break Down", icon: "cut", permission: "transfers:create" },
   { href: "/tablet/requisitions", label: "Request Items", icon: "clipboard", permission: "stockouts:create" },

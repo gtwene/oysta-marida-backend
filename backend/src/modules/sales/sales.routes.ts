@@ -1,9 +1,28 @@
 import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import { authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
-import { submitDailySalesReport } from "./sales.service.js";
+import { listSalesCatalog, listSalesReports, submitDailySalesReport } from "./sales.service.js";
 
 export const salesRouter: Router = Router();
+
+salesRouter.get("/catalog", authenticate, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const outletId = typeof req.query.outletId === "string" ? req.query.outletId : undefined;
+    const products = await listSalesCatalog(outletId, req.auth!);
+    res.json({ products });
+  } catch (err) {
+    next(err);
+  }
+});
+
+salesRouter.get("/reports", authenticate, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const reports = await listSalesReports(req.auth!);
+    res.json({ reports });
+  } catch (err) {
+    next(err);
+  }
+});
 
 salesRouter.post(
   "/reports",
@@ -15,6 +34,8 @@ salesRouter.post(
         .object({
           requestId: z.string().min(8),
           outletId: z.string().uuid(),
+          locationId: z.string().uuid().optional(),
+          deductStock: z.boolean().optional(),
           businessDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
           shift: z.string().min(1).default("ALL"),
           channel: z.string().min(1).default("ALL"),

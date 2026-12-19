@@ -24,21 +24,23 @@ const PERMISSIONS = [
   "sales:create",
   "reports:read",
   "reports:export",
+  "availability:read",
 ];
 
 const ROLES: Array<{ code: string; name: string; permissions: string[] }> = [
   { code: "ADMIN", name: "Super Admin", permissions: ["*"] },
-  { code: "CEO", name: "CEO / Managing Director", permissions: ["reports:read", "reports:export", "approvals:read", "approvals:decide", "audit:read", "purchasing:approve"] },
-  { code: "COO", name: "COO / GM Operations", permissions: ["reports:read", "reports:export", "approvals:read", "approvals:decide", "counts:approve", "purchasing:approve", "waste:approve"] },
-  { code: "FINANCE", name: "Finance / Accounts", permissions: ["reports:read", "reports:export", "approvals:read", "approvals:decide", "counts:approve", "finance:clear", "audit:read"] },
-  { code: "COSTING_ADMIN", name: "Costing Administrator", permissions: ["masters:write", "recipes:write", "recipes:approve", "reports:read"] },
-  { code: "PROCUREMENT", name: "Procurement / Buyer", permissions: ["purchasing:create", "receipts:create", "reports:read"] },
-  { code: "STOREKEEPER", name: "Storekeeper", permissions: ["masters:write", "receipts:create", "transfers:create", "counts:create", "stockouts:create", "waste:create"] },
-  { code: "OUTLET_SUPERVISOR", name: "Outlet Supervisor", permissions: ["transfers:create", "counts:create", "stockouts:create", "waste:create", "sales:create"] },
-  { code: "CHEF", name: "Head Chef / Kitchen Lead", permissions: ["recipes:write", "transfers:create", "waste:create", "stockouts:create"] },
-  { code: "BAR_ATTENDANT", name: "Bar Attendant (Hooch)", permissions: ["counts:create", "sales:create", "stockouts:create", "waste:create"] },
-  { code: "HOUSEKEEPING", name: "Housekeeping Lead (Cabins)", permissions: ["counts:create", "stockouts:create"] },
-  { code: "AUDITOR", name: "Auditor / Board (Read-Only)", permissions: ["reports:read", "audit:read"] },
+  { code: "CEO", name: "CEO / Managing Director", permissions: ["reports:read", "reports:export", "approvals:read", "approvals:decide", "audit:read", "purchasing:approve", "availability:read"] },
+  { code: "COO", name: "COO / GM Operations", permissions: ["reports:read", "reports:export", "approvals:read", "approvals:decide", "counts:approve", "purchasing:approve", "waste:approve", "availability:read"] },
+  { code: "FINANCE", name: "Finance / Accounts", permissions: ["reports:read", "reports:export", "approvals:read", "approvals:decide", "counts:approve", "finance:clear", "audit:read", "availability:read"] },
+  { code: "COSTING_ADMIN", name: "Costing Administrator", permissions: ["masters:write", "recipes:write", "recipes:approve", "reports:read", "availability:read"] },
+  { code: "PROCUREMENT", name: "Procurement / Buyer", permissions: ["purchasing:create", "receipts:create", "reports:read", "availability:read"] },
+  { code: "STOREKEEPER", name: "Storekeeper", permissions: ["masters:write", "receipts:create", "transfers:create", "counts:create", "stockouts:create", "waste:create", "availability:read"] },
+  { code: "OUTLET_SUPERVISOR", name: "Outlet Supervisor", permissions: ["transfers:create", "counts:create", "stockouts:create", "waste:create", "sales:create", "availability:read"] },
+  { code: "CHEF", name: "Head Chef / Kitchen Lead", permissions: ["recipes:write", "transfers:create", "waste:create", "stockouts:create", "availability:read"] },
+  { code: "BAR_ATTENDANT", name: "Bar Attendant (Hooch)", permissions: ["counts:create", "sales:create", "stockouts:create", "waste:create", "availability:read"] },
+  { code: "HOUSEKEEPING", name: "Housekeeping Lead (Cabins)", permissions: ["counts:create", "stockouts:create", "availability:read"] },
+  { code: "CASHIER", name: "Cashier / Front-of-House", permissions: ["availability:read", "sales:create", "stockouts:create"] },
+  { code: "AUDITOR", name: "Auditor / Board (Read-Only)", permissions: ["reports:read", "audit:read", "availability:read"] },
 ];
 
 async function main() {
@@ -119,22 +121,24 @@ async function main() {
   }
 
   const locations = [
-    { code: "CENTRAL-DRY", name: "Central Dry Store", locationType: "CENTRAL_STORE" as const, outletId: null },
-    { code: "CENTRAL-COLD", name: "Central Cold Room", locationType: "COLD_ROOM" as const, outletId: null },
-    { code: "TAY-KITCHEN", name: "Tayiba Kitchen", locationType: "KITCHEN" as const, outletId: outletIdByCode.get("TAY") ?? null },
-    { code: "HOOCH-BAR", name: "Hooch Bar", locationType: "BAR" as const, outletId: outletIdByCode.get("HOOCH") ?? null },
-    { code: "MAG-UNIT", name: "Magajia Unit Store", locationType: "UNIT_STORE" as const, outletId: outletIdByCode.get("MAG") ?? null },
-    { code: "HWK-KITCHEN", name: "Hot Wok Kitchen", locationType: "KITCHEN" as const, outletId: outletIdByCode.get("HWK") ?? null },
-    { code: "CAT-KITCHEN", name: "Corporate Catering Kitchen", locationType: "KITCHEN" as const, outletId: outletIdByCode.get("CAT") ?? null },
-    { code: "PRZ-BAKERY", name: "Papa Razze Bakery", locationType: "KITCHEN" as const, outletId: outletIdByCode.get("PRZ") ?? null },
-    { code: "SUY-GRILL", name: "Suya Supreme Grill", locationType: "KITCHEN" as const, outletId: outletIdByCode.get("SUY") ?? null },
-    { code: "PCB-HK", name: "Premier Cabins Housekeeping", locationType: "HOUSEKEEPING" as const, outletId: outletIdByCode.get("PCB") ?? null },
+    { code: "CENTRAL-STORE", name: "Central Stores", locationType: "CENTRAL_STORE" as const, stockStage: "SUB_STORE_1_BULK" as const, outletId: null },
+    { code: "CENTRAL-DRY", name: "Central Dry Store", locationType: "CENTRAL_STORE" as const, stockStage: "SUB_STORE_1_BULK" as const, outletId: null },
+    { code: "CENTRAL-COLD", name: "Central Cold Room", locationType: "COLD_ROOM" as const, stockStage: "SUB_STORE_1_BULK" as const, outletId: null },
+    { code: "CENTRAL-PROCESSED", name: "Main Store — Processed & Portioned", locationType: "UNIT_STORE" as const, stockStage: "SUB_STORE_2_PROCESSED" as const, outletId: null },
+    { code: "TAY-KITCHEN", name: "Tayiba Kitchen", locationType: "KITCHEN" as const, stockStage: "SUB_STORE_3_OPERATING" as const, outletId: outletIdByCode.get("TAY") ?? null },
+    { code: "HOOCH-BAR", name: "Hooch Bar", locationType: "BAR" as const, stockStage: "SUB_STORE_3_OPERATING" as const, outletId: outletIdByCode.get("HOOCH") ?? null },
+    { code: "MAG-UNIT", name: "Magajia Unit Store", locationType: "UNIT_STORE" as const, stockStage: "SUB_STORE_3_OPERATING" as const, outletId: outletIdByCode.get("MAG") ?? null },
+    { code: "HWK-KITCHEN", name: "Hot Wok Kitchen", locationType: "KITCHEN" as const, stockStage: "SUB_STORE_3_OPERATING" as const, outletId: outletIdByCode.get("HWK") ?? null },
+    { code: "CAT-KITCHEN", name: "Corporate Catering Kitchen", locationType: "KITCHEN" as const, stockStage: "SUB_STORE_3_OPERATING" as const, outletId: outletIdByCode.get("CAT") ?? null },
+    { code: "PRZ-BAKERY", name: "Papa Razze Bakery", locationType: "KITCHEN" as const, stockStage: "SUB_STORE_3_OPERATING" as const, outletId: outletIdByCode.get("PRZ") ?? null },
+    { code: "SUY-GRILL", name: "Suya Supreme Grill", locationType: "KITCHEN" as const, stockStage: "SUB_STORE_3_OPERATING" as const, outletId: outletIdByCode.get("SUY") ?? null },
+    { code: "PCB-HK", name: "Premier Cabins Housekeeping", locationType: "HOUSEKEEPING" as const, stockStage: "SUB_STORE_3_OPERATING" as const, outletId: outletIdByCode.get("PCB") ?? null },
   ];
 
   for (const loc of locations) {
     await prisma.location.upsert({
       where: { code: loc.code },
-      update: { name: loc.name, locationType: loc.locationType, outletId: loc.outletId },
+      update: { name: loc.name, locationType: loc.locationType, stockStage: loc.stockStage, outletId: loc.outletId },
       create: { id: crypto.randomUUID(), ...loc },
     });
   }

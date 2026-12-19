@@ -3,11 +3,31 @@ import { z } from "zod";
 import { authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
 import {
   getDailyAvailabilityCheck,
+  getMenuAvailabilityCheck,
   logStockoutIncident,
   resolveStockoutIncident,
 } from "./stockouts.service.js";
 
 export const stockoutsRouter: Router = Router();
+
+stockoutsRouter.get(
+  "/menu-availability",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const query = z
+        .object({
+          outletId: z.string().uuid().optional(),
+          q: z.string().max(120).optional(),
+        })
+        .parse(req.query);
+      const data = await getMenuAvailabilityCheck(query, req.auth!);
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 stockoutsRouter.get(
   "/daily-check",

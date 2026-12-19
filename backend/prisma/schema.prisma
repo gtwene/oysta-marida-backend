@@ -47,6 +47,17 @@ enum LocationType {
   HOUSEKEEPING
 }
 
+enum StockStage {
+  SUB_STORE_1_BULK
+  SUB_STORE_2_PROCESSED
+  SUB_STORE_3_OPERATING
+}
+
+enum ItemHandlingMode {
+  PASS_THROUGH
+  PROCESSED
+}
+
 enum CountFrequency {
   DAILY
   WEEKLY
@@ -337,6 +348,7 @@ model Location {
   name               String
   outletId           String?      @db.Uuid
   locationType       LocationType
+  stockStage         StockStage   @default(SUB_STORE_3_OPERATING)
   allowNegativeStock Boolean      @default(false)
   isActive           Boolean      @default(true)
   isSample           Boolean      @default(false)
@@ -366,7 +378,8 @@ model Item {
   specification String?
   category      String
   baseUnit      BaseUnit
-  storageType   StorageType @default(DRY)
+  handlingMode  ItemHandlingMode @default(PASS_THROUGH)
+  storageType   StorageType      @default(DRY)
   shelfLifeDays Int?
   isPerishable  Boolean     @default(false)
   trackLots     Boolean     @default(false)

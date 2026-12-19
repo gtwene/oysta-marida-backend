@@ -8,6 +8,40 @@ import { assertLocationScope } from "../auth/auth.middleware.js";
 import type { AuthContext } from "../auth/auth.service.js";
 import { postLedgerEntries } from "../ledger/ledger.service.js";
 
+export async function listCountSessions(auth: AuthContext, db: PrismaClient = prisma) {
+  const counts = await db.stockCount.findMany({
+    where: auth.hasGlobalScope ? {} : { locationId: { in: auth.locationIds } },
+    include: {
+      location: { select: { id: true, code: true, name: true, stockStage: true } },
+      lines: { select: { id: true, countedBaseQty: true, varianceQty: true, varianceValue: true } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+
+  return counts.map((c) => {
+    const isBlinded = c.status === "OPEN" || c.status === "RECOUNT";
+    const countedLines = c.lines.filter((l) => l.countedBaseQty !== null).length;
+    const varianceLines = isBlinded
+      ? 0
+      : c.lines.filter((l) => l.varianceQty !== null && !new Decimal(l.varianceQty.toString()).isZero()).length;
+    return {
+      id: c.id,
+      countNumber: c.countNumber,
+      locationId: c.locationId,
+      locationCode: c.location.code,
+      locationName: c.location.name,
+      stockStage: c.location.stockStage,
+      countType: c.countType,
+      status: c.status,
+      cutoffAt: c.cutoffAt,
+      totalLines: c.lines.length,
+      countedLines,
+      varianceLines,
+    };
+  });
+}
+
 export async function openCountSession(
   input: {
     locationId: string;
