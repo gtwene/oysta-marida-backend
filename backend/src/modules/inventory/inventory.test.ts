@@ -1,7 +1,7 @@
 import { Decimal } from "@oysta/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "../auth/auth.service.js";
-import { postStockBreakdown, postTransfer } from "./inventory.service.js";
+import { adjustItemBalanceAndCost, postStockBreakdown, postTransfer } from "./inventory.service.js";
 
 const adminAuth: AuthContext = {
   userId: "00000000-0000-4000-8000-000000000099",
@@ -301,5 +301,20 @@ describe("Slices 4 & 5: Atomic Transfers (T03)", () => {
     expect(new Decimal(balances.get("item-pin:loc-sub1")!.bookQty).toNumber()).toBe(0);
     expect(new Decimal(balances.get("item-pin-btl:loc-sub2")!.bookQty).toNumber()).toBe(10);
     expect(new Decimal(balances.get("item-pin-btl:loc-sub2")!.avgUnitCost).toNumber()).toBe(45);
+  });
+
+  it("rejects negative targetBookQty when adjusting item balance", async () => {
+    await expect(
+      adjustItemBalanceAndCost(
+        {
+          requestId: "0194-adjust-neg-01",
+          itemId: "00000000-0000-4000-8000-000000000001",
+          locationId: "loc-central",
+          targetBookQty: "-5",
+          reason: "Invalid negative test",
+        },
+        adminAuth,
+      ),
+    ).rejects.toThrow("Book Qty cannot be negative");
   });
 });

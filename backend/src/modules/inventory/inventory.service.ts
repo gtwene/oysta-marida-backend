@@ -1041,3 +1041,224 @@ export async function getDailyStockSummary(
     rows,
   };
 }
+
+export interface AdjustItemBalanceAndCostInput {
+  requestId: string;
+  itemId: string;
+  locationId?: string | null;
+  targetBookQty?: string;
+  targetUnitCost?: string | null;
+  clearUnitCost?: boolean;
+  reason: string;
+}
+
+export async function adjustItemBalanceAndCost(
+  input: AdjustItemBalanceAndCostInput,
+  auth: AuthContext,
+  db: PrismaClient = prisma,
+) {
+  if (input.locationId) {
+    assertLocationScope(auth, input.locationId);
+  }
+
+  let parsedTargetQty: Decimal | null = null;
+  if (input.targetBookQty !== undefined && input.targetBookQty !== "") {
+    try {
+      parsedTargetQty = new Decimal(input.targetBookQty);
+    } catch {
+      throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Invalid targetBookQty number");
+    }
+    if (!parsedTargetQty.isFinite() || parsedTargetQty.lt(0)) {
+      throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Book Qty cannot be negative");
+    }
+  }
+
+  let parsedTargetCost: Decimal | null = null;
+  if (
+    !input.clearUnitCost &&
+    input.targetUnitCost !== undefined &&
+    input.targetUnitCost !== null &&
+    input.targetUnitCost !== ""
+  ) {
+    try {
+      parsedTargetCost = new Decimal(input.targetUnitCost);
+    } catch {
+      throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Invalid targetUnitCost number");
+    }
+    if (!parsedTargetCost.isFinite() || parsedTargetCost.lt(0)) {
+      throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Unit Cost cannot be negative");
+    }
+  }
+
+  const shouldClearCost =
+    Boolean(input.clearUnitCost) || (parsedTargetCost !== null && parsedTargetCost.isZero());
+
+  return executeIdempotent(
+    {
+      requestId: input.requestId,
+      endpoint: "/api/v1/inventory/adjust-balance",
+      payload: input,
+      db,
+    },
+    async (tx) => {
+      const item = await tx.item.findUnique({ where: { id: input.itemId } });
+      if (!item || !item.isActive) {
+        throw new AppError(404, ErrorCode.NOT_FOUND, "Stock item not found or inactive");
+      }
+
+      if (input.locationId) {
+        const loc = await tx.location.findUnique({ where: { id: input.locationId } });
+        if (!loc || !loc.isActive) {
+          throw new AppError(404, ErrorCode.NOT_FOUND, "Location not found or inactive");
+        }
+      }
+
+      const todayIso = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Africa/Accra",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+      const businessDate = new Date(`${todayIso}T00:00:00.000Z`);
+
+      let previousBookQty: string | null = null;
+      let newBookQty: string | null = null;
+      let previousAvgUnitCost: string | null = null;
+      let newAvgUnitCost: string | null = null;
+      const adjustmentId = crypto.randomUUID();
+
+      if (input.locationId) {
+        const bal = await tx.stockBalance.findUnique({
+          where: { itemId_locationId: { itemId: input.itemId, locationId: input.locationId } },
+        });
+        const prevQty = new Decimal(bal?.bookQty?.toString() ?? "0");
+        const prevCost = new Decimal(bal?.avgUnitCost?.toString() ?? "0");
+        previousBookQty = prevQty.toFixed(6);
+        previousAvgUnitCost = prevCost.toFixed(8);
+        newBookQty = previousBookQty;
+        newAvgUnitCost = previousAvgUnitCost;
+
+        if (parsedTargetQty !== null) {
+          const delta = parsedTargetQty.minus(prevQty);
+          if (!delta.isZero()) {
+            const eventUnitCost = shouldClearCost
+              ? "0"
+              : parsedTargetCost !== null && parsedTargetCost.gt(0)
+                ? parsedTargetCost.toFixed(8)
+                : prevCost.toFixed(8);
+
+            await postLedgerEntries(
+              tx,
+              [
+                {
+                  eventType: "COUNT_ADJUSTMENT",
+                  itemId: input.itemId,
+                  locationId: input.locationId,
+                  baseQtyDelta: delta.toFixed(6),
+                  unitCost: eventUnitCost,
+                  refType: "ManualAdjustment",
+                  refId: adjustmentId,
+                  reason: input.reason,
+                },
+              ],
+              {
+                requestId: input.requestId,
+                businessDate,
+                postedById: auth.userId,
+              },
+            );
+            newBookQty = parsedTargetQty.toFixed(6);
+          }
+        }
+      }
+
+      // Cost version & StockBalance avgUnitCost update (soft history preserved)
+      if (shouldClearCost) {
+        await tx.costVersion.updateMany({
+          where: { itemId: input.itemId, status: { not: "SUPERSEDED" } },
+          data: { status: "SUPERSEDED" },
+        });
+        if (input.locationId) {
+          await tx.stockBalance.updateMany({
+            where: { itemId: input.itemId, locationId: input.locationId },
+            data: { avgUnitCost: "0" },
+          });
+        } else {
+          await tx.stockBalance.updateMany({
+            where: { itemId: input.itemId },
+            data: { avgUnitCost: "0" },
+          });
+        }
+        newAvgUnitCost = "0.00000000";
+      } else if (parsedTargetCost !== null && parsedTargetCost.gt(0)) {
+        await tx.costVersion.updateMany({
+          where: { itemId: input.itemId, status: { not: "SUPERSEDED" } },
+          data: { status: "SUPERSEDED" },
+        });
+        await tx.costVersion.create({
+          data: {
+            id: crypto.randomUUID(),
+            itemId: input.itemId,
+            unitCostPerBase: parsedTargetCost.toFixed(8),
+            status: "APPROVED",
+            effectiveFrom: businessDate,
+            source: "MANUAL_ADJUSTMENT",
+            createdById: auth.userId,
+          },
+        });
+        if (input.locationId) {
+          await tx.stockBalance.updateMany({
+            where: { itemId: input.itemId, locationId: input.locationId },
+            data: { avgUnitCost: parsedTargetCost.toFixed(8) },
+          });
+        } else {
+          await tx.stockBalance.updateMany({
+            where: { itemId: input.itemId },
+            data: { avgUnitCost: parsedTargetCost.toFixed(8) },
+          });
+        }
+        newAvgUnitCost = parsedTargetCost.toFixed(8);
+      }
+
+      await recordAuditEvent(
+        {
+          actorId: auth.userId,
+          action: "BALANCE_COST_ADJUSTED",
+          entityType: "StockBalance",
+          entityId: adjustmentId,
+          beforeJson: {
+            itemId: input.itemId,
+            itemCode: item.code,
+            locationId: input.locationId ?? null,
+            bookQty: previousBookQty,
+            avgUnitCost: previousAvgUnitCost,
+          },
+          afterJson: {
+            itemId: input.itemId,
+            itemCode: item.code,
+            locationId: input.locationId ?? null,
+            bookQty: newBookQty,
+            avgUnitCost: newAvgUnitCost,
+            costCleared: shouldClearCost,
+          },
+          reason: input.reason,
+          requestId: input.requestId,
+        },
+        tx,
+      );
+
+      return {
+        statusCode: 200,
+        body: {
+          itemId: input.itemId,
+          locationId: input.locationId ?? null,
+          previousBookQty,
+          newBookQty,
+          previousAvgUnitCost,
+          newAvgUnitCost,
+          costCleared: shouldClearCost,
+        },
+      };
+    },
+  );
+}

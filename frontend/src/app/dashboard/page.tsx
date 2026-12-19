@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../components/AuthGuard";
 import { PageLoader } from "../../components/PageLoader";
@@ -17,6 +17,7 @@ interface InventoryDetailRow {
   category: string;
   baseUnit: string;
   packName: string;
+  locationId: string | null;
   locationCode: string;
   outletCode: string;
   bookQty: string;
@@ -89,6 +90,93 @@ export default function DashboardPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [canManageItems, setCanManageItems] = useState(false);
+  const [canEditBalance, setCanEditBalance] = useState(false);
+  const [editingRow, setEditingRow] = useState<InventoryDetailRow | null>(null);
+  const [editQty, setEditQty] = useState("");
+  const [editCost, setEditCost] = useState("");
+  const [clearCostFlag, setClearCostFlag] = useState(false);
+  const [editReason, setEditReason] = useState("Executive stock/cost adjustment");
+  const [savingAdjust, setSavingAdjust] = useState(false);
+  const [toast, setToast] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const tableSectionRef = useRef<HTMLDivElement>(null);
+
+  function drillDown(targetTab: "inventory" | "margins", targetStatus: string, targetSearch = "") {
+    setTab(targetTab);
+    setStatusFilter(targetStatus);
+    setSearch(targetSearch);
+    setPage(1);
+    setTimeout(() => {
+      tableSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 30);
+  }
+
+  function openEditModal(row: InventoryDetailRow) {
+    setEditingRow(row);
+    setEditQty(row.bookQty);
+    setEditCost(row.unitCostGhs ?? "");
+    setClearCostFlag(false);
+    setEditReason("Executive stock/cost adjustment");
+    setToast(null);
+  }
+
+  async function handleSaveAdjustment(e: FormEvent) {
+    e.preventDefault();
+    if (!editingRow) return;
+    const token = getStoredToken();
+    if (!token) return;
+
+    setSavingAdjust(true);
+    setToast(null);
+    try {
+      const payload: {
+        requestId: string;
+        itemId: string;
+        locationId?: string | null;
+        targetBookQty?: string;
+        targetUnitCost?: string | null;
+        clearUnitCost?: boolean;
+        reason: string;
+      } = {
+        requestId: crypto.randomUUID(),
+        itemId: editingRow.itemId,
+        locationId: editingRow.locationId,
+        clearUnitCost: clearCostFlag,
+        reason: editReason.trim() || "Executive stock/cost adjustment",
+      };
+      if (editingRow.locationId && editQty.trim() !== "") {
+        payload.targetBookQty = editQty.trim();
+      }
+      if (!clearCostFlag && editCost.trim() !== "") {
+        payload.targetUnitCost = editCost.trim();
+      }
+
+      const res = await fetch(`${getApiUrl()}/api/v1/inventory/adjust-balance`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      if (!res.ok) {
+        throw new Error(body?.error?.message ?? `Adjustment failed (${res.status})`);
+      }
+      setToast({
+        kind: "success",
+        text: `Updated ${editingRow.name} (${editingRow.locationCode})${clearCostFlag ? " — cost cleared to UNCOSTED" : ""}.`,
+      });
+      setEditingRow(null);
+      await loadExecutiveDetail();
+    } catch (err) {
+      setToast({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not save adjustment.",
+      });
+    } finally {
+      setSavingAdjust(false);
+    }
+  }
 
   const loadExecutiveDetail = useCallback(async () => {
     const token = getStoredToken();
@@ -118,6 +206,13 @@ export default function DashboardPage() {
       Boolean(u?.roles.includes("ADMIN")) ||
         Boolean(u?.permissions.includes("*")) ||
         Boolean(u?.permissions.includes("masters:write")),
+    );
+    const adjustRoles = new Set(["ADMIN", "CEO", "COO", "FINANCE", "COSTING_ADMIN", "STOREKEEPER"]);
+    setCanEditBalance(
+      Boolean(u?.roles.some((r) => adjustRoles.has(r))) ||
+        Boolean(u?.permissions.includes("*")) ||
+        Boolean(u?.permissions.includes("masters:write")) ||
+        Boolean(u?.permissions.includes("counts:approve")),
     );
     void loadExecutiveDetail();
   }, [loadExecutiveDetail]);
@@ -162,7 +257,12 @@ export default function DashboardPage() {
       r.code.toLowerCase().includes(q) ||
       r.category.toLowerCase().includes(q) ||
       r.locationCode.toLowerCase().includes(q);
-    const matchStatus = statusFilter === "ALL" || r.stockStatus === statusFilter;
+    const matchStatus =
+      statusFilter === "ALL"
+        ? true
+        : statusFilter === "UNCOSTED"
+          ? r.costStatus === "UNCOSTED" || r.unitCostGhs === null
+          : r.stockStatus === statusFilter;
     return matchText && matchStatus;
   });
 
@@ -216,6 +316,20 @@ export default function DashboardPage() {
             </p>
           </div>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <Link
+              href="/reports/historical"
+              style={{
+                padding: "0.55rem 0.9rem",
+                borderRadius: "0.5rem",
+                backgroundColor: oystaTheme.colors.navy[700],
+                color: "#fff",
+                fontWeight: 600,
+                textDecoration: "none",
+                fontSize: "0.85rem",
+              }}
+            >
+              Historical Reports
+            </Link>
             <Link
               href="/finance"
               style={{
@@ -279,50 +393,124 @@ export default function DashboardPage() {
           </div>
         </header>
 
+        {toast && (
+          <div
+            className="oysta-toast"
+            style={{
+              padding: "0.75rem 1rem",
+              borderRadius: "0.6rem",
+              backgroundColor: toast.kind === "success" ? "#ECFDF5" : "#FEF2F2",
+              border: `1px solid ${toast.kind === "success" ? "#A7F3D0" : "#FECACA"}`,
+              color: toast.kind === "success" ? "#065F46" : "#991B1B",
+              fontWeight: 600,
+              fontSize: "0.86rem",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "0.5rem",
+            }}
+          >
+            <span>{toast.text}</span>
+            <button type="button" onClick={() => setToast(null)} style={{ background: "none", border: "none", cursor: "pointer", fontWeight: 700, color: "inherit" }}>✕</button>
+          </div>
+        )}
+
         {loading ? (
           <PageLoader label="Loading executive inventory & margin data..." />
         ) : (
           <>
             <section className="oysta-kpi-grid">
-              <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.navy[900]}`, boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+              <button
+                type="button"
+                onClick={() => drillDown("inventory", "ALL", "")}
+                style={{
+                  textAlign: "left",
+                  cursor: "pointer",
+                  backgroundColor: tab === "inventory" && statusFilter === "ALL" ? "#F8FAFC" : "#FFFFFF",
+                  padding: "1.1rem",
+                  borderRadius: "0.85rem",
+                  border: `1px solid ${tab === "inventory" && statusFilter === "ALL" ? oystaTheme.colors.navy[900] : "#E2E8F0"}`,
+                  borderTop: `4px solid ${oystaTheme.colors.navy[900]}`,
+                  boxShadow: "0 1px 3px rgba(15,23,42,0.05)",
+                }}
+              >
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Total Stock Value</div>
                 <div style={{ fontSize: "1.55rem", fontWeight: 800, color: oystaTheme.colors.navy[900], marginTop: "0.25rem", fontVariantNumeric: "tabular-nums" }}>
                   {fmtGhs(exec?.summary.totalInventoryValueGhs ?? "0.00")}
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.orange[600], marginTop: "0.25rem", fontWeight: 600 }}>
-                  {fmtInt(exec?.summary.totalTrackedItems ?? 0)} tracked items
+                  {fmtInt(exec?.summary.totalTrackedItems ?? 0)} tracked items · View breakdown ↓
                 </div>
-              </div>
+              </button>
 
-              <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: "4px solid #DC2626", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+              <button
+                type="button"
+                onClick={() => drillDown("inventory", "OUT", "")}
+                style={{
+                  textAlign: "left",
+                  cursor: "pointer",
+                  backgroundColor: tab === "inventory" && statusFilter === "OUT" ? "#FEF2F2" : "#FFFFFF",
+                  padding: "1.1rem",
+                  borderRadius: "0.85rem",
+                  border: `1px solid ${tab === "inventory" && statusFilter === "OUT" ? "#DC2626" : "#E2E8F0"}`,
+                  borderTop: "4px solid #DC2626",
+                  boxShadow: "0 1px 3px rgba(15,23,42,0.05)",
+                }}
+              >
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Out of Stock Items</div>
                 <div style={{ fontSize: "1.55rem", fontWeight: 800, color: (exec?.summary.outOfStockCount ?? 0) > 0 ? "#DC2626" : oystaTheme.colors.navy[900], marginTop: "0.25rem" }}>
                   {fmtInt(exec?.summary.outOfStockCount ?? 0)}
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
-                  Requires reorder / count
+                  Requires reorder / count · View ↓
                 </div>
-              </div>
+              </button>
 
-              <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.gold[500]}`, boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+              <button
+                type="button"
+                onClick={() => drillDown("inventory", "UNCOSTED", "")}
+                style={{
+                  textAlign: "left",
+                  cursor: "pointer",
+                  backgroundColor: tab === "inventory" && statusFilter === "UNCOSTED" ? "#FFFBEB" : "#FFFFFF",
+                  padding: "1.1rem",
+                  borderRadius: "0.85rem",
+                  border: `1px solid ${tab === "inventory" && statusFilter === "UNCOSTED" ? oystaTheme.colors.gold[500] : "#E2E8F0"}`,
+                  borderTop: `4px solid ${oystaTheme.colors.gold[500]}`,
+                  boxShadow: "0 1px 3px rgba(15,23,42,0.05)",
+                }}
+              >
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Uncosted Items</div>
                 <div style={{ fontSize: "1.55rem", fontWeight: 800, color: (exec?.summary.uncostedCount ?? 0) > 0 ? "#D97706" : oystaTheme.colors.navy[900], marginTop: "0.25rem" }}>
                   {fmtInt(exec?.summary.uncostedCount ?? 0)}
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
-                  Missing approved cost
+                  Missing approved cost · View ↓
                 </div>
-              </div>
+              </button>
 
-              <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: "4px solid #10B981", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+              <button
+                type="button"
+                onClick={() => drillDown("margins", "ALL", "")}
+                style={{
+                  textAlign: "left",
+                  cursor: "pointer",
+                  backgroundColor: tab === "margins" ? "#ECFDF5" : "#FFFFFF",
+                  padding: "1.1rem",
+                  borderRadius: "0.85rem",
+                  border: `1px solid ${tab === "margins" ? "#10B981" : "#E2E8F0"}`,
+                  borderTop: "4px solid #10B981",
+                  boxShadow: "0 1px 3px rgba(15,23,42,0.05)",
+                }}
+              >
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Menu &amp; Bar Costed</div>
                 <div style={{ fontSize: "1.55rem", fontWeight: 800, color: oystaTheme.colors.navy[900], marginTop: "0.25rem" }}>
                   {fmtInt(exec?.summary.totalMenuMarginItems ?? 0)}
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
-                  As of {exec?.asOf ? new Date(exec.asOf).toLocaleTimeString() : "..."}
+                  As of {exec?.asOf ? new Date(exec.asOf).toLocaleTimeString() : "..."} · View margins ↓
                 </div>
-              </div>
+              </button>
             </section>
 
             {/* Analytics Graphs */}
@@ -338,7 +526,12 @@ export default function DashboardPage() {
                     {locationBars.map((bar, i) => {
                       const pct = Math.max((bar.value / maxLocationVal) * 100, 3);
                       return (
-                        <div key={bar.location} style={{ display: "grid", gap: "0.25rem" }}>
+                        <button
+                          key={bar.location}
+                          type="button"
+                          onClick={() => drillDown("inventory", "ALL", bar.location)}
+                          style={{ display: "grid", gap: "0.25rem", background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "left" }}
+                        >
                           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem", fontWeight: 600 }}>
                             <span style={{ color: oystaTheme.colors.navy[900] }}>{bar.location}</span>
                             <span style={{ color: oystaTheme.colors.navy[700], fontVariantNumeric: "tabular-nums" }}>
@@ -356,7 +549,7 @@ export default function DashboardPage() {
                               }}
                             />
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -406,7 +599,12 @@ export default function DashboardPage() {
                       {categorySlices.slice(0, 6).map((slice, idx) => {
                         const pct = totalCategoryVal > 0 ? ((slice.value / totalCategoryVal) * 100).toFixed(1) : "0.0";
                         return (
-                          <div key={slice.category} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.82rem" }}>
+                          <button
+                            key={slice.category}
+                            type="button"
+                            onClick={() => drillDown("inventory", "ALL", slice.category)}
+                            style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.82rem", background: "none", border: "none", padding: "0.15rem 0", cursor: "pointer", textAlign: "left" }}
+                          >
                             <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
                               <span style={{ width: "10px", height: "10px", borderRadius: "999px", backgroundColor: CHART_COLORS[idx % CHART_COLORS.length], display: "inline-block" }} />
                               <span style={{ color: oystaTheme.colors.navy[900], fontWeight: 600 }}>{slice.category}</span>
@@ -414,7 +612,7 @@ export default function DashboardPage() {
                             <span style={{ color: oystaTheme.colors.status.neutral, fontVariantNumeric: "tabular-nums" }}>
                               {pct}% ({fmtGhs(slice.value)})
                             </span>
-                          </div>
+                          </button>
                         );
                       })}
                     </div>
@@ -423,7 +621,7 @@ export default function DashboardPage() {
               </div>
             </section>
 
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
+            <div ref={tableSectionRef} style={{ scrollMarginTop: "80px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
               <div style={{ display: "flex", gap: "0.5rem" }}>
                 <button
                   type="button"
@@ -483,6 +681,7 @@ export default function DashboardPage() {
                             { value: "OK", label: "OK" },
                             { value: "REORDER_NOW", label: "REORDER_NOW" },
                             { value: "OUT", label: "OUT" },
+                            { value: "UNCOSTED", label: "UNCOSTED" },
                           ]
                         : [
                             { value: "ALL", label: "All Statuses" },
@@ -511,13 +710,13 @@ export default function DashboardPage() {
                         <th style={{ padding: "0.75rem" }}>Unit Cost (GHS)</th>
                         <th style={{ padding: "0.75rem" }}>Total Value (GHS)</th>
                         <th style={{ padding: "0.75rem" }}>Cost / Stock Status</th>
-                        {canManageItems && <th style={{ padding: "0.75rem" }}>Action</th>}
+                        {(canManageItems || canEditBalance) && <th style={{ padding: "0.75rem" }}>Actions</th>}
                       </tr>
                     </thead>
                     <tbody>
                       {filteredInventory.length === 0 ? (
                         <tr>
-                          <td colSpan={canManageItems ? 9 : 8} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
+                          <td colSpan={canManageItems || canEditBalance ? 9 : 8} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
                             No inventory items match your filter.
                           </td>
                         </tr>
@@ -537,24 +736,46 @@ export default function DashboardPage() {
                               <StatusBadge label={r.costStatus} />
                               <StatusBadge label={r.stockStatus} />
                             </td>
-                            {canManageItems && (
-                              <td style={{ padding: "0.7rem" }}>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeactivateItem(r.itemId, r.code)}
-                                  style={{
-                                    padding: "0.3rem 0.6rem",
-                                    borderRadius: "0.35rem",
-                                    backgroundColor: "#FEE2E2",
-                                    color: "#991B1B",
-                                    border: "1px solid #FCA5A5",
-                                    fontSize: "0.78rem",
-                                    fontWeight: 600,
-                                    cursor: "pointer",
-                                  }}
-                                >
-                                  Remove
-                                </button>
+                            {(canManageItems || canEditBalance) && (
+                              <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>
+                                <div style={{ display: "inline-flex", gap: "0.35rem", alignItems: "center" }}>
+                                  {canEditBalance && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditModal(r)}
+                                      style={{
+                                        padding: "0.3rem 0.6rem",
+                                        borderRadius: "0.35rem",
+                                        backgroundColor: "#E0E7FF",
+                                        color: "#1E3A8A",
+                                        border: "1px solid #C7D2FE",
+                                        fontSize: "0.78rem",
+                                        fontWeight: 600,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      Edit
+                                    </button>
+                                  )}
+                                  {canManageItems && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeactivateItem(r.itemId, r.code)}
+                                      style={{
+                                        padding: "0.3rem 0.6rem",
+                                        borderRadius: "0.35rem",
+                                        backgroundColor: "#FEE2E2",
+                                        color: "#991B1B",
+                                        border: "1px solid #FCA5A5",
+                                        fontSize: "0.78rem",
+                                        fontWeight: 600,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      Remove
+                                    </button>
+                                  )}
+                                </div>
                               </td>
                             )}
                           </tr>
@@ -623,6 +844,167 @@ export default function DashboardPage() {
               )}
             </div>
           </>
+        )}
+
+        {editingRow && (
+          <div
+            className="oysta-modal-backdrop"
+            onClick={() => !savingAdjust && setEditingRow(null)}
+            style={{
+              position: "fixed",
+              inset: 0,
+              backgroundColor: "rgba(15, 23, 42, 0.55)",
+              zIndex: 80,
+              display: "grid",
+              placeItems: "center",
+              padding: "1rem",
+            }}
+          >
+            <form
+              className="oysta-modal-card"
+              onSubmit={handleSaveAdjustment}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                backgroundColor: "#FFFFFF",
+                borderRadius: "0.85rem",
+                maxWidth: "520px",
+                width: "100%",
+                padding: "1.35rem",
+                display: "grid",
+                gap: "0.95rem",
+                boxShadow: "0 20px 50px rgba(15, 23, 42, 0.25)",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.75rem" }}>
+                <div>
+                  <h2 style={{ margin: 0, color: oystaTheme.colors.navy[900], fontSize: "1.18rem", fontWeight: 800 }}>
+                    Edit / Clear Qty &amp; Cost
+                  </h2>
+                  <div style={{ fontSize: "0.82rem", color: oystaTheme.colors.status.neutral, marginTop: "0.15rem" }}>
+                    {editingRow.name} ({editingRow.code}) · {editingRow.locationCode}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingRow(null)}
+                  style={{ border: "1px solid #CBD5E1", backgroundColor: "#F8FAFC", borderRadius: "0.4rem", padding: "0.3rem 0.65rem", fontWeight: 700, cursor: "pointer" }}
+                >
+                  Close
+                </button>
+              </div>
+
+              <div style={{ display: "grid", gap: "0.3rem" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ fontSize: "0.84rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
+                    Book Qty ({editingRow.baseUnit})
+                  </span>
+                  {editingRow.locationId && (
+                    <button
+                      type="button"
+                      onClick={() => setEditQty("0")}
+                      style={{ background: "none", border: "none", color: "#DC2626", fontWeight: 700, fontSize: "0.78rem", cursor: "pointer", padding: 0 }}
+                    >
+                      Clear to 0
+                    </button>
+                  )}
+                </div>
+                <input
+                  value={editQty}
+                  onChange={(e) => setEditQty(e.target.value)}
+                  disabled={!editingRow.locationId}
+                  inputMode="decimal"
+                  placeholder="0"
+                  style={{ padding: "0.6rem 0.75rem" }}
+                />
+                {!editingRow.locationId && (
+                  <span style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>
+                    No location balance yet (already 0).
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: "grid", gap: "0.3rem" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ fontSize: "0.84rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
+                    Unit Cost (GHS per {editingRow.baseUnit})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClearCostFlag(true);
+                      setEditCost("");
+                    }}
+                    style={{ background: "none", border: "none", color: "#D97706", fontWeight: 700, fontSize: "0.78rem", cursor: "pointer", padding: 0 }}
+                  >
+                    Clear Cost (UNCOSTED)
+                  </button>
+                </div>
+                <input
+                  value={editCost}
+                  onChange={(e) => {
+                    setEditCost(e.target.value);
+                    if (e.target.value.trim() !== "") setClearCostFlag(false);
+                  }}
+                  inputMode="decimal"
+                  placeholder={clearCostFlag ? "Will be cleared to UNCOSTED" : "e.g. 0.0500"}
+                  style={{ padding: "0.6rem 0.75rem", backgroundColor: clearCostFlag ? "#FFFBEB" : "#FFFFFF" }}
+                />
+              </div>
+
+              <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.84rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
+                <span>Reason (recorded in audit log)</span>
+                <input
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  required
+                  style={{ padding: "0.6rem 0.75rem" }}
+                />
+              </label>
+
+              <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0", padding: "0.55rem 0.75rem", borderRadius: "0.45rem" }}>
+                Adjustments post as an immutable <strong>COUNT_ADJUSTMENT</strong> ledger event and versioned cost update so audit history stays intact.
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (editingRow.locationId) setEditQty("0");
+                    setEditCost("");
+                    setClearCostFlag(true);
+                  }}
+                  style={{
+                    padding: "0.5rem 0.85rem",
+                    borderRadius: "0.45rem",
+                    border: "1px solid #FCA5A5",
+                    backgroundColor: "#FEF2F2",
+                    color: "#991B1B",
+                    fontWeight: 700,
+                    fontSize: "0.82rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  Clear Both (0 &amp; Uncosted)
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingAdjust}
+                  style={{
+                    padding: "0.55rem 1.15rem",
+                    borderRadius: "0.45rem",
+                    border: "none",
+                    backgroundColor: oystaTheme.colors.navy[900],
+                    color: "#FFFFFF",
+                    fontWeight: 700,
+                    fontSize: "0.85rem",
+                    cursor: savingAdjust ? "wait" : "pointer",
+                  }}
+                >
+                  {savingAdjust ? "Saving..." : "Save Adjustment"}
+                </button>
+              </div>
+            </form>
+          </div>
         )}
       </main>
     </AuthGuard>

@@ -9,12 +9,13 @@ import { clearAuthSession, getApiUrl, getStoredToken, type ClientAuthUser } from
 interface NavItem {
   href: string;
   label: string;
-  icon: "home" | "chart" | "wallet" | "scissors" | "alert" | "users" | "grid" | "box" | "receive" | "cut" | "clipboard" | "transfer" | "check" | "cash" | "trash";
+  icon: "home" | "chart" | "calendar" | "wallet" | "scissors" | "alert" | "users" | "grid" | "box" | "receive" | "cut" | "clipboard" | "transfer" | "check" | "cash" | "trash";
   permission?: string;
 }
 
 const MANAGEMENT_NAV: NavItem[] = [
   { href: "/dashboard", label: "CEO Command Center", icon: "chart", permission: "reports:read" },
+  { href: "/reports/historical", label: "Historical Reports", icon: "calendar", permission: "reports:read" },
   { href: "/finance", label: "Finance & Payables", icon: "wallet", permission: "finance:clear" },
   { href: "/costing/butchery", label: "Bulk Yield & Margin", icon: "scissors", permission: "reports:read" },
   { href: "/exceptions", label: "Exceptions & Approvals", icon: "alert", permission: "approvals:read" },
@@ -40,6 +41,7 @@ function NavIcon({ name }: { name: NavItem["icon"] }) {
   const paths: Record<NavItem["icon"], string> = {
     home: "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z",
     chart: "M4 19h16M7 16V9m5 7V5m5 11v-4",
+    calendar: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
     wallet: "M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zm13 5h4",
     scissors: "M6 6l12 12M6 18L18 6",
     alert: "M12 9v4m0 4h.01M10.3 3.9L1.8 18.5A1.5 1.5 0 0 0 3.1 20.8h17.8a1.5 1.5 0 0 0 1.3-2.3L13.7 3.9a1.5 1.5 0 0 0-2.6 0z",

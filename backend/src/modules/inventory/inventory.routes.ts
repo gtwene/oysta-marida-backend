@@ -1,7 +1,10 @@
 import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
+import { ErrorCode } from "@oysta/shared";
+import { AppError } from "../../lib/errors.js";
 import { authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
 import {
+  adjustItemBalanceAndCost,
   createRequisition,
   fulfillRequisition,
   getBalances,
@@ -194,6 +197,46 @@ inventoryRouter.post(
         })
         .parse(req.body);
       const result = await postStockBreakdown(body, req.auth!);
+      if (result.replayed) {
+        res.setHeader("X-Idempotency-Replay", "true");
+      }
+      res.status(result.statusCode).json(result.body);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+const ADJUST_ALLOWED_ROLES = new Set(["ADMIN", "CEO", "COO", "FINANCE", "COSTING_ADMIN", "STOREKEEPER"]);
+
+inventoryRouter.post(
+  "/adjust-balance",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const auth = req.auth!;
+      const allowed =
+        auth.roles.some((r) => ADJUST_ALLOWED_ROLES.has(r)) ||
+        auth.permissions.includes("*") ||
+        auth.permissions.includes("masters:write") ||
+        auth.permissions.includes("counts:approve");
+      if (!allowed) {
+        throw new AppError(403, ErrorCode.FORBIDDEN, "Not authorized to adjust stock balances or unit costs");
+      }
+
+      const body = z
+        .object({
+          requestId: z.string().min(8),
+          itemId: z.string().uuid(),
+          locationId: z.string().uuid().nullable().optional(),
+          targetBookQty: z.string().optional(),
+          targetUnitCost: z.string().nullable().optional(),
+          clearUnitCost: z.boolean().optional(),
+          reason: z.string().min(2).max(240),
+        })
+        .parse(req.body);
+
+      const result = await adjustItemBalanceAndCost(body, auth);
       if (result.replayed) {
         res.setHeader("X-Idempotency-Replay", "true");
       }
