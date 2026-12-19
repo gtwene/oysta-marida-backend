@@ -120,25 +120,57 @@ function formatQty(value: Decimal): string {
   return s;
 }
 
+interface BeverageScaleResult {
+  factor: Decimal;
+  displayQty?: string;
+  displayUnit?: string;
+}
+
 function getBeverageScaleFactor(
   recipeType: MarginRecipeInput["recipeType"],
   variantCode: string,
   lineUnit: string,
-): Decimal {
-  if (recipeType !== "BEVERAGE") return new Decimal(1);
-  const unitLower = lineUnit.trim().toLowerCase();
-  const isBottleUnit = unitLower === "piece" || unitLower === "bottle" || unitLower === "btl" || unitLower === "pc";
+  lineQty: string,
+): BeverageScaleResult {
+  const one: BeverageScaleResult = { factor: new Decimal(1) };
+  if (recipeType !== "BEVERAGE") return one;
 
-  if (variantCode.endsWith("-GLS") && isBottleUnit) {
-    return new Decimal(175).div(750);
+  const unitLower = lineUnit.trim().toLowerCase();
+  const isBottleUnit =
+    unitLower === "piece" || unitLower === "bottle" || unitLower === "btl" || unitLower === "pc";
+  const isMlUnit = unitLower === "ml";
+  const baseQty = new Decimal(lineQty || "1");
+
+  const mlScale = (targetMl: number): BeverageScaleResult => {
+    const targetDec = new Decimal(targetMl);
+    if (isBottleUnit) {
+      return { factor: targetDec.div(750), displayQty: String(targetMl), displayUnit: "ml" };
+    }
+    if (isMlUnit && baseQty.gt(0)) {
+      return { factor: targetDec.div(baseQty), displayQty: String(targetMl), displayUnit: "ml" };
+    }
+    return one;
+  };
+
+  if (variantCode.endsWith("-GLS") || variantCode.endsWith("-GLS175")) return mlScale(175);
+  if (variantCode.endsWith("-GLS250")) return mlScale(250);
+  if (variantCode.endsWith("-SHOT") || variantCode.endsWith("-SHOT30")) return mlScale(30);
+  if (variantCode.endsWith("-DBL") || variantCode.endsWith("-DBL60")) return mlScale(60);
+  if (variantCode.endsWith("-BTL")) {
+    if (isMlUnit && baseQty.gt(0)) return mlScale(750);
+    return one;
   }
-  if (variantCode.endsWith("-SHOT") && isBottleUnit) {
-    return new Decimal(30).div(750);
+  if (variantCode.endsWith("-HALF")) {
+    return { factor: new Decimal("0.5") };
   }
-  if (variantCode.endsWith("-BTL") && unitLower === "ml") {
-    return new Decimal(750).div(30);
+
+  const customMatch = variantCode.match(/-(\d+(?:\.\d+)?)ML$/i);
+  if (customMatch) {
+    const ml = Number(customMatch[1]);
+    if (Number.isFinite(ml) && ml > 0) return mlScale(ml);
   }
-  return new Decimal(1);
+
+  return one;
 }
 
 function normalizeRecipeStatus(
@@ -458,42 +490,18 @@ export function computeExecutiveMargins(input: ComputeMarginsInput): ExecutiveMa
         continue;
       }
 
-      // Compute per-line scale factor for beverage variants (-GLS, -SHOT, -BTL)
-      const scaledRecipe: MarginRecipeInput =
-        recipe.recipeType === "BEVERAGE"
-          ? {
-              ...recipe,
-              lines: recipe.lines.map((l) => {
-                const factor = getBeverageScaleFactor(recipe.recipeType, variant.code, l.unit);
-                const scaledQty = new Decimal(l.quantity).mul(factor);
-                const nextUnit =
-                  factor.eq(1)
-                    ? l.unit
-                    : variant.code.endsWith("-GLS") || variant.code.endsWith("-SHOT") || variant.code.endsWith("-BTL")
-                      ? "ml"
-                      : l.unit;
-                return {
-                  ...l,
-                  quantity:
-                    !factor.eq(1) && nextUnit === "ml"
-                      ? (variant.code.endsWith("-GLS") ? "175" : variant.code.endsWith("-SHOT") ? "30" : "750")
-                      : scaledQty.toString(),
-                  unit: !factor.eq(1) ? l.unit : l.unit,
-                };
-              }),
-            }
-          : recipe;
-
-      // Actually keep unit/quantity faithful to item base unit for cost multiplication
+      // Compute per-line scale factor for beverage variants (-GLS, -GLS250, -SHOT, -DBL, -BTL, -HALF, -<N>ML)
+      const scaleByLineId = new Map<string, BeverageScaleResult>();
       const evalInputRecipe: MarginRecipeInput =
         recipe.recipeType === "BEVERAGE"
           ? {
               ...recipe,
               lines: recipe.lines.map((l) => {
-                const factor = getBeverageScaleFactor(recipe.recipeType, variant.code, l.unit);
+                const scale = getBeverageScaleFactor(recipe.recipeType, variant.code, l.unit, l.quantity);
+                scaleByLineId.set(l.id, scale);
                 return {
                   ...l,
-                  quantity: new Decimal(l.quantity).mul(factor).toString(),
+                  quantity: new Decimal(l.quantity).mul(scale.factor).toString(),
                 };
               }),
             }
@@ -509,22 +517,10 @@ export function computeExecutiveMargins(input: ComputeMarginsInput): ExecutiveMa
         new Set([recipe.id]),
       );
 
-      // Suppress unused variable while keeping clean display unit annotation
-      void scaledRecipe;
       const displayLines = evalRes.lines.map((bl) => {
-        if (recipe.recipeType === "BEVERAGE") {
-          const origLine = recipe.lines.find((l) => l.id === bl.id);
-          if (origLine) {
-            const factor = getBeverageScaleFactor(recipe.recipeType, variant.code, origLine.unit);
-            if (!factor.eq(1)) {
-              const mlLabel = variant.code.endsWith("-GLS")
-                ? "175"
-                : variant.code.endsWith("-SHOT")
-                  ? "30"
-                  : "750";
-              return { ...bl, quantity: mlLabel, unit: "ml" };
-            }
-          }
+        const scale = scaleByLineId.get(bl.id);
+        if (scale && scale.displayQty && scale.displayUnit) {
+          return { ...bl, quantity: scale.displayQty, unit: scale.displayUnit };
         }
         return bl;
       });

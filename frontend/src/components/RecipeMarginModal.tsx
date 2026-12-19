@@ -119,6 +119,8 @@ interface RecipeMarginModalProps {
   initialEditMode?: boolean;
   onClose: () => void;
   onSaved: (variantId: string, message: string) => Promise<void>;
+  onCopyToOutlet?: (row: MarginDetailRow) => void;
+  onAddVariant?: (row: MarginDetailRow) => void;
 }
 
 export function RecipeMarginModal({
@@ -127,6 +129,8 @@ export function RecipeMarginModal({
   initialEditMode = false,
   onClose,
   onSaved,
+  onCopyToOutlet,
+  onAddVariant,
 }: RecipeMarginModalProps) {
   const [editMode, setEditMode] = useState(initialEditMode);
   const [expandedBatchIds, setExpandedBatchIds] = useState<Set<string>>(new Set());
@@ -436,7 +440,43 @@ export function RecipeMarginModal({
                 </div>
               )}
             </div>
-            <div style={{ display: "flex", gap: "0.45rem", alignItems: "center" }}>
+            <div style={{ display: "flex", gap: "0.45rem", alignItems: "center", flexWrap: "wrap" }}>
+              {canEdit && !editMode && onCopyToOutlet && (
+                <button
+                  type="button"
+                  onClick={() => onCopyToOutlet(row)}
+                  style={{
+                    padding: "0.38rem 0.7rem",
+                    borderRadius: "0.45rem",
+                    border: "1px solid #C7D2FE",
+                    backgroundColor: "#EEF2FF",
+                    color: "#312E81",
+                    fontSize: "0.78rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  + Price for Another Outlet
+                </button>
+              )}
+              {canEdit && !editMode && onAddVariant && (
+                <button
+                  type="button"
+                  onClick={() => onAddVariant(row)}
+                  style={{
+                    padding: "0.38rem 0.7rem",
+                    borderRadius: "0.45rem",
+                    border: "1px solid #FDE68A",
+                    backgroundColor: "#FFFBEB",
+                    color: "#92400E",
+                    fontSize: "0.78rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  + Add Size / Pour
+                </button>
+              )}
               {canEdit && (
                 <button
                   type="button"

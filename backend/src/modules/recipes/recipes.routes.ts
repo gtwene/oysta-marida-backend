@@ -5,6 +5,9 @@ import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { assertOutletScope, authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
 import {
+  addProductVariant,
+  cloneProductToOutlet,
+  createMenuProduct,
   createRecipeVersion,
   getRecipeEditorCatalog,
   publishRecipeVersion,
@@ -130,6 +133,138 @@ recipesRouter.patch(
 
       const result = await updateVariantSellingPrice(variantId, body, auth);
       res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+const variantPresetEnum = z.enum(["STD", "BTL", "GLS175", "GLS250", "SHOT30", "DBL60", "HALF", "CUSTOM_ML"]);
+
+recipesRouter.post(
+  "/products",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const auth = req.auth!;
+      const allowed =
+        auth.permissions.includes("*") ||
+        auth.permissions.includes("recipes:write") ||
+        auth.permissions.includes("masters:write") ||
+        auth.roles.some((r) => RECIPE_EDIT_ROLES.has(r));
+      if (!allowed) {
+        throw new AppError(403, ErrorCode.FORBIDDEN, "Not authorized to create menu/bar items");
+      }
+
+      const body = z
+        .object({
+          name: z.string().min(2).max(120),
+          category: z.string().min(2).max(60),
+          outletIds: z.array(z.string().uuid()).min(1),
+          saleUnit: z.string().max(32).optional(),
+          variants: z
+            .array(
+              z.object({
+                name: z.string().min(1).max(60),
+                variantPreset: variantPresetEnum,
+                customMl: z.number().positive().optional(),
+                sellingPriceGhs: z.string().min(1),
+              }),
+            )
+            .min(1),
+          itemId: z.string().uuid().optional(),
+          quantity: z.string().optional(),
+          unit: z.string().max(32).optional(),
+          reason: z.string().max(300).optional(),
+        })
+        .parse(req.body);
+
+      for (const oid of body.outletIds) {
+        assertOutletScope(auth, oid);
+      }
+
+      const result = await createMenuProduct(body, auth);
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+recipesRouter.post(
+  "/products/:productId/variants",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const auth = req.auth!;
+      const allowed =
+        auth.permissions.includes("*") ||
+        auth.permissions.includes("recipes:write") ||
+        auth.permissions.includes("masters:write") ||
+        auth.roles.some((r) => RECIPE_EDIT_ROLES.has(r));
+      if (!allowed) {
+        throw new AppError(403, ErrorCode.FORBIDDEN, "Not authorized to add product variants");
+      }
+
+      const productId = String(req.params.productId);
+      const product = await prisma.product.findUnique({ where: { id: productId }, select: { outletId: true } });
+      if (!product) {
+        throw new AppError(404, ErrorCode.NOT_FOUND, "Product not found");
+      }
+      assertOutletScope(auth, product.outletId);
+
+      const body = z
+        .object({
+          name: z.string().min(1).max(60),
+          variantPreset: variantPresetEnum,
+          customMl: z.number().positive().optional(),
+          channel: z.string().max(32).optional(),
+          sellingPriceGhs: z.string().min(1),
+          reason: z.string().max(300).optional(),
+        })
+        .parse(req.body);
+
+      const result = await addProductVariant(productId, body, auth);
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+recipesRouter.post(
+  "/products/:productId/copy-to-outlet",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const auth = req.auth!;
+      const allowed =
+        auth.permissions.includes("*") ||
+        auth.permissions.includes("recipes:write") ||
+        auth.permissions.includes("masters:write") ||
+        auth.roles.some((r) => RECIPE_EDIT_ROLES.has(r));
+      if (!allowed) {
+        throw new AppError(403, ErrorCode.FORBIDDEN, "Not authorized to copy product to another outlet");
+      }
+
+      const productId = String(req.params.productId);
+      const body = z
+        .object({
+          targetOutletId: z.string().uuid(),
+          variantPrices: z.array(
+            z.object({
+              sourceVariantId: z.string().uuid(),
+              sellingPriceGhs: z.string().min(1),
+            }),
+          ),
+          reason: z.string().max(300).optional(),
+        })
+        .parse(req.body);
+
+      assertOutletScope(auth, body.targetOutletId);
+
+      const result = await cloneProductToOutlet(productId, body, auth);
+      res.status(201).json(result);
     } catch (err) {
       next(err);
     }

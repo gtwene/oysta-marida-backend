@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../components/AuthGuard";
 import { Modal } from "../../components/Modal";
+import { AddVariantModal, CopyToOutletModal, CreateMenuProductModal } from "../../components/OutletVariantModal";
 import { PageLoader } from "../../components/PageLoader";
 import { Pagination } from "../../components/Pagination";
 import { RecipeMarginModal, type MarginDetailRow } from "../../components/RecipeMarginModal";
@@ -85,6 +86,9 @@ export default function DashboardPage() {
   const [marginGroupFilter, setMarginGroupFilter] = useState<"ALL" | "COCKTAILS" | "DRINKS" | "KITCHEN">("ALL");
   const [selectedMarginVariantId, setSelectedMarginVariantId] = useState<string | null>(null);
   const [marginModalEditMode, setMarginModalEditMode] = useState(false);
+  const [copySourceRow, setCopySourceRow] = useState<MarginDetailRow | null>(null);
+  const [addVariantRow, setAddVariantRow] = useState<MarginDetailRow | null>(null);
+  const [showCreateProductModal, setShowCreateProductModal] = useState(false);
   const [inlinePriceVariantId, setInlinePriceVariantId] = useState<string | null>(null);
   const [inlinePriceValue, setInlinePriceValue] = useState("");
   const [savingInlinePrice, setSavingInlinePrice] = useState(false);
@@ -796,6 +800,25 @@ export default function DashboardPage() {
                         ]}
                       />
                     </div>
+                    {canEditRecipes && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateProductModal(true)}
+                        style={{
+                          padding: "0.48rem 0.9rem",
+                          borderRadius: "0.5rem",
+                          border: "none",
+                          backgroundColor: oystaTheme.colors.orange[500],
+                          color: "#FFFFFF",
+                          fontSize: "0.82rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        + Add Menu / Bar Item
+                      </button>
+                    )}
                   </>
                 )}
               </div>
@@ -1296,6 +1319,62 @@ export default function DashboardPage() {
             setMarginModalEditMode(false);
             await loadExecutiveDetail();
             setSelectedMarginVariantId(variantId);
+          }}
+          onCopyToOutlet={(row) => {
+            setSelectedMarginVariantId(null);
+            setCopySourceRow(row);
+          }}
+          onAddVariant={(row) => {
+            setSelectedMarginVariantId(null);
+            setAddVariantRow(row);
+          }}
+        />
+
+        <CopyToOutletModal
+          sourceRow={copySourceRow}
+          allProductVariants={
+            copySourceRow
+              ? (exec?.marginRows ?? []).filter((r) => r.productId === copySourceRow.productId)
+              : []
+          }
+          existingOutletCodesForName={
+            copySourceRow
+              ? Array.from(
+                  new Set(
+                    (exec?.marginRows ?? [])
+                      .filter(
+                        (r) =>
+                          r.category === copySourceRow.category &&
+                          r.item.replace(/\s*\([^)]*\)$/, "").toLowerCase() ===
+                            copySourceRow.item.replace(/\s*\([^)]*\)$/, "").toLowerCase(),
+                      )
+                      .map((r) => r.outlet),
+                  ),
+                )
+              : []
+          }
+          onClose={() => setCopySourceRow(null)}
+          onSuccess={async (message) => {
+            setToast({ kind: "success", text: message });
+            await loadExecutiveDetail();
+          }}
+        />
+
+        <AddVariantModal
+          sourceRow={addVariantRow}
+          onClose={() => setAddVariantRow(null)}
+          onSuccess={async (message) => {
+            setToast({ kind: "success", text: message });
+            await loadExecutiveDetail();
+          }}
+        />
+
+        <CreateMenuProductModal
+          open={showCreateProductModal}
+          onClose={() => setShowCreateProductModal(false)}
+          onSuccess={async (message) => {
+            setToast({ kind: "success", text: message });
+            await loadExecutiveDetail();
           }}
         />
       </main>

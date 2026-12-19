@@ -409,4 +409,113 @@ describe("Executive recipe margin & breakdown engine", () => {
     expect(createAudit).toHaveBeenCalledTimes(1);
     expect(createAudit.mock.calls[0]![0].data.action).toBe("PRODUCT_PRICE_UPDATED");
   });
+
+  it("scales -GLS250, -DBL, -150ML, and -HALF pours and prices two outlets independently", () => {
+    const rows = computeExecutiveMargins({
+      outlets: [
+        { id: "o-tay", code: "TAY", name: "Tayiba", pricingMethod: "COST_PLUS", targetCostPct: "35", minCashMargin: "0" },
+        { id: "o-hwk", code: "HWK", name: "Hot Wok", pricingMethod: "COST_PLUS", targetCostPct: "35", minCashMargin: "0" },
+        { id: "o-hooch", code: "HOOCH", name: "Hooch", pricingMethod: "COST_PLUS", targetCostPct: "35", minCashMargin: "0" },
+      ],
+      items: [
+        { id: "i-water", code: "WATER", name: "Bottled Water", baseUnit: "PIECE", effectiveUnitCost: "5", yieldFraction: "1" },
+        { id: "i-wine", code: "WINE", name: "Cabernet 750ml", baseUnit: "PIECE", effectiveUnitCost: "150", yieldFraction: "1" },
+        { id: "i-gin", code: "GIN", name: "Gin 750ml", baseUnit: "ML", effectiveUnitCost: "0.20", yieldFraction: "1" },
+      ],
+      recipes: [
+        {
+          id: "r-w-tay",
+          code: "RCP-WT",
+          name: "Water",
+          recipeType: "BEVERAGE",
+          productId: "p-wt",
+          status: "DRAFT",
+          notes: null,
+          batchYieldQty: "1",
+          saleableUnits: "1",
+          lines: [{ id: "lw1", itemId: "i-water", subRecipeId: null, quantity: "1", unit: "piece", prepYieldFraction: "1", isPackaging: false, isOptionalGarnish: false }],
+        },
+        {
+          id: "r-w-hwk",
+          code: "RCP-WH",
+          name: "Water",
+          recipeType: "BEVERAGE",
+          productId: "p-wh",
+          status: "DRAFT",
+          notes: null,
+          batchYieldQty: "1",
+          saleableUnits: "1",
+          lines: [{ id: "lw2", itemId: "i-water", subRecipeId: null, quantity: "1", unit: "piece", prepYieldFraction: "1", isPackaging: false, isOptionalGarnish: false }],
+        },
+        {
+          id: "r-wine",
+          code: "RCP-WN",
+          name: "Cabernet",
+          recipeType: "BEVERAGE",
+          productId: "p-wine",
+          status: "DRAFT",
+          notes: null,
+          batchYieldQty: "1",
+          saleableUnits: "1",
+          lines: [{ id: "lwn", itemId: "i-wine", subRecipeId: null, quantity: "1", unit: "piece", prepYieldFraction: "1", isPackaging: false, isOptionalGarnish: false }],
+        },
+        {
+          id: "r-gin",
+          code: "RCP-GN",
+          name: "Gin",
+          recipeType: "BEVERAGE",
+          productId: "p-gin",
+          status: "DRAFT",
+          notes: null,
+          batchYieldQty: "1",
+          saleableUnits: "1",
+          lines: [{ id: "lgn", itemId: "i-gin", subRecipeId: null, quantity: "30", unit: "ml", prepYieldFraction: "1", isPackaging: false, isOptionalGarnish: false }],
+        },
+      ],
+      products: [
+        { id: "p-wt", code: "W-TAY", outletId: "o-tay", name: "Bottled Water", category: "Drinks - Bottled", isSample: false, variants: [{ id: "vw-t", code: "W-TAY-STD", name: "Standard", netPrice: "10" }] },
+        { id: "p-wh", code: "W-HWK", outletId: "o-hwk", name: "Bottled Water", category: "Drinks - Bottled", isSample: false, variants: [{ id: "vw-h", code: "W-HWK-STD", name: "Standard", netPrice: "20" }] },
+        {
+          id: "p-wine",
+          code: "WN",
+          outletId: "o-hooch",
+          name: "Cabernet",
+          category: "Drinks - Wine",
+          isSample: false,
+          variants: [
+            { id: "vwn-250", code: "WN-GLS250", name: "Large Glass (250ml)", netPrice: "120" },
+            { id: "vwn-150", code: "WN-150ML", name: "Tasting Glass (150ml)", netPrice: "80" },
+            { id: "vwn-half", code: "WN-HALF", name: "Half Bottle", netPrice: "200" },
+          ],
+        },
+        {
+          id: "p-gin",
+          code: "GN",
+          outletId: "o-hooch",
+          name: "Gin",
+          category: "Drinks - Spirits",
+          isSample: false,
+          variants: [{ id: "vgn-dbl", code: "GN-DBL", name: "Double Shot (60ml)", netPrice: "60" }],
+        },
+      ],
+    });
+
+    const wTay = rows.find((r) => r.code === "W-TAY-STD")!;
+    const wHwk = rows.find((r) => r.code === "W-HWK-STD")!;
+    const wine250 = rows.find((r) => r.code === "WN-GLS250")!;
+    const wine150 = rows.find((r) => r.code === "WN-150ML")!;
+    const wineHalf = rows.find((r) => r.code === "WN-HALF")!;
+    const ginDbl = rows.find((r) => r.code === "GN-DBL")!;
+
+    expect(wTay.gpPerUnitGhs).toBe("5.00");
+    expect(wTay.gpPct).toBe("50.00");
+    expect(wHwk.gpPerUnitGhs).toBe("15.00");
+    expect(wHwk.gpPct).toBe("75.00");
+    expect(wine250.totalCostGhs).toBe("50.00"); // 150 * 250 / 750
+    expect(wine150.totalCostGhs).toBe("30.00"); // 150 * 150 / 750
+    expect(wineHalf.totalCostGhs).toBe("75.00"); // 150 * 0.5
+    expect(ginDbl.totalCostGhs).toBe("12.00"); // 60 * 0.20
+    expect(wine250.recipeLines[0]?.quantity).toBe("250");
+    expect(ginDbl.recipeLines[0]?.quantity).toBe("60");
+  });
 });

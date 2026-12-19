@@ -231,7 +231,7 @@ function getTodayAccraDate(): Date {
 }
 
 export async function getRecipeEditorCatalog(db: PrismaClient = prisma) {
-  const [items, costVersions, batchRecipes, yieldRecords] = await Promise.all([
+  const [items, costVersions, batchRecipes, yieldRecords, outlets] = await Promise.all([
     db.item.findMany({
       where: { isActive: true },
       include: { stockBalances: true },
@@ -253,6 +253,11 @@ export async function getRecipeEditorCatalog(db: PrismaClient = prisma) {
       orderBy: { name: "asc" },
     }),
     db.yieldRecord.findMany({ orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }] }),
+    db.outlet.findMany({
+      where: { isActive: true },
+      select: { id: true, code: true, name: true },
+      orderBy: { code: "asc" },
+    }),
   ]);
 
   const latestCostByItem = new Map<string, { unitCost: string; source: string; createdAt: Date }>();
@@ -374,7 +379,7 @@ export async function getRecipeEditorCatalog(db: PrismaClient = prisma) {
     };
   });
 
-  return { items: catalogItems, batchRecipes: catalogBatches };
+  return { items: catalogItems, batchRecipes: catalogBatches, outlets };
 }
 
 export async function upsertProductRecipeAndPrice(
@@ -661,5 +666,558 @@ export async function updateVariantSellingPrice(
       productId: variant.productId,
       sellingPriceGhs: priceDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
     };
+  });
+}
+
+export type VariantPreset =
+  | "STD"
+  | "BTL"
+  | "GLS175"
+  | "GLS250"
+  | "SHOT30"
+  | "DBL60"
+  | "HALF"
+  | "CUSTOM_ML";
+
+function resolveVariantSuffix(preset: VariantPreset, customMl?: number): string {
+  switch (preset) {
+    case "BTL":
+      return "BTL";
+    case "GLS175":
+      return "GLS";
+    case "GLS250":
+      return "GLS250";
+    case "SHOT30":
+      return "SHOT";
+    case "DBL60":
+      return "DBL";
+    case "HALF":
+      return "HALF";
+    case "CUSTOM_ML": {
+      if (!customMl || !Number.isFinite(customMl) || customMl <= 0) {
+        throw new AppError(400, ErrorCode.VALIDATION_ERROR, "customMl must be a positive number for CUSTOM_ML preset");
+      }
+      return `${Math.round(customMl)}ML`;
+    }
+    default:
+      return "STD";
+  }
+}
+
+function slugifyCodePart(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 18);
+}
+
+function extractVariantSuffix(code: string, productCode: string): string {
+  if (code.startsWith(`${productCode}-`)) {
+    return code.slice(productCode.length + 1);
+  }
+  const idx = code.lastIndexOf("-");
+  return idx >= 0 ? code.slice(idx + 1) : "STD";
+}
+
+export async function addProductVariant(
+  productId: string,
+  input: {
+    name: string;
+    variantPreset: VariantPreset;
+    customMl?: number;
+    channel?: string;
+    sellingPriceGhs: string;
+    reason?: string;
+  },
+  auth: AuthContext,
+  db: PrismaClient = prisma,
+) {
+  const priceDec = new Decimal(input.sellingPriceGhs.trim());
+  if (!priceDec.isFinite() || priceDec.lte(0)) {
+    throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Selling price must be greater than 0");
+  }
+  const suffix = resolveVariantSuffix(input.variantPreset, input.customMl);
+
+  return db.$transaction(async (tx) => {
+    const product = await tx.product.findUnique({ where: { id: productId } });
+    if (!product) {
+      throw new AppError(404, ErrorCode.NOT_FOUND, "Product not found");
+    }
+
+    const baseCode = `${product.code}-${suffix}`;
+    let finalCode = baseCode;
+    let attempt = 2;
+    while (await tx.productVariant.findUnique({ where: { code: finalCode }, select: { id: true } })) {
+      finalCode = `${baseCode}-${attempt}`;
+      attempt += 1;
+    }
+
+    const variantId = crypto.randomUUID();
+    const roundedPrice = priceDec.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toString();
+
+    await tx.productVariant.create({
+      data: {
+        id: variantId,
+        productId: product.id,
+        code: finalCode,
+        name: input.name.trim(),
+        channel: input.channel?.trim() || "ALL",
+        isActive: true,
+        isSample: false,
+        createdById: auth.userId,
+      },
+    });
+
+    await tx.productPriceVersion.create({
+      data: {
+        id: crypto.randomUUID(),
+        variantId,
+        grossPrice: roundedPrice,
+        netPrice: roundedPrice,
+        effectiveFrom: getTodayAccraDate(),
+        isSample: false,
+        createdById: auth.userId,
+      },
+    });
+
+    await recordAuditEvent(
+      {
+        actorId: auth.userId,
+        action: "PRODUCT_VARIANT_CREATED",
+        entityType: "ProductVariant",
+        entityId: variantId,
+        afterJson: {
+          productId: product.id,
+          productCode: product.code,
+          variantCode: finalCode,
+          variantName: input.name.trim(),
+          variantPreset: input.variantPreset,
+          sellingPriceGhs: roundedPrice,
+        },
+        reason: input.reason ?? `Added serving/pour variant ${input.name.trim()}`,
+      },
+      tx,
+    );
+
+    return {
+      variantId,
+      productId: product.id,
+      code: finalCode,
+      name: input.name.trim(),
+      sellingPriceGhs: priceDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+    };
+  });
+}
+
+export async function cloneProductToOutlet(
+  productId: string,
+  input: {
+    targetOutletId: string;
+    variantPrices: Array<{ sourceVariantId: string; sellingPriceGhs: string }>;
+    reason?: string;
+  },
+  auth: AuthContext,
+  db: PrismaClient = prisma,
+) {
+  return db.$transaction(async (tx) => {
+    const [source, targetOutlet] = await Promise.all([
+      tx.product.findUnique({
+        where: { id: productId },
+        include: {
+          variants: { where: { isActive: true } },
+          recipes: {
+            where: { isActive: true },
+            include: {
+              versions: {
+                where: { status: { not: "ARCHIVED" } },
+                orderBy: { versionNumber: "desc" },
+                include: { lines: true },
+              },
+            },
+          },
+        },
+      }),
+      tx.outlet.findUnique({ where: { id: input.targetOutletId } }),
+    ]);
+
+    if (!source) {
+      throw new AppError(404, ErrorCode.NOT_FOUND, "Source product not found");
+    }
+    if (!targetOutlet || !targetOutlet.isActive) {
+      throw new AppError(404, ErrorCode.NOT_FOUND, "Target outlet not found or inactive");
+    }
+    if (source.outletId === targetOutlet.id) {
+      throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Target outlet must be different from the source outlet");
+    }
+
+    const dup = await tx.product.findFirst({
+      where: {
+        outletId: targetOutlet.id,
+        category: source.category,
+        isActive: true,
+        name: { equals: source.name, mode: "insensitive" },
+      },
+    });
+    if (dup) {
+      throw new AppError(
+        409,
+        ErrorCode.DUPLICATE,
+        `"${source.name}" already exists in ${targetOutlet.name}. Edit its selling price directly in the table.`,
+      );
+    }
+
+    const baseProdCode = `${source.code}-${targetOutlet.code}`;
+    let newProdCode = baseProdCode;
+    let attempt = 2;
+    while (await tx.product.findUnique({ where: { code: newProdCode }, select: { id: true } })) {
+      newProdCode = `${baseProdCode}-${attempt}`;
+      attempt += 1;
+    }
+
+    const newProductId = crypto.randomUUID();
+    await tx.product.create({
+      data: {
+        id: newProductId,
+        code: newProdCode,
+        outletId: targetOutlet.id,
+        name: source.name,
+        category: source.category,
+        saleUnit: source.saleUnit,
+        stockMode: source.stockMode,
+        isSellable: source.isSellable,
+        isActive: true,
+        isSample: false,
+        createdById: auth.userId,
+      },
+    });
+
+    const priceBySrcId = new Map(input.variantPrices.map((vp) => [vp.sourceVariantId, vp.sellingPriceGhs]));
+    const createdVariants: Array<{ id: string; code: string; name: string; sellingPriceGhs: string }> = [];
+
+    for (const srcVar of source.variants) {
+      const priceRaw = priceBySrcId.get(srcVar.id);
+      const priceDec = priceRaw !== undefined && priceRaw.trim() !== "" ? new Decimal(priceRaw.trim()) : null;
+      if (priceDec !== null && (!priceDec.isFinite() || priceDec.lte(0))) {
+        throw new AppError(400, ErrorCode.VALIDATION_ERROR, `Selling price for ${srcVar.name} must be greater than 0`);
+      }
+
+      const suffix = extractVariantSuffix(srcVar.code, source.code);
+      const baseVarCode = `${newProdCode}-${suffix}`;
+      let newVarCode = baseVarCode;
+      let va = 2;
+      while (await tx.productVariant.findUnique({ where: { code: newVarCode }, select: { id: true } })) {
+        newVarCode = `${baseVarCode}-${va}`;
+        va += 1;
+      }
+
+      const newVarId = crypto.randomUUID();
+      await tx.productVariant.create({
+        data: {
+          id: newVarId,
+          productId: newProductId,
+          code: newVarCode,
+          name: srcVar.name,
+          channel: srcVar.channel,
+          isActive: true,
+          isSample: false,
+          createdById: auth.userId,
+        },
+      });
+
+      if (priceDec !== null) {
+        const rounded = priceDec.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toString();
+        await tx.productPriceVersion.create({
+          data: {
+            id: crypto.randomUUID(),
+            variantId: newVarId,
+            grossPrice: rounded,
+            netPrice: rounded,
+            effectiveFrom: getTodayAccraDate(),
+            isSample: false,
+            createdById: auth.userId,
+          },
+        });
+      }
+
+      createdVariants.push({
+        id: newVarId,
+        code: newVarCode,
+        name: srcVar.name,
+        sellingPriceGhs: priceDec ? priceDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2) : "0.00",
+      });
+    }
+
+    // Clone active recipe so the new outlet automatically picks up the exact same item Unit Costs
+    const srcRecipe = source.recipes[0];
+    const srcVer = srcRecipe?.versions.find((v) => v.status === "PUBLISHED") ?? srcRecipe?.versions[0];
+    let clonedRecipeCode: string | null = null;
+    if (srcRecipe && srcVer && srcVer.lines.length > 0) {
+      clonedRecipeCode = `RCP-${newProdCode}`;
+      let rcAttempt = 2;
+      while (await tx.recipe.findUnique({ where: { code: clonedRecipeCode }, select: { id: true } })) {
+        clonedRecipeCode = `RCP-${newProdCode}-${rcAttempt}`;
+        rcAttempt += 1;
+      }
+      await tx.recipe.create({
+        data: {
+          id: crypto.randomUUID(),
+          code: clonedRecipeCode,
+          name: source.name,
+          recipeType: srcRecipe.recipeType,
+          productId: newProductId,
+          outletId: targetOutlet.id,
+          isActive: true,
+          isSample: false,
+          createdById: auth.userId,
+          versions: {
+            create: {
+              id: crypto.randomUUID(),
+              versionNumber: 1,
+              status: "DRAFT",
+              effectiveFrom: getTodayAccraDate(),
+              batchYieldQty: srcVer.batchYieldQty,
+              batchYieldUnit: srcVer.batchYieldUnit,
+              portionSizeQty: srcVer.portionSizeQty,
+              saleableUnits: srcVer.saleableUnits,
+              notes: srcVer.notes,
+              isSample: false,
+              createdById: auth.userId,
+              lines: {
+                create: srcVer.lines.map((l) => ({
+                  id: crypto.randomUUID(),
+                  itemId: l.itemId,
+                  subRecipeId: l.subRecipeId,
+                  quantity: l.quantity,
+                  unit: l.unit,
+                  isEdibleQty: l.isEdibleQty,
+                  prepYieldFraction: l.prepYieldFraction,
+                  isPackaging: l.isPackaging,
+                  isOptionalGarnish: l.isOptionalGarnish,
+                  createdById: auth.userId,
+                })),
+              },
+            },
+          },
+        },
+      });
+    }
+
+    await recordAuditEvent(
+      {
+        actorId: auth.userId,
+        action: "PRODUCT_CLONED_TO_OUTLET",
+        entityType: "Product",
+        entityId: newProductId,
+        afterJson: {
+          sourceProductId: source.id,
+          targetOutletCode: targetOutlet.code,
+          newProductCode: newProdCode,
+          clonedRecipeCode,
+          variants: createdVariants,
+        },
+        reason: input.reason ?? `Set ${targetOutlet.name} price for ${source.name}`,
+      },
+      tx,
+    );
+
+    return {
+      productId: newProductId,
+      productCode: newProdCode,
+      outletCode: targetOutlet.code,
+      variants: createdVariants,
+      clonedRecipeCode,
+    };
+  });
+}
+
+export async function createMenuProduct(
+  input: {
+    name: string;
+    category: string;
+    outletIds: string[];
+    saleUnit?: string;
+    variants: Array<{
+      name: string;
+      variantPreset: VariantPreset;
+      customMl?: number;
+      sellingPriceGhs: string;
+    }>;
+    itemId?: string;
+    quantity?: string;
+    unit?: string;
+    reason?: string;
+  },
+  auth: AuthContext,
+  db: PrismaClient = prisma,
+) {
+  if (input.outletIds.length === 0) {
+    throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Select at least one outlet");
+  }
+  if (input.variants.length === 0) {
+    throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Add at least one size / serving price");
+  }
+
+  for (const v of input.variants) {
+    const p = new Decimal(v.sellingPriceGhs.trim());
+    if (!p.isFinite() || p.lte(0)) {
+      throw new AppError(400, ErrorCode.VALIDATION_ERROR, `Selling price for "${v.name}" must be greater than 0`);
+    }
+    resolveVariantSuffix(v.variantPreset, v.customMl);
+  }
+
+  const isBeverage = /^(cocktail|mocktail|drinks)/i.test(input.category);
+
+  return db.$transaction(async (tx) => {
+    const outlets = await tx.outlet.findMany({
+      where: { id: { in: input.outletIds }, isActive: true },
+    });
+    if (outlets.length !== input.outletIds.length) {
+      throw new AppError(404, ErrorCode.NOT_FOUND, "One or more selected outlets were not found");
+    }
+
+    const createdProducts: Array<{ productId: string; code: string; outletCode: string; variantCount: number }> = [];
+    const nameSlug = slugifyCodePart(input.name) || "ITEM";
+
+    for (const outlet of outlets) {
+      const baseCode = `${outlet.code}-${nameSlug}`;
+      let prodCode = baseCode;
+      let attempt = 2;
+      while (await tx.product.findUnique({ where: { code: prodCode }, select: { id: true } })) {
+        prodCode = `${baseCode}-${attempt}`;
+        attempt += 1;
+      }
+
+      const productId = crypto.randomUUID();
+      await tx.product.create({
+        data: {
+          id: productId,
+          code: prodCode,
+          outletId: outlet.id,
+          name: input.name.trim(),
+          category: input.category.trim(),
+          saleUnit: input.saleUnit?.trim() || (isBeverage ? "bottle" : "portion"),
+          stockMode: isBeverage ? "STOCKED_FINISHED" : "RAW_CONSUMPTION",
+          isSellable: true,
+          isActive: true,
+          isSample: false,
+          createdById: auth.userId,
+        },
+      });
+
+      for (const v of input.variants) {
+        const suffix = resolveVariantSuffix(v.variantPreset, v.customMl);
+        const baseVarCode = `${prodCode}-${suffix}`;
+        let varCode = baseVarCode;
+        let va = 2;
+        while (await tx.productVariant.findUnique({ where: { code: varCode }, select: { id: true } })) {
+          varCode = `${baseVarCode}-${va}`;
+          va += 1;
+        }
+        const rounded = new Decimal(v.sellingPriceGhs.trim()).toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toString();
+        const varId = crypto.randomUUID();
+        await tx.productVariant.create({
+          data: {
+            id: varId,
+            productId,
+            code: varCode,
+            name: v.name.trim(),
+            channel: "ALL",
+            isActive: true,
+            isSample: false,
+            createdById: auth.userId,
+          },
+        });
+        await tx.productPriceVersion.create({
+          data: {
+            id: crypto.randomUUID(),
+            variantId: varId,
+            grossPrice: rounded,
+            netPrice: rounded,
+            effectiveFrom: getTodayAccraDate(),
+            isSample: false,
+            createdById: auth.userId,
+          },
+        });
+      }
+
+      if (input.itemId && input.quantity && new Decimal(input.quantity).gt(0)) {
+        const item = await tx.item.findUnique({ where: { id: input.itemId } });
+        if (!item) {
+          throw new AppError(404, ErrorCode.NOT_FOUND, "Linked inventory item not found");
+        }
+        await tx.recipe.create({
+          data: {
+            id: crypto.randomUUID(),
+            code: `RCP-${prodCode}`,
+            name: input.name.trim(),
+            recipeType: isBeverage ? "BEVERAGE" : "DISH",
+            productId,
+            outletId: outlet.id,
+            isActive: true,
+            isSample: false,
+            createdById: auth.userId,
+            versions: {
+              create: {
+                id: crypto.randomUUID(),
+                versionNumber: 1,
+                status: "DRAFT",
+                effectiveFrom: getTodayAccraDate(),
+                batchYieldQty: "1",
+                batchYieldUnit: input.saleUnit?.trim() || (isBeverage ? "bottle" : "portion"),
+                portionSizeQty: "1",
+                saleableUnits: "1",
+                isSample: false,
+                createdById: auth.userId,
+                lines: {
+                  create: [
+                    {
+                      id: crypto.randomUUID(),
+                      itemId: item.id,
+                      subRecipeId: null,
+                      quantity: new Decimal(input.quantity).toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+                      unit: input.unit?.trim() || item.baseUnit.toLowerCase(),
+                      isEdibleQty: false,
+                      prepYieldFraction: "1",
+                      isPackaging: false,
+                      isOptionalGarnish: false,
+                      createdById: auth.userId,
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        });
+      }
+
+      await recordAuditEvent(
+        {
+          actorId: auth.userId,
+          action: "PRODUCT_CREATED",
+          entityType: "Product",
+          entityId: productId,
+          afterJson: {
+            code: prodCode,
+            name: input.name.trim(),
+            category: input.category.trim(),
+            outletCode: outlet.code,
+            variants: input.variants.map((v) => ({ name: v.name, preset: v.variantPreset, price: v.sellingPriceGhs })),
+            linkedItemId: input.itemId ?? null,
+          },
+          reason: input.reason ?? `Created menu/bar item ${input.name.trim()}`,
+        },
+        tx,
+      );
+
+      createdProducts.push({
+        productId,
+        code: prodCode,
+        outletCode: outlet.code,
+        variantCount: input.variants.length,
+      });
+    }
+
+    return { createdProducts };
   });
 }
