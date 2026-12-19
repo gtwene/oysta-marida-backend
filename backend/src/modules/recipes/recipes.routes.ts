@@ -1,9 +1,140 @@
+import { ErrorCode } from "@oysta/shared";
 import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
-import { authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
-import { createRecipeVersion, publishRecipeVersion } from "./recipes.service.js";
+import { AppError } from "../../lib/errors.js";
+import { prisma } from "../../lib/prisma.js";
+import { assertOutletScope, authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
+import {
+  createRecipeVersion,
+  getRecipeEditorCatalog,
+  publishRecipeVersion,
+  updateVariantSellingPrice,
+  upsertProductRecipeAndPrice,
+} from "./recipes.service.js";
 
 export const recipesRouter: Router = Router();
+
+const RECIPE_EDIT_ROLES = new Set([
+  "ADMIN",
+  "CEO",
+  "COO",
+  "FINANCE",
+  "COSTING_ADMIN",
+  "EXECUTIVE_CHEF",
+  "STOREKEEPER",
+]);
+
+recipesRouter.get(
+  "/catalog",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const auth = req.auth!;
+      const allowed =
+        auth.permissions.includes("*") ||
+        auth.permissions.includes("reports:read") ||
+        auth.permissions.includes("recipes:write") ||
+        auth.permissions.includes("masters:write");
+      if (!allowed) {
+        throw new AppError(403, ErrorCode.FORBIDDEN, "Missing permission to view recipe catalog");
+      }
+      const catalog = await getRecipeEditorCatalog();
+      res.json(catalog);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+recipesRouter.put(
+  "/by-product/:productId",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const auth = req.auth!;
+      const allowed =
+        auth.permissions.includes("*") ||
+        auth.permissions.includes("recipes:write") ||
+        auth.permissions.includes("masters:write") ||
+        auth.roles.some((r) => RECIPE_EDIT_ROLES.has(r));
+      if (!allowed) {
+        throw new AppError(403, ErrorCode.FORBIDDEN, "Not authorized to edit or link recipes");
+      }
+
+      const productId = String(req.params.productId);
+      const product = await prisma.product.findUnique({ where: { id: productId }, select: { outletId: true } });
+      if (!product) {
+        throw new AppError(404, ErrorCode.NOT_FOUND, "Product not found");
+      }
+      assertOutletScope(auth, product.outletId);
+
+      const body = z
+        .object({
+          variantId: z.string().uuid().optional(),
+          sellingPriceGhs: z.string().optional(),
+          notes: z.string().max(500).optional(),
+          reason: z.string().max(300).optional(),
+          lines: z.array(
+            z.object({
+              itemId: z.string().uuid().optional(),
+              subRecipeId: z.string().uuid().optional(),
+              quantity: z.string(),
+              unit: z.string().min(1).max(32),
+              prepYieldFraction: z.string().optional(),
+              isPackaging: z.boolean().optional(),
+              isOptionalGarnish: z.boolean().optional(),
+            }),
+          ).min(1),
+        })
+        .parse(req.body);
+
+      const result = await upsertProductRecipeAndPrice(productId, body, auth);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+recipesRouter.patch(
+  "/variants/:variantId/price",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const auth = req.auth!;
+      const allowed =
+        auth.permissions.includes("*") ||
+        auth.permissions.includes("recipes:write") ||
+        auth.permissions.includes("masters:write") ||
+        auth.roles.some((r) => RECIPE_EDIT_ROLES.has(r));
+      if (!allowed) {
+        throw new AppError(403, ErrorCode.FORBIDDEN, "Not authorized to edit selling prices");
+      }
+
+      const variantId = String(req.params.variantId);
+      const variant = await prisma.productVariant.findUnique({
+        where: { id: variantId },
+        include: { product: { select: { outletId: true } } },
+      });
+      if (!variant) {
+        throw new AppError(404, ErrorCode.NOT_FOUND, "Product variant not found");
+      }
+      assertOutletScope(auth, variant.product.outletId);
+
+      const body = z
+        .object({
+          sellingPriceGhs: z.string().min(1),
+          reason: z.string().max(300).optional(),
+        })
+        .parse(req.body);
+
+      const result = await updateVariantSellingPrice(variantId, body, auth);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 recipesRouter.post(
   "/",

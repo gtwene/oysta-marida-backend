@@ -7,7 +7,7 @@ import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../../lib/auth-client";
-import { fmtInt, fmtQty, fmtQtyCompact } from "../../../lib/format";
+import { fmtInt, fmtQty } from "../../../lib/format";
 
 type Verdict =
   | "AVAILABLE_IN_UNIT"
@@ -863,7 +863,7 @@ export default function CashierAvailabilityPage() {
                             </div>
                           </td>
                           <td style={{ padding: "0.65rem 0.75rem", textAlign: "right", whiteSpace: "nowrap" }}>
-                            {fmtQtyCompact(ing.qtyPerServing, 4)} {ing.baseUnit}
+                            {fmtQty(ing.qtyPerServing)} {ing.baseUnit}
                           </td>
                           <td style={{ padding: "0.65rem 0.75rem", textAlign: "right", fontWeight: 700, whiteSpace: "nowrap", color: Number(ing.subStore3Qty) > 0 ? "#065F46" : "#991B1B" }}>
                             {fmtQty(ing.subStore3Qty)} {ing.baseUnit}

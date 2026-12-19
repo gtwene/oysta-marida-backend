@@ -68,7 +68,7 @@ export async function searchItems(
   if (items.length === 0) return [];
   const itemIds = items.map((i) => i.id);
   const costVersions = await db.costVersion.findMany({
-    where: { itemId: { in: itemIds } },
+    where: { itemId: { in: itemIds }, status: { not: "SUPERSEDED" } },
     orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
   });
   const latestCostByItem = new Map<string, { unitCostPerBase: string; status: string; effectiveFrom: string }>();
@@ -277,6 +277,10 @@ export async function updateItemWithPacks(
     }
 
     if (input.newUnitCostPerBase && new Decimal(input.newUnitCostPerBase).gt(0)) {
+      await tx.costVersion.updateMany({
+        where: { itemId, status: { not: "SUPERSEDED" } },
+        data: { status: "SUPERSEDED" },
+      });
       await tx.costVersion.create({
         data: {
           id: crypto.randomUUID(),

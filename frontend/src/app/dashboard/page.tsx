@@ -7,6 +7,7 @@ import { AuthGuard } from "../../components/AuthGuard";
 import { Modal } from "../../components/Modal";
 import { PageLoader } from "../../components/PageLoader";
 import { Pagination } from "../../components/Pagination";
+import { RecipeMarginModal, type MarginDetailRow } from "../../components/RecipeMarginModal";
 import { SearchableSelect } from "../../components/SearchableSelect";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../lib/auth-client";
 import { fmtGhs, fmtInt, fmtMoney, fmtQty } from "../../lib/format";
@@ -30,21 +31,6 @@ interface InventoryDetailRow {
   isSample: boolean;
 }
 
-interface MarginDetailRow {
-  code: string;
-  outlet: string;
-  item: string;
-  sellingPriceGhs: string;
-  ingredientCostGhs: string;
-  packagingCostGhs: string;
-  totalCostGhs: string;
-  gpPerUnitGhs: string | null;
-  gpPct: string | null;
-  foodCostPct: string | null;
-  status: string;
-  isSample: boolean;
-}
-
 interface ExecutiveDetailResponse {
   asOf: string;
   summary: {
@@ -53,6 +39,7 @@ interface ExecutiveDetailResponse {
     outOfStockCount: number;
     uncostedCount: number;
     totalMenuMarginItems: number;
+    costedMenuItems?: number;
   };
   inventoryRows: InventoryDetailRow[];
   marginRows: MarginDetailRow[];
@@ -62,7 +49,7 @@ const CHART_COLORS = ["#282050", "#D89040", "#DFC16B", "#302870", "#10B981", "#6
 
 function StatusBadge({ label }: { label: string }) {
   const isOk = label === "OK" || label === "MOVING_AVG" || label === "APPROVED";
-  const isWarn = label === "REORDER_NOW" || label === "REPRICE" || label === "CHECK";
+  const isWarn = label === "REORDER_NOW" || label === "REPRICE" || label === "CHECK" || label === "WATCH" || label === "RE_ENGINEER_PORTION";
   const bg = isOk ? "#DCFCE7" : isWarn ? "#FEF3C7" : "#FEE2E2";
   const fg = isOk ? "#166534" : isWarn ? "#92400E" : "#991B1B";
   return (
@@ -92,6 +79,15 @@ export default function DashboardPage() {
   const [pageSize, setPageSize] = useState(25);
   const [canManageItems, setCanManageItems] = useState(false);
   const [canEditBalance, setCanEditBalance] = useState(false);
+  const [canEditRecipes, setCanEditRecipes] = useState(false);
+  const [marginOutletFilter, setMarginOutletFilter] = useState("ALL");
+  const [marginCategoryFilter, setMarginCategoryFilter] = useState("ALL");
+  const [marginGroupFilter, setMarginGroupFilter] = useState<"ALL" | "COCKTAILS" | "DRINKS" | "KITCHEN">("ALL");
+  const [selectedMarginVariantId, setSelectedMarginVariantId] = useState<string | null>(null);
+  const [marginModalEditMode, setMarginModalEditMode] = useState(false);
+  const [inlinePriceVariantId, setInlinePriceVariantId] = useState<string | null>(null);
+  const [inlinePriceValue, setInlinePriceValue] = useState("");
+  const [savingInlinePrice, setSavingInlinePrice] = useState(false);
   const [editingRow, setEditingRow] = useState<InventoryDetailRow | null>(null);
   const [editQty, setEditQty] = useState("");
   const [editCost, setEditCost] = useState("");
@@ -113,11 +109,59 @@ export default function DashboardPage() {
 
   function openEditModal(row: InventoryDetailRow) {
     setEditingRow(row);
-    setEditQty(row.bookQty);
+    const numQty = Number(row.bookQty);
+    setEditQty(
+      Number.isFinite(numQty)
+        ? Number.isInteger(numQty)
+          ? String(Math.round(numQty))
+          : String(numQty)
+        : row.bookQty,
+    );
     setEditCost(row.unitCostGhs ?? "");
     setClearCostFlag(false);
     setEditReason("Executive stock/cost adjustment");
     setToast(null);
+  }
+
+  async function handleSaveInlinePrice(row: MarginDetailRow) {
+    const token = getStoredToken();
+    if (!token) return;
+    const cleaned = inlinePriceValue.trim();
+    const num = Number(cleaned);
+    if (!cleaned || !Number.isFinite(num) || num <= 0) {
+      setToast({ kind: "error", text: "Enter a valid selling price greater than 0." });
+      return;
+    }
+    setSavingInlinePrice(true);
+    setToast(null);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/recipes/variants/${row.variantId}/price`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          sellingPriceGhs: cleaned,
+          reason: `Selling price update for ${row.item} from CEO Command Center`,
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      if (!res.ok) {
+        throw new Error(body?.error?.message ?? `Failed to update price (${res.status})`);
+      }
+      setInlinePriceVariantId(null);
+      setInlinePriceValue("");
+      setToast({ kind: "success", text: `Updated selling price for ${row.item} to GHS ${fmtMoney(num)}.` });
+      await loadExecutiveDetail();
+    } catch (err) {
+      setToast({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not update selling price.",
+      });
+    } finally {
+      setSavingInlinePrice(false);
+    }
   }
 
   async function handleSaveAdjustment(e: FormEvent) {
@@ -215,6 +259,13 @@ export default function DashboardPage() {
         Boolean(u?.permissions.includes("masters:write")) ||
         Boolean(u?.permissions.includes("counts:approve")),
     );
+    const recipeRoles = new Set(["ADMIN", "CEO", "COO", "FINANCE", "COSTING_ADMIN", "EXECUTIVE_CHEF", "STOREKEEPER"]);
+    setCanEditRecipes(
+      Boolean(u?.roles.some((r) => recipeRoles.has(r))) ||
+        Boolean(u?.permissions.includes("*")) ||
+        Boolean(u?.permissions.includes("recipes:write")) ||
+        Boolean(u?.permissions.includes("masters:write")),
+    );
     void loadExecutiveDetail();
   }, [loadExecutiveDetail]);
 
@@ -267,15 +318,38 @@ export default function DashboardPage() {
     return matchText && matchStatus;
   });
 
+  const marginOutlets = Array.from(new Set((exec?.marginRows ?? []).map((r) => r.outlet))).sort();
+  const marginCategories = Array.from(new Set((exec?.marginRows ?? []).map((r) => r.category))).sort();
+
+  const cocktailCount = (exec?.marginRows ?? []).filter((r) => /^(cocktail|mocktail)$/i.test(r.category)).length;
+  const barDrinkCount = (exec?.marginRows ?? []).filter((r) => /^drinks/i.test(r.category)).length;
+  const kitchenCount = (exec?.marginRows ?? []).filter((r) => !/^(cocktail|mocktail|drinks)/i.test(r.category)).length;
+
   const filteredMargins = (exec?.marginRows ?? []).filter((r) => {
     const matchText =
       !q ||
       r.item.toLowerCase().includes(q) ||
       r.code.toLowerCase().includes(q) ||
-      r.outlet.toLowerCase().includes(q);
+      r.outlet.toLowerCase().includes(q) ||
+      r.outletName.toLowerCase().includes(q) ||
+      r.category.toLowerCase().includes(q);
     const matchStatus = statusFilter === "ALL" || r.status === statusFilter;
-    return matchText && matchStatus;
+    const matchOutlet = marginOutletFilter === "ALL" || r.outlet === marginOutletFilter;
+    const matchCategory = marginCategoryFilter === "ALL" || r.category === marginCategoryFilter;
+    const matchGroup =
+      marginGroupFilter === "ALL"
+        ? true
+        : marginGroupFilter === "COCKTAILS"
+          ? /^(cocktail|mocktail)$/i.test(r.category)
+          : marginGroupFilter === "DRINKS"
+            ? /^drinks/i.test(r.category)
+            : !/^(cocktail|mocktail|drinks)/i.test(r.category);
+    return matchText && matchStatus && matchOutlet && matchCategory && matchGroup;
   });
+
+  const selectedMarginRow = selectedMarginVariantId
+    ? ((exec?.marginRows ?? []).find((r) => r.variantId === selectedMarginVariantId) ?? null)
+    : null;
 
   // Chart 1: Stock Value by Location
   const locationTotalsMap = new Map<string, number>();
@@ -506,7 +580,7 @@ export default function DashboardPage() {
               >
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Menu &amp; Bar Costed</div>
                 <div style={{ fontSize: "1.55rem", fontWeight: 800, color: oystaTheme.colors.navy[900], marginTop: "0.25rem" }}>
-                  {fmtInt(exec?.summary.totalMenuMarginItems ?? 0)}
+                  {fmtInt(exec?.summary.costedMenuItems ?? 0)} / {fmtInt(exec?.summary.totalMenuMarginItems ?? 0)}
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
                   As of {exec?.asOf ? new Date(exec.asOf).toLocaleTimeString() : "..."} · View margins ↓
@@ -666,7 +740,7 @@ export default function DashboardPage() {
                   placeholder="Search item, code, category, location..."
                   style={{ padding: "0.5rem 0.75rem", flex: "1 1 200px", minWidth: "160px" }}
                 />
-                <div style={{ minWidth: "190px" }}>
+                <div style={{ minWidth: "170px" }}>
                   <SearchableSelect
                     value={statusFilter}
                     onChange={(v) => {
@@ -688,14 +762,82 @@ export default function DashboardPage() {
                             { value: "ALL", label: "All Statuses" },
                             { value: "OK", label: "OK" },
                             { value: "REPRICE", label: "REPRICE" },
+                            { value: "WATCH", label: "WATCH" },
                             { value: "CHECK", label: "CHECK" },
                             { value: "RE_ENGINEER_PORTION", label: "RE_ENGINEER_PORTION" },
+                            { value: "UNCOSTED", label: "UNCOSTED" },
                           ]
                     }
                   />
                 </div>
+                {tab === "margins" && (
+                  <>
+                    <div style={{ minWidth: "145px" }}>
+                      <SearchableSelect
+                        value={marginOutletFilter}
+                        onChange={(v) => { setMarginOutletFilter(v); setPage(1); }}
+                        placeholder="All Outlets"
+                        searchPlaceholder="Filter outlet..."
+                        options={[
+                          { value: "ALL", label: "All Outlets" },
+                          ...marginOutlets.map((o) => ({ value: o, label: o })),
+                        ]}
+                      />
+                    </div>
+                    <div style={{ minWidth: "165px" }}>
+                      <SearchableSelect
+                        value={marginCategoryFilter}
+                        onChange={(v) => { setMarginCategoryFilter(v); setPage(1); }}
+                        placeholder="All Categories"
+                        searchPlaceholder="Filter category..."
+                        options={[
+                          { value: "ALL", label: "All Categories" },
+                          ...marginCategories.map((c) => ({ value: c, label: c })),
+                        ]}
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             </div>
+
+            {tab === "margins" && (
+              <div className="oysta-pill-strip" style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+                {(
+                  [
+                    { id: "ALL", label: `All (${exec?.marginRows.length ?? 0})` },
+                    { id: "COCKTAILS", label: `Cocktails & Mocktails (${cocktailCount})` },
+                    { id: "DRINKS", label: `Drinks / Bar (${barDrinkCount})` },
+                    { id: "KITCHEN", label: `Kitchen Dishes (${kitchenCount})` },
+                  ] as const
+                ).map((pill) => {
+                  const active = marginGroupFilter === pill.id;
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => {
+                        setMarginGroupFilter(pill.id);
+                        setMarginCategoryFilter("ALL");
+                        setPage(1);
+                      }}
+                      style={{
+                        padding: "0.42rem 0.85rem",
+                        borderRadius: "999px",
+                        border: `1px solid ${active ? oystaTheme.colors.navy[900] : "#CBD5E1"}`,
+                        backgroundColor: active ? oystaTheme.colors.navy[900] : "#FFFFFF",
+                        color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                        fontSize: "0.8rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {pill.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div style={{ overflowX: "auto", backgroundColor: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "0.85rem", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
               {tab === "inventory" ? (
@@ -807,28 +949,169 @@ export default function DashboardPage() {
                         <th style={{ padding: "0.75rem" }}>GP / Unit (GHS)</th>
                         <th style={{ padding: "0.75rem" }}>GP %</th>
                         <th style={{ padding: "0.75rem" }}>Status</th>
+                        <th style={{ padding: "0.75rem" }}>Recipe</th>
                       </tr>
                     </thead>
                     <tbody>
                       {filteredMargins.length === 0 ? (
                         <tr>
-                          <td colSpan={10} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
-                            No menu or bar margin records yet.
+                          <td colSpan={11} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
+                            No menu or bar margin records match your filter.
                           </td>
                         </tr>
                       ) : (
                         filteredMargins.slice((page - 1) * pageSize, page * pageSize).map((r) => (
-                          <tr key={r.code} style={{ borderTop: "1px solid #E2E8F0" }}>
-                            <td style={{ padding: "0.7rem", fontFamily: "monospace" }}>{r.code}</td>
-                            <td style={{ padding: "0.7rem" }}>{r.outlet}</td>
-                            <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.item}</td>
-                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(r.sellingPriceGhs)}</td>
-                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(r.ingredientCostGhs)}</td>
+                          <tr key={r.variantId} style={{ borderTop: "1px solid #E2E8F0" }}>
+                            <td style={{ padding: "0.7rem", fontFamily: "monospace", fontSize: "0.8rem" }}>{r.code}</td>
+                            <td style={{ padding: "0.7rem", fontWeight: 700, whiteSpace: "nowrap" }}>{r.outlet}</td>
+                            <td style={{ padding: "0.7rem" }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMarginModalEditMode(false);
+                                  setSelectedMarginVariantId(r.variantId);
+                                }}
+                                style={{
+                                  border: "none",
+                                  background: "none",
+                                  padding: 0,
+                                  textAlign: "left",
+                                  fontWeight: 700,
+                                  color: oystaTheme.colors.navy[900],
+                                  cursor: "pointer",
+                                  textDecoration: "underline",
+                                  textDecorationColor: "#CBD5E1",
+                                }}
+                              >
+                                {r.item}
+                              </button>
+                              <div style={{ fontSize: "0.72rem", color: oystaTheme.colors.status.neutral, marginTop: "0.1rem" }}>
+                                {r.category}
+                              </div>
+                            </td>
+                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>
+                              {inlinePriceVariantId === r.variantId ? (
+                                <div style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                                  <input
+                                    autoFocus
+                                    value={inlinePriceValue}
+                                    onChange={(e) => setInlinePriceValue(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        void handleSaveInlinePrice(r);
+                                      } else if (e.key === "Escape") {
+                                        setInlinePriceVariantId(null);
+                                        setInlinePriceValue("");
+                                      }
+                                    }}
+                                    inputMode="decimal"
+                                    placeholder="0.00"
+                                    style={{ width: "86px", padding: "0.28rem 0.45rem", fontSize: "0.82rem" }}
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={savingInlinePrice}
+                                    onClick={() => void handleSaveInlinePrice(r)}
+                                    style={{
+                                      padding: "0.28rem 0.5rem",
+                                      borderRadius: "0.35rem",
+                                      border: "none",
+                                      backgroundColor: oystaTheme.colors.navy[900],
+                                      color: "#FFFFFF",
+                                      fontSize: "0.74rem",
+                                      fontWeight: 700,
+                                      cursor: savingInlinePrice ? "wait" : "pointer",
+                                    }}
+                                  >
+                                    {savingInlinePrice ? "..." : "Save"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setInlinePriceVariantId(null);
+                                      setInlinePriceValue("");
+                                    }}
+                                    aria-label="Cancel price edit"
+                                    style={{
+                                      padding: "0.28rem 0.45rem",
+                                      borderRadius: "0.35rem",
+                                      border: "1px solid #CBD5E1",
+                                      backgroundColor: "#FFFFFF",
+                                      fontSize: "0.74rem",
+                                      fontWeight: 700,
+                                      cursor: "pointer",
+                                    }}
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              ) : (
+                                <div style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
+                                  {Number(r.sellingPriceGhs) > 0 ? (
+                                    <span>{fmtMoney(r.sellingPriceGhs)}</span>
+                                  ) : (
+                                    <span style={{ color: "#92400E", fontWeight: 600 }}>Not set</span>
+                                  )}
+                                  {canEditRecipes && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setInlinePriceVariantId(r.variantId);
+                                        setInlinePriceValue(Number(r.sellingPriceGhs) > 0 ? r.sellingPriceGhs : "");
+                                      }}
+                                      style={{
+                                        padding: "0.18rem 0.45rem",
+                                        borderRadius: "0.3rem",
+                                        border: "1px solid #CBD5E1",
+                                        backgroundColor: "#F8FAFC",
+                                        color: oystaTheme.colors.navy[900],
+                                        fontSize: "0.7rem",
+                                        fontWeight: 700,
+                                        cursor: "pointer",
+                                      }}
+                                    >
+                                      {Number(r.sellingPriceGhs) > 0 ? "Edit" : "Set"}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>
+                              {r.ingredientCostGhs !== null ? fmtMoney(r.ingredientCostGhs) : "—"}
+                            </td>
                             <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(r.packagingCostGhs)}</td>
-                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(r.totalCostGhs)}</td>
-                            <td style={{ padding: "0.7rem", fontWeight: 700, color: oystaTheme.colors.status.ok, whiteSpace: "nowrap" }}>{r.gpPerUnitGhs !== null ? fmtMoney(r.gpPerUnitGhs) : "N/A"}</td>
-                            <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.gpPct ? `${r.gpPct}%` : "N/A"}</td>
+                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap", fontWeight: 600 }}>
+                              {r.totalCostGhs !== null ? fmtMoney(r.totalCostGhs) : "—"}
+                            </td>
+                            <td style={{ padding: "0.7rem", fontWeight: 700, color: r.gpPerUnitGhs !== null ? (Number(r.gpPerUnitGhs) >= 0 ? oystaTheme.colors.status.ok : "#DC2626") : oystaTheme.colors.status.neutral, whiteSpace: "nowrap" }}>
+                              {r.gpPerUnitGhs !== null ? fmtMoney(r.gpPerUnitGhs) : "N/A"}
+                            </td>
+                            <td style={{ padding: "0.7rem", fontWeight: 700, whiteSpace: "nowrap" }}>
+                              {r.gpPct !== null ? `${r.gpPct}%` : "N/A"}
+                            </td>
                             <td style={{ padding: "0.7rem" }}><StatusBadge label={r.status} /></td>
+                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMarginModalEditMode(r.recipeStatus === "NO_RECIPE" && canEditRecipes);
+                                  setSelectedMarginVariantId(r.variantId);
+                                }}
+                                style={{
+                                  padding: "0.3rem 0.65rem",
+                                  borderRadius: "0.4rem",
+                                  border: r.recipeStatus === "NO_RECIPE" ? `1px solid ${oystaTheme.colors.orange[500]}` : "1px solid #C7D2FE",
+                                  backgroundColor: r.recipeStatus === "NO_RECIPE" ? "#FFF7ED" : "#E0E7FF",
+                                  color: r.recipeStatus === "NO_RECIPE" ? "#9A3412" : "#1E3A8A",
+                                  fontSize: "0.76rem",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                {r.recipeStatus === "NO_RECIPE" ? "+ Link Recipe" : `Recipe (${r.ingredientCount})`}
+                              </button>
+                            </td>
                           </tr>
                         ))
                       )}
@@ -999,6 +1282,22 @@ export default function DashboardPage() {
             </form>
           )}
         </Modal>
+
+        <RecipeMarginModal
+          row={selectedMarginRow}
+          canEdit={canEditRecipes}
+          initialEditMode={marginModalEditMode}
+          onClose={() => {
+            setSelectedMarginVariantId(null);
+            setMarginModalEditMode(false);
+          }}
+          onSaved={async (variantId, message) => {
+            setToast({ kind: "success", text: message });
+            setMarginModalEditMode(false);
+            await loadExecutiveDetail();
+            setSelectedMarginVariantId(variantId);
+          }}
+        />
       </main>
     </AuthGuard>
   );

@@ -6,6 +6,7 @@ import { prisma } from "../../lib/prisma.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
 import { assertOutletScope, authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
 import { getCurrentAccraMonth, getMonthlyHistoricalReport } from "./historical.service.js";
+import { loadExecutiveMargins } from "./margin.service.js";
 
 export const reportingRouter: Router = Router();
 
@@ -509,7 +510,7 @@ reportingRouter.get(
 
       const costVersions = await prisma.costVersion.findMany({
         where: { status: { not: "SUPERSEDED" } },
-        orderBy: { effectiveFrom: "desc" },
+        orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
       });
       const latestCostByItem = new Map<string, { unitCost: string; status: string }>();
       for (const cv of costVersions) {
@@ -602,37 +603,9 @@ reportingRouter.get(
         });
       });
 
-      // Live Menu & Bar Profit Margins from PostgreSQL Products/Variants
-      const products = await prisma.product.findMany({
-        where: { isActive: true },
-        include: {
-          variants: {
-            where: { isActive: true },
-            include: { prices: { orderBy: { effectiveFrom: "desc" }, take: 1 } },
-          },
-        },
-        orderBy: { name: "asc" },
-      });
-
-      const marginRows = products.flatMap((p) =>
-        p.variants.map((v) => {
-          const price = v.prices[0]?.netPrice?.toString() ?? "0";
-          return {
-            code: v.code,
-            outlet: p.outletId,
-            item: `${p.name} (${v.name})`,
-            sellingPriceGhs: Number(price).toFixed(2),
-            ingredientCostGhs: "0.00",
-            packagingCostGhs: "0.00",
-            totalCostGhs: "0.00",
-            gpPerUnitGhs: null,
-            gpPct: null,
-            foodCostPct: null,
-            status: "UNCOSTED",
-            isSample: p.isSample,
-          };
-        }),
-      );
+      // Live Menu & Bar Profit Margins computed server-side from Recipes, CostVersions, StockBalances & Yields
+      const marginRows = await loadExecutiveMargins(prisma, outletId);
+      const costedMenuItems = marginRows.filter((r) => r.status !== "UNCOSTED").length;
 
       res.json({
         asOf: new Date().toISOString(),
@@ -642,6 +615,7 @@ reportingRouter.get(
           outOfStockCount,
           uncostedCount,
           totalMenuMarginItems: marginRows.length,
+          costedMenuItems,
         },
         inventoryRows,
         marginRows,

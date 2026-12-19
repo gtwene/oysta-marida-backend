@@ -29,14 +29,14 @@ export function fmtGhs(
 
 export function fmtQty(
   val: string | number | null | undefined,
-  decimals = 2,
+  decimals = 0,
 ): string {
   return fmtNumber(val, decimals, decimals);
 }
 
 export function fmtQtyCompact(
   val: string | number | null | undefined,
-  maxDecimals = 2,
+  maxDecimals = 0,
 ): string {
   return fmtNumber(val, 0, maxDecimals);
 }
