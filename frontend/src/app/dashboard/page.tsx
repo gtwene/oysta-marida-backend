@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../components/AuthGuard";
 import { PageLoader } from "../../components/PageLoader";
+import { Pagination } from "../../components/Pagination";
+import { SearchableSelect } from "../../components/SearchableSelect";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../lib/auth-client";
 
 interface InventoryDetailRow {
@@ -83,6 +85,8 @@ export default function DashboardPage() {
   const [tab, setTab] = useState<"inventory" | "margins">("inventory");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [canManageItems, setCanManageItems] = useState(false);
 
   const loadExecutiveDetail = useCallback(async () => {
@@ -422,7 +426,7 @@ export default function DashboardPage() {
               <div style={{ display: "flex", gap: "0.5rem" }}>
                 <button
                   type="button"
-                  onClick={() => { setTab("inventory"); setStatusFilter("ALL"); }}
+                  onClick={() => { setTab("inventory"); setStatusFilter("ALL"); setPage(1); }}
                   style={{
                     padding: "0.55rem 1rem",
                     borderRadius: "0.5rem",
@@ -437,7 +441,7 @@ export default function DashboardPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setTab("margins"); setStatusFilter("ALL"); }}
+                  onClick={() => { setTab("margins"); setStatusFilter("ALL"); setPage(1); }}
                   style={{
                     padding: "0.55rem 1rem",
                     borderRadius: "0.5rem",
@@ -455,139 +459,166 @@ export default function DashboardPage() {
               <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", flex: 1, justifyContent: "flex-end" }}>
                 <input
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
                   placeholder="Search item, code, category, location..."
                   style={{ padding: "0.5rem 0.75rem", flex: "1 1 200px", minWidth: "160px" }}
                 />
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  style={{ padding: "0.5rem 0.75rem", width: "auto", minWidth: "150px" }}
-                >
-                  <option value="ALL">All Statuses</option>
-                  {tab === "inventory" ? (
-                    <>
-                      <option value="OK">OK</option>
-                      <option value="REORDER_NOW">REORDER_NOW</option>
-                      <option value="OUT">OUT</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="OK">OK</option>
-                      <option value="REPRICE">REPRICE</option>
-                      <option value="CHECK">CHECK</option>
-                      <option value="RE_ENGINEER_PORTION">RE_ENGINEER_PORTION</option>
-                    </>
-                  )}
-                </select>
+                <div style={{ minWidth: "190px" }}>
+                  <SearchableSelect
+                    value={statusFilter}
+                    onChange={(v) => {
+                      setStatusFilter(v);
+                      setPage(1);
+                    }}
+                    placeholder="All Statuses"
+                    searchPlaceholder="Filter status..."
+                    options={
+                      tab === "inventory"
+                        ? [
+                            { value: "ALL", label: "All Statuses" },
+                            { value: "OK", label: "OK" },
+                            { value: "REORDER_NOW", label: "REORDER_NOW" },
+                            { value: "OUT", label: "OUT" },
+                          ]
+                        : [
+                            { value: "ALL", label: "All Statuses" },
+                            { value: "OK", label: "OK" },
+                            { value: "REPRICE", label: "REPRICE" },
+                            { value: "CHECK", label: "CHECK" },
+                            { value: "RE_ENGINEER_PORTION", label: "RE_ENGINEER_PORTION" },
+                          ]
+                    }
+                  />
+                </div>
               </div>
             </div>
 
             <div style={{ overflowX: "auto", backgroundColor: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "0.85rem", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
               {tab === "inventory" ? (
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
-                  <thead>
-                    <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#FFFFFF", textAlign: "left" }}>
-                      <th style={{ padding: "0.75rem" }}>Code</th>
-                      <th style={{ padding: "0.75rem" }}>Item</th>
-                      <th style={{ padding: "0.75rem" }}>Category</th>
-                      <th style={{ padding: "0.75rem" }}>Location</th>
-                      <th style={{ padding: "0.75rem" }}>Book Qty</th>
-                      <th style={{ padding: "0.75rem" }}>Unit Cost (GHS)</th>
-                      <th style={{ padding: "0.75rem" }}>Total Value (GHS)</th>
-                      <th style={{ padding: "0.75rem" }}>Cost / Stock Status</th>
-                      {canManageItems && <th style={{ padding: "0.75rem" }}>Action</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredInventory.length === 0 ? (
-                      <tr>
-                        <td colSpan={canManageItems ? 9 : 8} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
-                          No inventory items match your filter.
-                        </td>
+                <>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
+                    <thead>
+                      <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#FFFFFF", textAlign: "left" }}>
+                        <th style={{ padding: "0.75rem" }}>Code</th>
+                        <th style={{ padding: "0.75rem" }}>Item</th>
+                        <th style={{ padding: "0.75rem" }}>Category</th>
+                        <th style={{ padding: "0.75rem" }}>Location</th>
+                        <th style={{ padding: "0.75rem" }}>Book Qty</th>
+                        <th style={{ padding: "0.75rem" }}>Unit Cost (GHS)</th>
+                        <th style={{ padding: "0.75rem" }}>Total Value (GHS)</th>
+                        <th style={{ padding: "0.75rem" }}>Cost / Stock Status</th>
+                        {canManageItems && <th style={{ padding: "0.75rem" }}>Action</th>}
                       </tr>
-                    ) : (
-                      filteredInventory.map((r, idx) => (
-                        <tr key={`${r.itemId}-${r.locationCode}-${idx}`} style={{ borderTop: "1px solid #E2E8F0" }}>
-                          <td style={{ padding: "0.7rem", fontFamily: "monospace" }}>{r.code}</td>
-                          <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.name}</td>
-                          <td style={{ padding: "0.7rem" }}>{r.category}</td>
-                          <td style={{ padding: "0.7rem" }}>{r.locationCode}</td>
-                          <td style={{ padding: "0.7rem" }}>{r.bookQty} {r.baseUnit}</td>
-                          <td style={{ padding: "0.7rem" }}>
-                            {r.unitCostGhs !== null ? Number(r.unitCostGhs).toFixed(2) : <StatusBadge label="UNCOSTED" />}
+                    </thead>
+                    <tbody>
+                      {filteredInventory.length === 0 ? (
+                        <tr>
+                          <td colSpan={canManageItems ? 9 : 8} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
+                            No inventory items match your filter.
                           </td>
-                          <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.totalValueGhs}</td>
-                          <td style={{ padding: "0.7rem", display: "flex", gap: "0.35rem", alignItems: "center" }}>
-                            <StatusBadge label={r.costStatus} />
-                            <StatusBadge label={r.stockStatus} />
-                          </td>
-                          {canManageItems && (
+                        </tr>
+                      ) : (
+                        filteredInventory.slice((page - 1) * pageSize, page * pageSize).map((r, idx) => (
+                          <tr key={`${r.itemId}-${r.locationCode}-${idx}`} style={{ borderTop: "1px solid #E2E8F0" }}>
+                            <td style={{ padding: "0.7rem", fontFamily: "monospace" }}>{r.code}</td>
+                            <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.name}</td>
+                            <td style={{ padding: "0.7rem" }}>{r.category}</td>
+                            <td style={{ padding: "0.7rem" }}>{r.locationCode}</td>
+                            <td style={{ padding: "0.7rem" }}>{r.bookQty} {r.baseUnit}</td>
                             <td style={{ padding: "0.7rem" }}>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeactivateItem(r.itemId, r.code)}
-                                style={{
-                                  padding: "0.3rem 0.6rem",
-                                  borderRadius: "0.35rem",
-                                  backgroundColor: "#FEE2E2",
-                                  color: "#991B1B",
-                                  border: "1px solid #FCA5A5",
-                                  fontSize: "0.78rem",
-                                  fontWeight: 600,
-                                  cursor: "pointer",
-                                }}
-                              >
-                                Remove
-                              </button>
+                              {r.unitCostGhs !== null ? Number(r.unitCostGhs).toFixed(2) : <StatusBadge label="UNCOSTED" />}
                             </td>
-                          )}
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                            <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.totalValueGhs}</td>
+                            <td style={{ padding: "0.7rem", display: "flex", gap: "0.35rem", alignItems: "center" }}>
+                              <StatusBadge label={r.costStatus} />
+                              <StatusBadge label={r.stockStatus} />
+                            </td>
+                            {canManageItems && (
+                              <td style={{ padding: "0.7rem" }}>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeactivateItem(r.itemId, r.code)}
+                                  style={{
+                                    padding: "0.3rem 0.6rem",
+                                    borderRadius: "0.35rem",
+                                    backgroundColor: "#FEE2E2",
+                                    color: "#991B1B",
+                                    border: "1px solid #FCA5A5",
+                                    fontSize: "0.78rem",
+                                    fontWeight: 600,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  Remove
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                  <Pagination
+                    totalItems={filteredInventory.length}
+                    page={page}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    onPageSizeChange={setPageSize}
+                  />
+                </>
               ) : (
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
-                  <thead>
-                    <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#FFFFFF", textAlign: "left" }}>
-                      <th style={{ padding: "0.75rem" }}>Code</th>
-                      <th style={{ padding: "0.75rem" }}>Outlet</th>
-                      <th style={{ padding: "0.75rem" }}>Menu / Bar Item</th>
-                      <th style={{ padding: "0.75rem" }}>Sell Price (GHS)</th>
-                      <th style={{ padding: "0.75rem" }}>Ing. Cost (GHS)</th>
-                      <th style={{ padding: "0.75rem" }}>Pack (GHS)</th>
-                      <th style={{ padding: "0.75rem" }}>Total Cost (GHS)</th>
-                      <th style={{ padding: "0.75rem" }}>GP / Unit (GHS)</th>
-                      <th style={{ padding: "0.75rem" }}>GP %</th>
-                      <th style={{ padding: "0.75rem" }}>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredMargins.length === 0 ? (
-                      <tr>
-                        <td colSpan={10} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
-                          No menu or bar margin records yet.
-                        </td>
+                <>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
+                    <thead>
+                      <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#FFFFFF", textAlign: "left" }}>
+                        <th style={{ padding: "0.75rem" }}>Code</th>
+                        <th style={{ padding: "0.75rem" }}>Outlet</th>
+                        <th style={{ padding: "0.75rem" }}>Menu / Bar Item</th>
+                        <th style={{ padding: "0.75rem" }}>Sell Price (GHS)</th>
+                        <th style={{ padding: "0.75rem" }}>Ing. Cost (GHS)</th>
+                        <th style={{ padding: "0.75rem" }}>Pack (GHS)</th>
+                        <th style={{ padding: "0.75rem" }}>Total Cost (GHS)</th>
+                        <th style={{ padding: "0.75rem" }}>GP / Unit (GHS)</th>
+                        <th style={{ padding: "0.75rem" }}>GP %</th>
+                        <th style={{ padding: "0.75rem" }}>Status</th>
                       </tr>
-                    ) : (
-                      filteredMargins.map((r) => (
-                        <tr key={r.code} style={{ borderTop: "1px solid #E2E8F0" }}>
-                          <td style={{ padding: "0.7rem", fontFamily: "monospace" }}>{r.code}</td>
-                          <td style={{ padding: "0.7rem" }}>{r.outlet}</td>
-                          <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.item}</td>
-                          <td style={{ padding: "0.7rem" }}>{r.sellingPriceGhs}</td>
-                          <td style={{ padding: "0.7rem" }}>{r.ingredientCostGhs}</td>
-                          <td style={{ padding: "0.7rem" }}>{r.packagingCostGhs}</td>
-                          <td style={{ padding: "0.7rem" }}>{r.totalCostGhs}</td>
-                          <td style={{ padding: "0.7rem", fontWeight: 700, color: oystaTheme.colors.status.ok }}>{r.gpPerUnitGhs ?? "N/A"}</td>
-                          <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.gpPct ? `${r.gpPct}%` : "N/A"}</td>
-                          <td style={{ padding: "0.7rem" }}><StatusBadge label={r.status} /></td>
+                    </thead>
+                    <tbody>
+                      {filteredMargins.length === 0 ? (
+                        <tr>
+                          <td colSpan={10} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
+                            No menu or bar margin records yet.
+                          </td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      ) : (
+                        filteredMargins.slice((page - 1) * pageSize, page * pageSize).map((r) => (
+                          <tr key={r.code} style={{ borderTop: "1px solid #E2E8F0" }}>
+                            <td style={{ padding: "0.7rem", fontFamily: "monospace" }}>{r.code}</td>
+                            <td style={{ padding: "0.7rem" }}>{r.outlet}</td>
+                            <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.item}</td>
+                            <td style={{ padding: "0.7rem" }}>{r.sellingPriceGhs}</td>
+                            <td style={{ padding: "0.7rem" }}>{r.ingredientCostGhs}</td>
+                            <td style={{ padding: "0.7rem" }}>{r.packagingCostGhs}</td>
+                            <td style={{ padding: "0.7rem" }}>{r.totalCostGhs}</td>
+                            <td style={{ padding: "0.7rem", fontWeight: 700, color: oystaTheme.colors.status.ok }}>{r.gpPerUnitGhs ?? "N/A"}</td>
+                            <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.gpPct ? `${r.gpPct}%` : "N/A"}</td>
+                            <td style={{ padding: "0.7rem" }}><StatusBadge label={r.status} /></td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                  <Pagination
+                    totalItems={filteredMargins.length}
+                    page={page}
+                    pageSize={pageSize}
+                    onPageChange={setPage}
+                    onPageSizeChange={setPageSize}
+                  />
+                </>
               )}
             </div>
           </>

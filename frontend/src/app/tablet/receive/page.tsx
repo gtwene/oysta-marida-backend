@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { QuickAddItemForm, type CreatedItemOption } from "../../../components/QuickAddItemForm";
+import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
 import { enqueueAndSyncIfOnline } from "../../../lib/offline/sync";
 
@@ -145,17 +146,18 @@ export default function ReceivePage() {
       <h2 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 700 }}>Receive Goods (GRN)</h2>
       <label style={{ display: "grid", gap: "0.25rem" }}>
         <span>Location</span>
-        <select value={locationId} onChange={(e) => setLocationId(e.target.value)} required style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}>
-          {!locationsLoaded && <option value="">Loading locations...</option>}
-          {locationsLoaded && locations.length === 0 && (
-            <option value="">No locations assigned to your account</option>
-          )}
-          {locations.map((loc) => (
-            <option key={loc.id} value={loc.id}>
-              {loc.name} ({loc.code})
-            </option>
-          ))}
-        </select>
+        <SearchableSelect
+          value={locationId}
+          onChange={setLocationId}
+          required
+          placeholder={!locationsLoaded ? "Loading locations..." : locations.length === 0 ? "No locations assigned" : "Select location..."}
+          searchPlaceholder="Search location..."
+          options={locations.map((loc) => ({
+            value: loc.id,
+            label: `${loc.name} (${loc.code})`,
+            keywords: `${loc.code} ${loc.name}`,
+          }))}
+        />
         {locationsLoaded && locations.length === 0 && (
           <span style={{ color: oystaTheme.colors.status.danger, fontSize: "0.82rem", fontWeight: 600 }}>
             No locations are assigned to your account yet. Ask Super Admin to assign your Location Scope on /admin/users, then sign out and sign back in.
@@ -174,37 +176,38 @@ export default function ReceivePage() {
               + Add New Item
             </button>
           </div>
-          <select
+          <SearchableSelect
             value={itemId}
-            onChange={(e) => {
-              setItemId(e.target.value);
+            onChange={(val) => {
+              setItemId(val);
               setPackConversionId("");
             }}
             required
-            style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
-          >
-            {items.length === 0 && <option value="">No items in catalog yet</option>}
-            {items.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name} ({item.code}) — {item.baseUnit}
-              </option>
-            ))}
-          </select>
+            placeholder={items.length === 0 ? "No items in catalog yet" : "Select item..."}
+            searchPlaceholder="Search item name or code..."
+            options={items.map((item) => ({
+              value: item.id,
+              label: `${item.name} (${item.code}) — ${item.baseUnit}`,
+              keywords: `${item.code} ${item.name} ${item.baseUnit}`,
+            }))}
+          />
         </label>
         <label style={{ display: "grid", gap: "0.25rem" }}>
           <span>Pack / Weight Unit</span>
-          <select
+          <SearchableSelect
             value={packConversionId}
-            onChange={(e) => setPackConversionId(e.target.value)}
-            style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
-          >
-            <option value="">Base Unit ({selectedItem?.baseUnit ?? "G/ML/PIECE"})</option>
-            {itemPacks.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.packName} ({p.baseUnitsPerPack} {selectedItem?.baseUnit})
-              </option>
-            ))}
-          </select>
+            onChange={setPackConversionId}
+            placeholder={`Base Unit (${selectedItem?.baseUnit ?? "G/ML/PIECE"})`}
+            searchPlaceholder="Search pack unit..."
+            options={[
+              { value: "", label: `Base Unit (${selectedItem?.baseUnit ?? "G/ML/PIECE"})` },
+              ...itemPacks.map((p) => ({
+                value: p.id,
+                label: `${p.packName} (${p.baseUnitsPerPack} ${selectedItem?.baseUnit})`,
+                keywords: p.packName,
+              })),
+            ]}
+          />
         </label>
       </div>
       {showAddItem && (

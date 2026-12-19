@@ -4,6 +4,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { PageLoader } from "../../../components/PageLoader";
+import { Pagination } from "../../../components/Pagination";
+import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
 
 interface RoleDto {
@@ -86,6 +88,10 @@ export default function AdminUsersPage() {
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [creatingLocation, setCreatingLocation] = useState(false);
+  const [userPage, setUserPage] = useState(1);
+  const [userPageSize, setUserPageSize] = useState(10);
+  const [locPage, setLocPage] = useState(1);
+  const [locPageSize, setLocPageSize] = useState(12);
 
   async function loadData() {
     const token = getStoredToken();
@@ -480,20 +486,34 @@ export default function AdminUsersPage() {
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                   <span>Role</span>
-                  <select value={selectedRoleId} onChange={(e) => setSelectedRoleId(e.target.value)} style={{ padding: "0.55rem 0.65rem" }}>
-                    {roles.map((r) => (
-                      <option key={r.id} value={r.id}>{r.name} ({r.code})</option>
-                    ))}
-                  </select>
+                  <SearchableSelect
+                    value={selectedRoleId}
+                    onChange={setSelectedRoleId}
+                    placeholder="Select role..."
+                    searchPlaceholder="Search role..."
+                    options={roles.map((r) => ({
+                      value: r.id,
+                      label: `${r.name} (${r.code})`,
+                      keywords: `${r.name} ${r.code}`,
+                    }))}
+                  />
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                   <span>Location Scope</span>
-                  <select value={selectedLocationId} onChange={(e) => setSelectedLocationId(e.target.value)} style={{ padding: "0.55rem 0.65rem" }}>
-                    <option value="">All / Global</option>
-                    {locations.map((loc) => (
-                      <option key={loc.id} value={loc.id}>{loc.name} ({loc.code})</option>
-                    ))}
-                  </select>
+                  <SearchableSelect
+                    value={selectedLocationId}
+                    onChange={setSelectedLocationId}
+                    placeholder="All / Global"
+                    searchPlaceholder="Search location..."
+                    options={[
+                      { value: "", label: "All / Global" },
+                      ...locations.map((loc) => ({
+                        value: loc.id,
+                        label: `${loc.name} (${loc.code})`,
+                        keywords: `${loc.name} ${loc.code}`,
+                      })),
+                    ]}
+                  />
                 </label>
               </div>
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
@@ -524,7 +544,7 @@ export default function AdminUsersPage() {
                 <PageLoader label="Loading users, roles & locations..." />
               ) : (
                 <div style={{ display: "grid", gap: "0.6rem" }}>
-                  {users.map((u) => {
+                  {users.slice((userPage - 1) * userPageSize, userPage * userPageSize).map((u) => {
                     const initials = u.fullName
                       .split(" ")
                       .filter(Boolean)
@@ -575,45 +595,49 @@ export default function AdminUsersPage() {
                         <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
                           {u.username !== "superadmin" ? (
                             <>
-                              <select
-                                aria-label={`Role for ${u.username}`}
-                                value={u.roles[0]?.role.id ?? ""}
-                                onChange={(e) =>
-                                  void handleChangeRole(
-                                    u.id,
-                                    u.username,
-                                    e.target.value,
-                                    u.outletScopes?.[0]?.locationId ?? undefined,
-                                  )
-                                }
-                                style={{ padding: "0.45rem 0.6rem", fontSize: "0.84rem", color: oystaTheme.colors.navy[900], width: "auto", maxWidth: "240px" }}
-                              >
-                                {roles.map((r) => (
-                                  <option key={r.id} value={r.id}>
-                                    {r.name} ({r.code})
-                                  </option>
-                                ))}
-                              </select>
-                              <select
-                                aria-label={`Location for ${u.username}`}
-                                value={u.outletScopes?.[0]?.locationId ?? ""}
-                                onChange={(e) =>
-                                  void handleChangeRole(
-                                    u.id,
-                                    u.username,
-                                    u.roles[0]?.role.id ?? "",
-                                    e.target.value || undefined,
-                                  )
-                                }
-                                style={{ padding: "0.45rem 0.6rem", fontSize: "0.84rem", color: oystaTheme.colors.navy[900], width: "auto", maxWidth: "220px" }}
-                              >
-                                <option value="">No Location Scope</option>
-                                {locations.map((loc) => (
-                                  <option key={loc.id} value={loc.id}>
-                                    {loc.name}
-                                  </option>
-                                ))}
-                              </select>
+                              <div style={{ minWidth: "200px" }}>
+                                <SearchableSelect
+                                  value={u.roles[0]?.role.id ?? ""}
+                                  onChange={(val) =>
+                                    void handleChangeRole(
+                                      u.id,
+                                      u.username,
+                                      val,
+                                      u.outletScopes?.[0]?.locationId ?? undefined,
+                                    )
+                                  }
+                                  placeholder="Select role..."
+                                  searchPlaceholder="Search role..."
+                                  options={roles.map((r) => ({
+                                    value: r.id,
+                                    label: `${r.name} (${r.code})`,
+                                    keywords: `${r.name} ${r.code}`,
+                                  }))}
+                                />
+                              </div>
+                              <div style={{ minWidth: "190px" }}>
+                                <SearchableSelect
+                                  value={u.outletScopes?.[0]?.locationId ?? ""}
+                                  onChange={(val) =>
+                                    void handleChangeRole(
+                                      u.id,
+                                      u.username,
+                                      u.roles[0]?.role.id ?? "",
+                                      val || undefined,
+                                    )
+                                  }
+                                  placeholder="No Location Scope"
+                                  searchPlaceholder="Search location..."
+                                  options={[
+                                    { value: "", label: "No Location Scope" },
+                                    ...locations.map((loc) => ({
+                                      value: loc.id,
+                                      label: loc.name,
+                                      keywords: `${loc.name} ${loc.code}`,
+                                    })),
+                                  ]}
+                                />
+                              </div>
                               <button
                                 type="button"
                                 onClick={() => startEditUser(u)}
@@ -735,6 +759,13 @@ export default function AdminUsersPage() {
                       </div>
                     );
                   })}
+                  <Pagination
+                    totalItems={users.length}
+                    page={userPage}
+                    pageSize={userPageSize}
+                    onPageChange={setUserPage}
+                    onPageSizeChange={setUserPageSize}
+                  />
                 </div>
               )}
             </section>
@@ -759,23 +790,37 @@ export default function AdminUsersPage() {
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                   <span>Type</span>
-                  <select value={locType} onChange={(e) => setLocType(e.target.value)} style={{ padding: "0.55rem 0.65rem" }}>
-                    <option value="CENTRAL_STORE">Central Store</option>
-                    <option value="UNIT_STORE">Unit Store</option>
-                    <option value="BAR">Bar</option>
-                    <option value="KITCHEN">Kitchen</option>
-                    <option value="COLD_ROOM">Cold Room</option>
-                    <option value="HOUSEKEEPING">Housekeeping</option>
-                  </select>
+                  <SearchableSelect
+                    value={locType}
+                    onChange={setLocType}
+                    placeholder="Select type..."
+                    searchPlaceholder="Search type..."
+                    options={[
+                      { value: "CENTRAL_STORE", label: "Central Store" },
+                      { value: "UNIT_STORE", label: "Unit Store" },
+                      { value: "BAR", label: "Bar" },
+                      { value: "KITCHEN", label: "Kitchen" },
+                      { value: "COLD_ROOM", label: "Cold Room" },
+                      { value: "HOUSEKEEPING", label: "Housekeeping" },
+                    ]}
+                  />
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                   <span>Outlet</span>
-                  <select value={locOutletId} onChange={(e) => setLocOutletId(e.target.value)} style={{ padding: "0.55rem 0.65rem" }}>
-                    <option value="">Central (No Outlet)</option>
-                    {outlets.map((o) => (
-                      <option key={o.id} value={o.id}>{o.name} ({o.code})</option>
-                    ))}
-                  </select>
+                  <SearchableSelect
+                    value={locOutletId}
+                    onChange={setLocOutletId}
+                    placeholder="Central (No Outlet)"
+                    searchPlaceholder="Search outlet..."
+                    options={[
+                      { value: "", label: "Central (No Outlet)" },
+                      ...outlets.map((o) => ({
+                        value: o.id,
+                        label: `${o.name} (${o.code})`,
+                        keywords: `${o.name} ${o.code}`,
+                      })),
+                    ]}
+                  />
                 </label>
               </div>
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
@@ -801,8 +846,9 @@ export default function AdminUsersPage() {
             {loading ? (
               <PageLoader label="Loading locations..." />
             ) : (
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "0.75rem" }}>
-                {locations.map((loc) => (
+              <>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "0.75rem" }}>
+                  {locations.slice((locPage - 1) * locPageSize, locPage * locPageSize).map((loc) => (
                   <div
                     key={loc.id}
                     style={{
@@ -852,7 +898,16 @@ export default function AdminUsersPage() {
                     </button>
                   </div>
                 ))}
-              </div>
+                </div>
+                <Pagination
+                  totalItems={locations.length}
+                  page={locPage}
+                  pageSize={locPageSize}
+                  onPageChange={setLocPage}
+                  onPageSizeChange={setLocPageSize}
+                  pageSizeOptions={[12, 24, 48]}
+                />
+              </>
             )}
           </section>
         )}

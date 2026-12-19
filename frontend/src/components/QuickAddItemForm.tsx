@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { getApiUrl, getStoredToken } from "../lib/auth-client";
+import { SearchableSelect } from "./SearchableSelect";
 
 export interface CreatedItemOption {
   id: string;
@@ -24,7 +25,7 @@ interface QuickAddItemFormProps {
 export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps) {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const [category, setCategory] = useState("Meat & Poultry");
+  const [category, setCategory] = useState("Meat");
   const [baseUnit, setBaseUnit] = useState<"G" | "ML" | "PIECE">("G");
   const [packName, setPackName] = useState("");
   const [baseUnitsPerPack, setBaseUnitsPerPack] = useState("");
@@ -155,31 +156,37 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
       <div className="oysta-grid-2">
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
           <span>Category</span>
-          <select
+          <SearchableSelect
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            style={{ padding: "0.5rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem" }}
-          >
-            <option value="Meat & Poultry">Meat &amp; Poultry</option>
-            <option value="Dry Goods">Dry Goods</option>
-            <option value="Portions">Portions</option>
-            <option value="Vegetables & Produce">Vegetables &amp; Produce</option>
-            <option value="Beverages">Beverages</option>
-            <option value="Packaging">Packaging</option>
-            <option value="Other">Other</option>
-          </select>
+            onChange={setCategory}
+            placeholder="Select category..."
+            searchPlaceholder="Search category..."
+            options={[
+              { value: "Meat", label: "Meat" },
+              { value: "Poultry", label: "Poultry" },
+              { value: "Seafood & Fish", label: "Seafood & Fish" },
+              { value: "Dry Goods", label: "Dry Goods" },
+              { value: "Portions", label: "Portions" },
+              { value: "Vegetables & Produce", label: "Vegetables & Produce" },
+              { value: "Beverages", label: "Beverages" },
+              { value: "Packaging", label: "Packaging" },
+              { value: "Other", label: "Other" },
+            ]}
+          />
         </label>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
           <span>Base Unit</span>
-          <select
+          <SearchableSelect
             value={baseUnit}
-            onChange={(e) => setBaseUnit(e.target.value as "G" | "ML" | "PIECE")}
-            style={{ padding: "0.5rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem" }}
-          >
-            <option value="G">Grams (G) — weight</option>
-            <option value="ML">Millilitres (ML) — volume</option>
-            <option value="PIECE">Piece (PIECE) — portions/units</option>
-          </select>
+            onChange={(val) => setBaseUnit(val as "G" | "ML" | "PIECE")}
+            placeholder="Select base unit..."
+            searchPlaceholder="Search unit..."
+            options={[
+              { value: "G", label: "Grams (G) — weight" },
+              { value: "ML", label: "Millilitres (ML) — volume" },
+              { value: "PIECE", label: "Piece (PIECE) — portions/units" },
+            ]}
+          />
         </label>
       </div>
 

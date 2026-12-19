@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
+import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
 import { enqueueAndSyncIfOnline } from "../../../lib/offline/sync";
 
@@ -94,14 +95,18 @@ export default function StockoutsPage() {
         </h2>
         <label style={{ display: "grid", gap: "0.25rem" }}>
           <span>Outlet</span>
-          <select value={outletId} onChange={(e) => setOutletId(e.target.value)} required style={{ padding: "0.65rem" }}>
-            {outlets.length === 0 && <option value="">No outlets assigned</option>}
-            {outlets.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name} ({o.code})
-              </option>
-            ))}
-          </select>
+          <SearchableSelect
+            value={outletId}
+            onChange={setOutletId}
+            required
+            placeholder={outlets.length === 0 ? "No outlets assigned" : "Select outlet..."}
+            searchPlaceholder="Search outlet..."
+            options={outlets.map((o) => ({
+              value: o.id,
+              label: `${o.name} (${o.code})`,
+              keywords: `${o.code} ${o.name}`,
+            }))}
+          />
         </label>
         <label style={{ display: "grid", gap: "0.25rem" }}>
           <span>Unavailable Menu Product / Item</span>

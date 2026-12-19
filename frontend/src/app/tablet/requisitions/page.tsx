@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { PageLoader } from "../../../components/PageLoader";
+import { Pagination } from "../../../components/Pagination";
 import { QuickAddItemForm, type CreatedItemOption } from "../../../components/QuickAddItemForm";
+import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../../lib/auth-client";
 
 interface LocationOption {
@@ -57,6 +59,8 @@ export default function RequisitionsPage() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [canFulfill, setCanFulfill] = useState(false);
+  const [reqPage, setReqPage] = useState(1);
+  const [reqPageSize, setReqPageSize] = useState(10);
 
   const loadData = useCallback(async () => {
     const token = getStoredToken();
@@ -233,19 +237,18 @@ export default function RequisitionsPage() {
 
           <label style={{ display: "grid", gap: "0.25rem" }}>
             <span>Requesting Location</span>
-            <select
+            <SearchableSelect
               value={locationId}
-              onChange={(e) => setLocationId(e.target.value)}
+              onChange={setLocationId}
               required
-              style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
-            >
-              {locations.length === 0 && <option value="">No locations assigned</option>}
-              {locations.map((loc) => (
-                <option key={loc.id} value={loc.id}>
-                  {loc.name} ({loc.code})
-                </option>
-              ))}
-            </select>
+              placeholder={locations.length === 0 ? "No locations assigned" : "Select location..."}
+              searchPlaceholder="Search location..."
+              options={locations.map((loc) => ({
+                value: loc.id,
+                label: `${loc.name} (${loc.code})`,
+                keywords: `${loc.code} ${loc.name}`,
+              }))}
+            />
           </label>
           {showAddItem && (
             <QuickAddItemForm
@@ -269,19 +272,18 @@ export default function RequisitionsPage() {
                 + Add New Item
               </button>
             </div>
-            <select
+            <SearchableSelect
               value={itemId}
-              onChange={(e) => setItemId(e.target.value)}
+              onChange={setItemId}
               required
-              style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
-            >
-              {items.length === 0 && <option value="">No items in catalog</option>}
-              {items.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} ({item.code}) — {item.baseUnit}
-                </option>
-              ))}
-            </select>
+              placeholder={items.length === 0 ? "No items in catalog" : "Select item..."}
+              searchPlaceholder="Search item name or code..."
+              options={items.map((item) => ({
+                value: item.id,
+                label: `${item.name} (${item.code}) — ${item.baseUnit}`,
+                keywords: `${item.code} ${item.name} ${item.baseUnit}`,
+              }))}
+            />
           </label>
           {showAddItem && (
             <QuickAddItemForm
@@ -355,20 +357,20 @@ export default function RequisitionsPage() {
               Recent Stock Requests ({requisitions.length})
             </h3>
             {canFulfill && locations.length > 0 && (
-              <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.85rem" }}>
-                <span>Issue From:</span>
-                <select
+              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.85rem", minWidth: "240px" }}>
+                <span style={{ whiteSpace: "nowrap" }}>Issue From:</span>
+                <SearchableSelect
                   value={sourceLocationId}
-                  onChange={(e) => setSourceLocationId(e.target.value)}
-                  style={{ padding: "0.35rem 0.5rem", border: "1px solid #CBD5E1", borderRadius: "0.35rem" }}
-                >
-                  {locations.map((loc) => (
-                    <option key={loc.id} value={loc.id}>
-                      {loc.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  onChange={setSourceLocationId}
+                  placeholder="Select source..."
+                  searchPlaceholder="Search location..."
+                  options={locations.map((loc) => ({
+                    value: loc.id,
+                    label: `${loc.name} (${loc.code})`,
+                    keywords: `${loc.code} ${loc.name}`,
+                  }))}
+                />
+              </div>
             )}
           </div>
 
@@ -378,7 +380,7 @@ export default function RequisitionsPage() {
             <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.9rem" }}>No stock requests submitted yet.</p>
           ) : null}
 
-          {requisitions.map((r) => (
+          {requisitions.slice((reqPage - 1) * reqPageSize, reqPage * reqPageSize).map((r) => (
             <div
               key={r.id}
               style={{
@@ -424,6 +426,15 @@ export default function RequisitionsPage() {
               )}
             </div>
           ))}
+          {requisitions.length > 0 && (
+            <Pagination
+              totalItems={requisitions.length}
+              page={reqPage}
+              pageSize={reqPageSize}
+              onPageChange={setReqPage}
+              onPageSizeChange={setReqPageSize}
+            />
+          )}
         </section>
       </div>
     </AuthGuard>

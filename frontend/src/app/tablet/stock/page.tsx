@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { PageLoader } from "../../../components/PageLoader";
+import { Pagination } from "../../../components/Pagination";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../../lib/auth-client";
 
 interface BalanceRow {
@@ -23,9 +24,23 @@ interface BalanceRow {
 
 export default function TabletStockPage() {
   const [rows, setRows] = useState<BalanceRow[]>([]);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [canDelete, setCanDelete] = useState(false);
+
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      (r) =>
+        r.itemCode.toLowerCase().includes(q) ||
+        r.itemName.toLowerCase().includes(q) ||
+        r.locationCode.toLowerCase().includes(q),
+    );
+  }, [rows, search]);
 
   const loadBalances = useCallback(async () => {
     const token = getStoredToken();
@@ -80,38 +95,49 @@ export default function TabletStockPage() {
   return (
     <AuthGuard loginPath="/tablet/pin">
       <div style={{ backgroundColor: "#fff", padding: "1.25rem", borderRadius: "0.75rem", display: "grid", gap: "0.9rem" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
           <h2 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 700 }}>
-            Current Stock Balances
+            Current Stock Balances ({filteredRows.length})
           </h2>
-          <button
-            type="button"
-            onClick={() => void loadBalances()}
-            style={{
-              padding: "0.4rem 0.8rem",
-              borderRadius: "0.4rem",
-              backgroundColor: oystaTheme.colors.navy[800],
-              color: "#fff",
-              fontWeight: 600,
-              border: "none",
-              cursor: "pointer",
-            }}
-          >
-            Refresh
-          </button>
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+            <input
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search code, item, location..."
+              style={{ padding: "0.42rem 0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem", minWidth: "200px" }}
+            />
+            <button
+              type="button"
+              onClick={() => void loadBalances()}
+              style={{
+                padding: "0.45rem 0.8rem",
+                borderRadius: "0.4rem",
+                backgroundColor: oystaTheme.colors.navy[800],
+                color: "#fff",
+                fontWeight: 600,
+                border: "none",
+                cursor: "pointer",
+              }}
+            >
+              Refresh
+            </button>
+          </div>
         </div>
 
         {loading && <PageLoader label="Loading stock balances..." />}
         {error && <p style={{ color: oystaTheme.colors.status.danger, fontWeight: 600 }}>{error}</p>}
 
-        {!loading && rows.length === 0 && (
+        {!loading && filteredRows.length === 0 && (
           <p style={{ color: oystaTheme.colors.status.neutral }}>
             No stock balances found for your assigned location(s) yet.
           </p>
         )}
 
-        {rows.length > 0 && (
-          <div style={{ overflowX: "auto" }}>
+        {filteredRows.length > 0 && (
+          <div style={{ overflowX: "auto", border: "1px solid #E2E8F0", borderRadius: "0.6rem" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
               <thead>
                 <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#fff", textAlign: "left" }}>
@@ -124,7 +150,7 @@ export default function TabletStockPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {filteredRows.slice((page - 1) * pageSize, page * pageSize).map((r) => (
                   <tr key={`${r.itemId}-${r.locationId}`} style={{ borderBottom: "1px solid #E2E8F0" }}>
                     <td style={{ padding: "0.6rem", fontFamily: "monospace" }}>{r.itemCode}</td>
                     <td style={{ padding: "0.6rem", fontWeight: 600 }}>{r.itemName}</td>
@@ -155,6 +181,13 @@ export default function TabletStockPage() {
                 ))}
               </tbody>
             </table>
+            <Pagination
+              totalItems={filteredRows.length}
+              page={page}
+              pageSize={pageSize}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+            />
           </div>
         )}
       </div>

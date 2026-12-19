@@ -15,18 +15,27 @@ financeRouter.get(
   requirePermission("reports:read"),
   async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
-      const invoices = await prisma.supplierInvoice.findMany({ orderBy: { dueDate: "asc" }, take: 100 });
+      const [invoices, suppliers] = await Promise.all([
+        prisma.supplierInvoice.findMany({ orderBy: { dueDate: "asc" }, take: 500 }),
+        prisma.supplier.findMany({ select: { id: true, name: true, code: true } }),
+      ]);
+      const supMap = new Map(suppliers.map((s) => [s.id, s]));
       const now = new Date();
       res.json({
-        invoices: invoices.map((inv) => ({
-          ...inv,
-          outstanding: computeInvoiceOutstanding({
-            grossPayable: inv.grossPayable.toString(),
-            allocatedPaid: inv.allocatedPaid.toString(),
-            appliedCredit: inv.appliedCredit.toString(),
-          }),
-          ageingBucket: classifyAgeingBucket(inv.dueDate, now),
-        })),
+        invoices: invoices.map((inv) => {
+          const sup = supMap.get(inv.supplierId);
+          return {
+            ...inv,
+            supplierName: sup?.name ?? inv.supplierId,
+            supplierCode: sup?.code ?? "",
+            outstanding: computeInvoiceOutstanding({
+              grossPayable: inv.grossPayable.toString(),
+              allocatedPaid: inv.allocatedPaid.toString(),
+              appliedCredit: inv.appliedCredit.toString(),
+            }),
+            ageingBucket: classifyAgeingBucket(inv.dueDate, now),
+          };
+        }),
       });
     } catch (err) {
       next(err);
@@ -126,6 +135,144 @@ financeRouter.post(
       });
 
       res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+financeRouter.get(
+  "/invoices/:id",
+  authenticate,
+  requirePermission("reports:read"),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const id = String(req.params.id);
+      const inv = await prisma.supplierInvoice.findUnique({
+        where: { id },
+        include: { allocations: { include: { payment: true } } },
+      });
+      if (!inv) throw new AppError(404, ErrorCode.NOT_FOUND, "Invoice not found");
+
+      const supplier = await prisma.supplier.findUnique({
+        where: { id: inv.supplierId },
+        select: { id: true, code: true, name: true, paymentTerms: true, creditDays: true },
+      });
+
+      const grnRef = inv.invoiceNumber.startsWith("INV-GRN-")
+        ? inv.invoiceNumber.replace(/^INV-/, "")
+        : null;
+
+      const receiptEvents = grnRef
+        ? await prisma.ledgerEvent.findMany({
+            where: { refType: "SAMPLE_GRN", reason: `Sample GRN ${grnRef}` },
+            include: {
+              item: { select: { code: true, name: true, baseUnit: true } },
+              location: { select: { code: true, name: true } },
+            },
+          })
+        : [];
+
+      const outstanding = computeInvoiceOutstanding({
+        grossPayable: inv.grossPayable.toString(),
+        allocatedPaid: inv.allocatedPaid.toString(),
+        appliedCredit: inv.appliedCredit.toString(),
+      });
+
+      res.json({
+        invoice: {
+          ...inv,
+          supplierName: supplier?.name ?? inv.supplierId,
+          supplierCode: supplier?.code ?? "",
+          paymentTerms: supplier?.paymentTerms ?? "CREDIT",
+          creditDays: supplier?.creditDays ?? 14,
+          outstanding,
+          ageingBucket: classifyAgeingBucket(inv.dueDate, new Date()),
+          lines: receiptEvents.map((e) => ({
+            id: e.id,
+            itemCode: e.item.code,
+            itemName: e.item.name,
+            baseUnit: e.item.baseUnit,
+            locationName: e.location.name,
+            baseQty: e.baseQtyDelta.toString(),
+            inputQty: e.inputQty?.toString() ?? null,
+            inputUnit: e.inputUnit,
+            unitCost: e.unitCost.toString(),
+            totalCost: e.totalCost.toString(),
+            businessDate: e.businessDate.toISOString().slice(0, 10),
+          })),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+financeRouter.get(
+  "/period-preview",
+  authenticate,
+  requirePermission("reports:read"),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const startStr = typeof req.query.start === "string" ? req.query.start : "2026-12-01";
+      const endStr = typeof req.query.end === "string" ? req.query.end : "2026-12-31";
+      const startDate = new Date(`${startStr}T00:00:00.000Z`);
+      const endDate = new Date(`${endStr}T23:59:59.999Z`);
+
+      const [openingAgg, periodEvents, balances] = await Promise.all([
+        prisma.ledgerEvent.findMany({
+          where: { businessDate: { lt: startDate } },
+          select: { baseQtyDelta: true, unitCost: true },
+        }),
+        prisma.ledgerEvent.findMany({
+          where: { businessDate: { gte: startDate, lte: endDate } },
+          select: { eventType: true, totalCost: true },
+        }),
+        prisma.stockBalance.findMany({
+          select: { bookQty: true, avgUnitCost: true },
+        }),
+      ]);
+
+      let openingVal = new Decimal(0);
+      for (const e of openingAgg) {
+        openingVal = openingVal.plus(
+          new Decimal(e.baseQtyDelta.toString()).mul(new Decimal(e.unitCost.toString())),
+        );
+      }
+
+      let receiptsVal = new Decimal(0);
+      let transfersInVal = new Decimal(0);
+      let transfersOutVal = new Decimal(0);
+      let standardCogsEst = new Decimal(0);
+
+      for (const e of periodEvents) {
+        const tc = new Decimal(e.totalCost.toString());
+        if (e.eventType === "RECEIPT") receiptsVal = receiptsVal.plus(tc);
+        else if (e.eventType === "TRANSFER_IN") transfersInVal = transfersInVal.plus(tc);
+        else if (e.eventType === "TRANSFER_OUT") transfersOutVal = transfersOutVal.plus(tc);
+        else if (e.eventType === "ISSUE" || e.eventType === "PRODUCTION_CONSUME" || e.eventType === "WASTE") {
+          standardCogsEst = standardCogsEst.plus(tc);
+        }
+      }
+
+      let closingVal = new Decimal(0);
+      for (const b of balances) {
+        closingVal = closingVal.plus(
+          new Decimal(b.bookQty.toString()).mul(new Decimal(b.avgUnitCost.toString())),
+        );
+      }
+
+      res.json({
+        periodStart: startStr,
+        periodEnd: endStr,
+        openingValue: openingVal.toFixed(2),
+        receiptsValue: receiptsVal.toFixed(2),
+        transfersInValue: transfersInVal.toFixed(2),
+        transfersOutValue: transfersOutVal.toFixed(2),
+        closingValue: closingVal.toFixed(2),
+        standardCogs: standardCogsEst.toFixed(2),
+      });
     } catch (err) {
       next(err);
     }

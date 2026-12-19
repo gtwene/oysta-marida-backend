@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
+import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
 
 interface LocationOption {
@@ -126,26 +127,34 @@ export default function TabletWastePage() {
         <div className="oysta-grid-2">
           <label style={{ display: "grid", gap: "0.25rem" }}>
             <span>Location</span>
-            <select value={locationId} onChange={(e) => setLocationId(e.target.value)} required style={{ padding: "0.65rem" }}>
-              {locations.length === 0 && <option value="">No locations assigned</option>}
-              {locations.map((loc) => (
-                <option key={loc.id} value={loc.id}>
-                  {loc.name} ({loc.code})
-                </option>
-              ))}
-            </select>
+            <SearchableSelect
+              value={locationId}
+              onChange={setLocationId}
+              required
+              placeholder={locations.length === 0 ? "No locations assigned" : "Select location..."}
+              searchPlaceholder="Search location..."
+              options={locations.map((loc) => ({
+                value: loc.id,
+                label: `${loc.name} (${loc.code})`,
+                keywords: `${loc.code} ${loc.name}`,
+              }))}
+            />
           </label>
 
           <label style={{ display: "grid", gap: "0.25rem" }}>
             <span>Item</span>
-            <select value={itemId} onChange={(e) => setItemId(e.target.value)} required style={{ padding: "0.65rem" }}>
-              {items.length === 0 && <option value="">No items in catalog</option>}
-              {items.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} ({item.code}) — {item.baseUnit}
-                </option>
-              ))}
-            </select>
+            <SearchableSelect
+              value={itemId}
+              onChange={setItemId}
+              required
+              placeholder={items.length === 0 ? "No items in catalog" : "Select item..."}
+              searchPlaceholder="Search item name or code..."
+              options={items.map((item) => ({
+                value: item.id,
+                label: `${item.name} (${item.code}) — ${item.baseUnit}`,
+                keywords: `${item.code} ${item.name} ${item.baseUnit}`,
+              }))}
+            />
           </label>
         </div>
 

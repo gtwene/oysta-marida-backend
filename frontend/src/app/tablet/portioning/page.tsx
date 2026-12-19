@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { QuickAddItemForm, type CreatedItemOption } from "../../../components/QuickAddItemForm";
+import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
 
 interface LocationOption {
@@ -199,55 +200,56 @@ export default function PortioningPage() {
 
         <label style={{ display: "grid", gap: "0.25rem" }}>
           <span>Store Location</span>
-          <select
+          <SearchableSelect
             value={locationId}
-            onChange={(e) => setLocationId(e.target.value)}
+            onChange={setLocationId}
             required
-            style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
-          >
-            {locations.map((loc) => (
-              <option key={loc.id} value={loc.id}>
-                {loc.name} ({loc.code})
-              </option>
-            ))}
-          </select>
+            placeholder="Select store location..."
+            searchPlaceholder="Search location..."
+            options={locations.map((loc) => ({
+              value: loc.id,
+              label: `${loc.name} (${loc.code})`,
+              keywords: `${loc.code} ${loc.name}`,
+            }))}
+          />
         </label>
 
         <div className="oysta-grid-2">
           <label style={{ display: "grid", gap: "0.25rem" }}>
             <span>Bulk / Raw Item</span>
-            <select
+            <SearchableSelect
               value={sourceItemId}
-              onChange={(e) => {
-                setSourceItemId(e.target.value);
+              onChange={(val) => {
+                setSourceItemId(val);
                 setSourcePackId("");
               }}
               required
-              style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
-            >
-              {items.length === 0 && <option value="">No items in catalog</option>}
-              {items.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name} ({item.code}) — {item.baseUnit}
-                </option>
-              ))}
-            </select>
+              placeholder={items.length === 0 ? "No items in catalog" : "Select bulk/raw item..."}
+              searchPlaceholder="Search item name or code..."
+              options={items.map((item) => ({
+                value: item.id,
+                label: `${item.name} (${item.code}) — ${item.baseUnit}`,
+                keywords: `${item.code} ${item.name} ${item.baseUnit}`,
+              }))}
+            />
           </label>
 
           <label style={{ display: "grid", gap: "0.25rem" }}>
             <span>Pack / Weight Unit</span>
-            <select
+            <SearchableSelect
               value={sourcePackId}
-              onChange={(e) => setSourcePackId(e.target.value)}
-              style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
-            >
-              <option value="">Base Unit ({selectedSourceItem?.baseUnit ?? "G/ML/PIECE"})</option>
-              {sourcePacks.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.packName} ({p.baseUnitsPerPack} {selectedSourceItem?.baseUnit})
-                </option>
-              ))}
-            </select>
+              onChange={setSourcePackId}
+              placeholder={`Base Unit (${selectedSourceItem?.baseUnit ?? "G/ML/PIECE"})`}
+              searchPlaceholder="Search pack unit..."
+              options={[
+                { value: "", label: `Base Unit (${selectedSourceItem?.baseUnit ?? "G/ML/PIECE"})` },
+                ...sourcePacks.map((p) => ({
+                  value: p.id,
+                  label: `${p.packName} (${p.baseUnitsPerPack} ${selectedSourceItem?.baseUnit})`,
+                  keywords: p.packName,
+                })),
+              ]}
+            />
           </label>
         </div>
 
@@ -297,18 +299,18 @@ export default function PortioningPage() {
             <div key={idx} className="oysta-grid-4">
               <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.85rem" }}>
                 <span>Portioned Item</span>
-                <select
+                <SearchableSelect
                   value={row.outputItemId}
-                  onChange={(e) => updateOutputRow(idx, { outputItemId: e.target.value })}
+                  onChange={(val) => updateOutputRow(idx, { outputItemId: val })}
                   required
-                  style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem" }}
-                >
-                  {items.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} ({item.baseUnit})
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Select portioned item..."
+                  searchPlaceholder="Search item..."
+                  options={items.map((item) => ({
+                    value: item.id,
+                    label: `${item.name} (${item.baseUnit})`,
+                    keywords: `${item.code} ${item.name} ${item.baseUnit}`,
+                  }))}
+                />
               </label>
               <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.85rem" }}>
                 <span>Portions Count</span>

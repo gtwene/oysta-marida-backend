@@ -1,0 +1,1485 @@
+[
+  {
+    "code": "M001",
+    "category": "MOCKTAIL",
+    "name": "Fruit Punch",
+    "glassware": "Hurricane 400 ml",
+    "method": "Blend",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Fresh pineapple flesh",
+        "quantity": 100,
+        "unit": "g",
+        "rawLine": "Fresh pineapple flesh 100 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Red apple, cored",
+        "quantity": 60,
+        "unit": "g",
+        "rawLine": "Red apple, cored 60 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Raspberry",
+        "quantity": 30,
+        "unit": "g",
+        "rawLine": "Raspberry 30 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lemon juice",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Fresh lemon juice 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Pineapple juice",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "Pineapple juice 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Simple syrup",
+        "quantity": 10,
+        "unit": "ml",
+        "rawLine": "Simple syrup 10 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 100,
+        "unit": "g",
+        "rawLine": "Ice 100 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Pineapple garnish",
+        "quantity": 15,
+        "unit": "g",
+        "rawLine": "Pineapple garnish 15 g",
+        "isGarnish": true
+      }
+    ]
+  },
+  {
+    "code": "M002",
+    "category": "MOCKTAIL",
+    "name": "Virgin Colada",
+    "glassware": "Hurricane 400 ml",
+    "method": "Blend",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Frozen pineapple chunks",
+        "quantity": 100,
+        "unit": "g",
+        "rawLine": "Frozen pineapple chunks 100 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Pineapple juice",
+        "quantity": 90,
+        "unit": "ml",
+        "rawLine": "Pineapple juice 90 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Cream of coconut",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Cream of coconut 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Condensed milk",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Condensed milk 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 100,
+        "unit": "g",
+        "rawLine": "Ice 100 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Whipped cream",
+        "quantity": 15,
+        "unit": "g",
+        "rawLine": "Whipped cream 15 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Maraschino cherry 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Maraschino cherry 1 unit",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Pineapple wedge",
+        "quantity": 15,
+        "unit": "g",
+        "rawLine": "Pineapple wedge 15 g",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "M003",
+    "category": "MOCKTAIL",
+    "name": "Virgin Mojito",
+    "glassware": "Highball 350 ml",
+    "method": "Muddle and build",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Fresh lime wedges",
+        "quantity": 30,
+        "unit": "g",
+        "rawLine": "Fresh lime wedges 30 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "White sugar",
+        "quantity": 8,
+        "unit": "g",
+        "rawLine": "White sugar 8 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Mint leaves 6 units",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Mint leaves 6 units",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Sprite",
+        "quantity": 120,
+        "unit": "ml",
+        "rawLine": "Sprite 120 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Crushed ice",
+        "quantity": 150,
+        "unit": "g",
+        "rawLine": "Crushed ice 150 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Lime wheel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Lime wheel 1 unit",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Mint sprig 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Mint sprig 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "M004",
+    "category": "MOCKTAIL",
+    "name": "Blue Hawaiian Zero",
+    "glassware": "Hurricane 400 ml",
+    "method": "Blend",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "20 ml",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "20 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Alcohol-free blue curacao syrup Yield: One serving",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Alcohol-free blue curacao syrup Yield: One serving",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Pineapple juice",
+        "quantity": 120,
+        "unit": "ml",
+        "rawLine": "Pineapple juice 120 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Cream of coconut",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Cream of coconut 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lime juice",
+        "quantity": 10,
+        "unit": "ml",
+        "rawLine": "Fresh lime juice 10 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Alcohol-free blue curacao syrup",
+        "quantity": 20,
+        "unit": "ml",
+        "rawLine": "Alcohol-free blue curacao syrup 20 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Ice 120 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Pineapple wedge",
+        "quantity": 15,
+        "unit": "g",
+        "rawLine": "Pineapple wedge 15 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Maraschino cherry 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Maraschino cherry 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "M005",
+    "category": "MOCKTAIL",
+    "name": "Safe Sex on the Beach",
+    "glassware": "Highball 350 ml",
+    "method": "Build",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Cranberry juice",
+        "quantity": 90,
+        "unit": "ml",
+        "rawLine": "Cranberry juice 90 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Orange juice",
+        "quantity": 90,
+        "unit": "ml",
+        "rawLine": "Orange juice 90 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Alcohol-free peach syrup",
+        "quantity": 20,
+        "unit": "ml",
+        "rawLine": "Alcohol-free peach syrup 20 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lime juice",
+        "quantity": 10,
+        "unit": "ml",
+        "rawLine": "Fresh lime juice 10 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Ice 120 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Orange slice 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Orange slice 1 unit",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Maraschino cherry 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Maraschino cherry 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C001",
+    "category": "COCKTAIL",
+    "name": "Mojito",
+    "glassware": "Highball 350 ml",
+    "method": "Muddle and build",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "White rum",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "White rum 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lime wedges",
+        "quantity": 30,
+        "unit": "g",
+        "rawLine": "Fresh lime wedges 30 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Brown sugar",
+        "quantity": 8,
+        "unit": "g",
+        "rawLine": "Brown sugar 8 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Mint leaves 6 units",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Mint leaves 6 units",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Club soda",
+        "quantity": 90,
+        "unit": "ml",
+        "rawLine": "Club soda 90 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Crushed ice",
+        "quantity": 150,
+        "unit": "g",
+        "rawLine": "Crushed ice 150 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Lime wheel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Lime wheel 1 unit",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Mint sprig 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Mint sprig 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C002",
+    "category": "COCKTAIL",
+    "name": "Vampire's Kiss",
+    "glassware": "Highball 300 ml",
+    "method": "Shake and top",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Vodka",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Vodka 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Triple sec",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Triple sec 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Dragon fruit puree",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Dragon fruit puree 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Cranberry syrup",
+        "quantity": 10,
+        "unit": "ml",
+        "rawLine": "Cranberry syrup 10 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Strawberry syrup",
+        "quantity": 10,
+        "unit": "ml",
+        "rawLine": "Strawberry syrup 10 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lime juice",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Fresh lime juice 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Soda water",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Soda water 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Food-grade edible pink glitter",
+        "quantity": 0.1,
+        "unit": "g",
+        "rawLine": "Food-grade edible pink glitter 0.1 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice (total)",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Ice (total) 120 g",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C003",
+    "category": "COCKTAIL",
+    "name": "Pink Lady",
+    "glassware": "Glassware: Coupe 180 ml Yield: One serving",
+    "method": "",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Glassware: Coupe 180 ml | Method: Dry shake and wet shake",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Glassware: Coupe 180 ml | Method: Dry shake and wet shake",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Gin",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "Gin 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Yield: One serving",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Yield: One serving",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lemon juice",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Fresh lemon juice 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Grenadine",
+        "quantity": 22.5,
+        "unit": "ml",
+        "rawLine": "Grenadine 22.5 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Pasteurised egg white",
+        "quantity": 20,
+        "unit": "ml",
+        "rawLine": "Pasteurised egg white 20 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Shaking ice",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Shaking ice 120 g",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C004",
+    "category": "COCKTAIL",
+    "name": "Sex on the Beach",
+    "glassware": "Highball 350 ml",
+    "method": "Build",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Vodka",
+        "quantity": 45,
+        "unit": "ml",
+        "rawLine": "Vodka 45 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Peach schnapps",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Peach schnapps 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Orange juice",
+        "quantity": 90,
+        "unit": "ml",
+        "rawLine": "Orange juice 90 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Cranberry juice",
+        "quantity": 45,
+        "unit": "ml",
+        "rawLine": "Cranberry juice 45 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Grenadine",
+        "quantity": 5,
+        "unit": "ml",
+        "rawLine": "Grenadine 5 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Ice 120 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Orange slice 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Orange slice 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C005",
+    "category": "COCKTAIL",
+    "name": "Pina Colada",
+    "glassware": "Hurricane 400 ml",
+    "method": "Blend",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "White rum",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "White rum 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Pineapple chunks",
+        "quantity": 100,
+        "unit": "g",
+        "rawLine": "Pineapple chunks 100 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Pineapple juice",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "Pineapple juice 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Cream of coconut",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Cream of coconut 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Ice 120 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Pineapple wedge",
+        "quantity": 15,
+        "unit": "g",
+        "rawLine": "Pineapple wedge 15 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Maraschino cherry 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Maraschino cherry 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C006",
+    "category": "COCKTAIL",
+    "name": "Long Island Iced Tea",
+    "glassware": "Highball 350 ml",
+    "method": "Build",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Vodka",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Vodka 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "White rum",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "White rum 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Gin",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Gin 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Tequila",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Tequila 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Triple sec",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Triple sec 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lemon juice",
+        "quantity": 25,
+        "unit": "ml",
+        "rawLine": "Fresh lemon juice 25 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Simple syrup",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Simple syrup 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Cola",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "Cola 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 150,
+        "unit": "g",
+        "rawLine": "Ice 150 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Lemon wheel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Lemon wheel 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C007",
+    "category": "COCKTAIL",
+    "name": "Vodka Martini",
+    "glassware": "Martini 150 ml",
+    "method": "Stir and strain",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Vodka",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "Vodka 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Dry vermouth",
+        "quantity": 10,
+        "unit": "ml",
+        "rawLine": "Dry vermouth 10 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Stirring ice",
+        "quantity": 150,
+        "unit": "g",
+        "rawLine": "Stirring ice 150 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Green olive 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Green olive 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C008",
+    "category": "COCKTAIL",
+    "name": "Daiquiri",
+    "glassware": "Coupe 180 ml",
+    "method": "Shake and strain",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "White rum",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "White rum 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lime juice",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Fresh lime juice 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Simple syrup",
+        "quantity": 22.5,
+        "unit": "ml",
+        "rawLine": "Simple syrup 22.5 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Shaking ice",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Shaking ice 120 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Lime wheel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Lime wheel 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C009",
+    "category": "COCKTAIL",
+    "name": "White Russian",
+    "glassware": "Rocks 250 ml",
+    "method": "Build",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Vodka",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "Vodka 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Coffee liqueur",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Coffee liqueur 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Heavy cream",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Heavy cream 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 100,
+        "unit": "g",
+        "rawLine": "Ice 100 g",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C010",
+    "category": "COCKTAIL",
+    "name": "Moscow Mule",
+    "glassware": "Glassware: Lined copper mug or highball 350 ml Yield: One serving",
+    "method": "",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Glassware: Lined copper mug or highball 350 ml | Method: Build",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Glassware: Lined copper mug or highball 350 ml | Method: Build",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Vodka",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "Vodka 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Yield: One serving",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Yield: One serving",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lime juice",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Fresh lime juice 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ginger beer (non-alcoholic)",
+        "quantity": 90,
+        "unit": "ml",
+        "rawLine": "Ginger beer (non-alcoholic) 90 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 150,
+        "unit": "g",
+        "rawLine": "Ice 150 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Lime wheel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Lime wheel 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C011",
+    "category": "COCKTAIL",
+    "name": "Sidecar",
+    "glassware": "Coupe 150 ml",
+    "method": "Shake and strain",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Cognac",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Cognac 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Orange liqueur",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Orange liqueur 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lemon juice",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Fresh lemon juice 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Shaking ice",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Shaking ice 120 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Lemon peel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Lemon peel 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C012",
+    "category": "COCKTAIL",
+    "name": "Bellini",
+    "glassware": "Flute 180 ml",
+    "method": "Build",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Prosecco",
+        "quantity": 90,
+        "unit": "ml",
+        "rawLine": "Prosecco 90 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Peach puree",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "Peach puree 60 ml",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C013",
+    "category": "COCKTAIL",
+    "name": "Whiskey Sour",
+    "glassware": "Glassware: Rocks 250 ml Yield: One serving",
+    "method": "",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Glassware: Rocks 250 ml | Method: Dry shake and wet shake",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Glassware: Rocks 250 ml | Method: Dry shake and wet shake",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Bourbon whiskey",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "Bourbon whiskey 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Yield: One serving",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Yield: One serving",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lemon juice",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Fresh lemon juice 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Simple syrup",
+        "quantity": 22.5,
+        "unit": "ml",
+        "rawLine": "Simple syrup 22.5 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Pasteurised egg white",
+        "quantity": 20,
+        "unit": "ml",
+        "rawLine": "Pasteurised egg white 20 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Shaking ice",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Shaking ice 120 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Serving ice",
+        "quantity": 80,
+        "unit": "g",
+        "rawLine": "Serving ice 80 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Lemon wheel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Lemon wheel 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C014",
+    "category": "COCKTAIL",
+    "name": "Jagerbomb",
+    "glassware": "Glassware: Shot glass and tumbler Yield: One serving",
+    "method": "",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Glassware: Shot glass and tumbler | Method: Measure and serve",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Glassware: Shot glass and tumbler | Method: Measure and serve",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Jagermeister",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Jagermeister 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Yield: One serving",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Yield: One serving",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Red Bull",
+        "quantity": 120,
+        "unit": "ml",
+        "rawLine": "Red Bull 120 ml",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C015",
+    "category": "COCKTAIL",
+    "name": "Blue Lagoon",
+    "glassware": "Highball 350 ml",
+    "method": "Build",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Vodka",
+        "quantity": 45,
+        "unit": "ml",
+        "rawLine": "Vodka 45 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Blue curacao liqueur",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Blue curacao liqueur 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lemon juice",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Fresh lemon juice 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Lemonade",
+        "quantity": 90,
+        "unit": "ml",
+        "rawLine": "Lemonade 90 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Ice 120 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Lemon wheel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Lemon wheel 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C016",
+    "category": "COCKTAIL",
+    "name": "Screaming Orgasm",
+    "glassware": "Rocks 250 ml",
+    "method": "Shake and strain",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Vodka",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Vodka 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Amaretto",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Amaretto 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Kahlua",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Kahlua 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Baileys Irish Cream",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Baileys Irish Cream 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Shaking ice",
+        "quantity": 100,
+        "unit": "g",
+        "rawLine": "Shaking ice 100 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Serving ice",
+        "quantity": 80,
+        "unit": "g",
+        "rawLine": "Serving ice 80 g",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C017",
+    "category": "COCKTAIL",
+    "name": "Margarita",
+    "glassware": "Glassware: Margarita or coupe 200 ml Yield: One serving",
+    "method": "",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Glassware: Margarita or coupe 200 ml | Method: Shake and strain",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Glassware: Margarita or coupe 200 ml | Method: Shake and strain",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Tequila",
+        "quantity": 60,
+        "unit": "ml",
+        "rawLine": "Tequila 60 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Yield: One serving",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Yield: One serving",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Triple sec",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Triple sec 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lime juice",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Fresh lime juice 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Salt",
+        "quantity": 3,
+        "unit": "g",
+        "rawLine": "Salt 3 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Shaking ice",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Shaking ice 120 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Lime wheel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Lime wheel 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C018",
+    "category": "COCKTAIL",
+    "name": "Godfather",
+    "glassware": "Rocks 250 ml",
+    "method": "Build and stir",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Scotch whisky",
+        "quantity": 45,
+        "unit": "ml",
+        "rawLine": "Scotch whisky 45 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Amaretto",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Amaretto 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 100,
+        "unit": "g",
+        "rawLine": "Ice 100 g",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C019",
+    "category": "COCKTAIL",
+    "name": "Negroni",
+    "glassware": "Rocks 250 ml",
+    "method": "Build and stir",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Gin",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Gin 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Sweet vermouth",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Sweet vermouth 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Campari",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Campari 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Ice",
+        "quantity": 100,
+        "unit": "g",
+        "rawLine": "Ice 100 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Orange peel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Orange peel 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C020",
+    "category": "COCKTAIL",
+    "name": "Mai Tai",
+    "glassware": "Glassware: Double rocks 350 ml Yield: One serving",
+    "method": "",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Glassware: Double rocks 350 ml | Method: Shake and float",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Glassware: Double rocks 350 ml | Method: Shake and float",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "White rum",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "White rum 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Yield: One serving",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Yield: One serving",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Dark rum",
+        "quantity": 30,
+        "unit": "ml",
+        "rawLine": "Dark rum 30 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Orange curacao liqueur",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Orange curacao liqueur 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Orgeat syrup",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Orgeat syrup 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lime juice",
+        "quantity": 22.5,
+        "unit": "ml",
+        "rawLine": "Fresh lime juice 22.5 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Crushed ice (total)",
+        "quantity": 150,
+        "unit": "g",
+        "rawLine": "Crushed ice (total) 150 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Mint sprig 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Mint sprig 1 unit",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Lime wheel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Lime wheel 1 unit",
+        "isGarnish": false
+      }
+    ]
+  },
+  {
+    "code": "C021",
+    "category": "COCKTAIL",
+    "name": "Cosmopolitan",
+    "glassware": "Martini 180 ml",
+    "method": "Shake and strain",
+    "yield": "One serving",
+    "status": "PENDING_APPROVAL",
+    "ingredients": [
+      {
+        "ingredient": "Vodka",
+        "quantity": 45,
+        "unit": "ml",
+        "rawLine": "Vodka 45 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Triple sec",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Triple sec 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Fresh lime juice",
+        "quantity": 15,
+        "unit": "ml",
+        "rawLine": "Fresh lime juice 15 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Cranberry juice",
+        "quantity": 45,
+        "unit": "ml",
+        "rawLine": "Cranberry juice 45 ml",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Shaking ice",
+        "quantity": 120,
+        "unit": "g",
+        "rawLine": "Shaking ice 120 g",
+        "isGarnish": false
+      },
+      {
+        "ingredient": "Orange peel 1 unit",
+        "quantity": null,
+        "unit": null,
+        "rawLine": "Orange peel 1 unit",
+        "isGarnish": false
+      }
+    ]
+  }
+]
