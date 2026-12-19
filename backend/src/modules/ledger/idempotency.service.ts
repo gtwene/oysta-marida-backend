@@ -26,13 +26,14 @@ export async function executeIdempotent<T extends Prisma.InputJsonValue>(
     endpoint: string;
     payload: unknown;
     db?: PrismaClient;
+    timeoutMs?: number;
   },
   fn: (tx: Prisma.TransactionClient) => Promise<{ statusCode: number; body: T }>,
 ): Promise<{ statusCode: number; body: T; replayed: boolean }> {
   const db = opts.db ?? prisma;
   const payloadHash = hashPayload(opts.payload);
 
-  return db.$transaction(async (tx) => {
+  const run = async (tx: Prisma.TransactionClient) => {
     const existing = await tx.idempotencyRecord.findUnique({
       where: { requestId: opts.requestId },
     });
@@ -68,7 +69,11 @@ export async function executeIdempotent<T extends Prisma.InputJsonValue>(
     });
 
     return { ...result, replayed: false };
-  });
+  };
+
+  return opts.timeoutMs
+    ? db.$transaction(run, { timeout: opts.timeoutMs, maxWait: 20_000 })
+    : db.$transaction(run);
 }
 
 export async function lookupRequestStatus(requestId: string, db: PrismaClient = prisma) {

@@ -5,6 +5,7 @@ import { AppError } from "../../lib/errors.js";
 import { authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
 import {
   adjustItemBalanceAndCost,
+  clearAllBookQuantities,
   createRequisition,
   fulfillRequisition,
   getBalances,
@@ -237,6 +238,38 @@ inventoryRouter.post(
         .parse(req.body);
 
       const result = await adjustItemBalanceAndCost(body, auth);
+      if (result.replayed) {
+        res.setHeader("X-Idempotency-Replay", "true");
+      }
+      res.status(result.statusCode).json(result.body);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+inventoryRouter.post(
+  "/clear-book-qty",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const auth = req.auth!;
+      const allowedRoles = new Set(["ADMIN", "CEO", "COO", "FINANCE"]);
+      const canBulkClear =
+        auth.permissions.includes("*") || auth.roles.some((r) => allowedRoles.has(r));
+      if (!canBulkClear) {
+        throw new AppError(403, ErrorCode.FORBIDDEN, "Only Admin, CEO, COO, or Finance can clear all Book Quantities");
+      }
+
+      const body = z
+        .object({
+          requestId: z.string().min(8),
+          locationId: z.string().uuid().nullable().optional(),
+          reason: z.string().min(2).max(240),
+        })
+        .parse(req.body);
+
+      const result = await clearAllBookQuantities(body, auth);
       if (result.replayed) {
         res.setHeader("X-Idempotency-Replay", "true");
       }

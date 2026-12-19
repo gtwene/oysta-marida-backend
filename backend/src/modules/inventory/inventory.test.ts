@@ -1,7 +1,7 @@
 import { Decimal } from "@oysta/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "../auth/auth.service.js";
-import { adjustItemBalanceAndCost, postStockBreakdown, postTransfer } from "./inventory.service.js";
+import { adjustItemBalanceAndCost, clearAllBookQuantities, postStockBreakdown, postTransfer } from "./inventory.service.js";
 
 const adminAuth: AuthContext = {
   userId: "00000000-0000-4000-8000-000000000099",
@@ -316,5 +316,63 @@ describe("Slices 4 & 5: Atomic Transfers (T03)", () => {
         adminAuth,
       ),
     ).rejects.toThrow("Book Qty cannot be negative");
+  });
+
+  it("clears all non-zero book quantities via immutable COUNT_ADJUSTMENT events while preserving avgUnitCost", async () => {
+    const createManyLedger = vi.fn().mockResolvedValue({ count: 2 });
+    const updateManyBalance = vi.fn().mockResolvedValue({ count: 2 });
+    const createAudit = vi.fn().mockResolvedValue({ id: "aud-clear" });
+
+    const mockTx = {
+      idempotencyRecord: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      stockBalance: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "bal-1", itemId: "item-1", locationId: "loc-central", bookQty: "100.000000", usableQty: "100.000000", avgUnitCost: "5.00000000" },
+          { id: "bal-2", itemId: "item-2", locationId: "loc-tayiba", bookQty: "20.000000", usableQty: "20.000000", avgUnitCost: "12.50000000" },
+        ]),
+        updateMany: updateManyBalance,
+      },
+      ledgerEvent: { createMany: createManyLedger },
+      auditEvent: { create: createAudit },
+    };
+
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof clearAllBookQuantities>[2];
+
+    const res = await clearAllBookQuantities(
+      {
+        requestId: "0194-bulk-clear-01",
+        reason: "Resetting book quantities before cutover count",
+      },
+      adminAuth,
+      mockDb,
+    );
+
+    expect(res.statusCode).toBe(200);
+    const body = res.body as { clearedCount: number; totalValueClearedGhs: string };
+    expect(body.clearedCount).toBe(2);
+    expect(body.totalValueClearedGhs).toBe("750.00");
+
+    expect(createManyLedger).toHaveBeenCalledTimes(1);
+    const ledgerRows = createManyLedger.mock.calls[0]![0].data as Array<{
+      eventType: string;
+      baseQtyDelta: string;
+      refType: string;
+    }>;
+    expect(ledgerRows).toHaveLength(2);
+    expect(ledgerRows[0]!.eventType).toBe("COUNT_ADJUSTMENT");
+    expect(ledgerRows[0]!.baseQtyDelta).toBe("-100.000000");
+    expect(ledgerRows[1]!.baseQtyDelta).toBe("-20.000000");
+    expect(ledgerRows[0]!.refType).toBe("BulkBookQtyReset");
+
+    expect(updateManyBalance).toHaveBeenCalledTimes(1);
+    const updateArg = updateManyBalance.mock.calls[0]![0];
+    expect(updateArg.data.bookQty).toBe("0");
+    expect(updateArg.data.usableQty).toBe("0");
+    expect(updateArg.data.avgUnitCost).toBeUndefined(); // avgUnitCost preserved!
+
+    expect(createAudit).toHaveBeenCalledTimes(1);
+    expect(createAudit.mock.calls[0]![0].data.action).toBe("BULK_CLEAR_BOOK_QTY");
   });
 });

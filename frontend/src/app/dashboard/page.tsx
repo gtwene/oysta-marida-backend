@@ -80,7 +80,13 @@ export default function DashboardPage() {
   const [pageSize, setPageSize] = useState(25);
   const [canManageItems, setCanManageItems] = useState(false);
   const [canEditBalance, setCanEditBalance] = useState(false);
+  const [canBulkClearQty, setCanBulkClearQty] = useState(false);
   const [canEditRecipes, setCanEditRecipes] = useState(false);
+  const [showBulkClearModal, setShowBulkClearModal] = useState(false);
+  const [bulkClearLocationId, setBulkClearLocationId] = useState("ALL");
+  const [bulkClearReason, setBulkClearReason] = useState("Resetting book quantities before entering verified stock figures");
+  const [bulkClearConfirmed, setBulkClearConfirmed] = useState(false);
+  const [clearingBulkQty, setClearingBulkQty] = useState(false);
   const [marginOutletFilter, setMarginOutletFilter] = useState("ALL");
   const [marginCategoryFilter, setMarginCategoryFilter] = useState("ALL");
   const [marginGroupFilter, setMarginGroupFilter] = useState<"ALL" | "COCKTAILS" | "DRINKS" | "KITCHEN">("ALL");
@@ -270,8 +276,62 @@ export default function DashboardPage() {
         Boolean(u?.permissions.includes("recipes:write")) ||
         Boolean(u?.permissions.includes("masters:write")),
     );
+    const bulkClearRoles = new Set(["ADMIN", "CEO", "COO", "FINANCE"]);
+    setCanBulkClearQty(
+      Boolean(u?.roles.some((r) => bulkClearRoles.has(r))) ||
+        Boolean(u?.permissions.includes("*")),
+    );
     void loadExecutiveDetail();
   }, [loadExecutiveDetail]);
+
+  async function handleBulkClearBookQty(e: FormEvent) {
+    e.preventDefault();
+    if (!bulkClearConfirmed) return;
+    const token = getStoredToken();
+    if (!token) return;
+    setClearingBulkQty(true);
+    setToast(null);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/inventory/clear-book-qty`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          requestId: crypto.randomUUID(),
+          locationId: bulkClearLocationId === "ALL" ? null : bulkClearLocationId,
+          reason: bulkClearReason.trim() || "Resetting book quantities before entering verified stock figures",
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        clearedCount?: number;
+        totalValueClearedGhs?: string;
+        error?: { message?: string };
+      } | null;
+      if (!res.ok) {
+        throw new Error(body?.error?.message ?? `Failed to clear book quantities (${res.status})`);
+      }
+      const cleared = body?.clearedCount ?? 0;
+      setShowBulkClearModal(false);
+      setBulkClearConfirmed(false);
+      setToast({
+        kind: "success",
+        text:
+          cleared > 0
+            ? `Cleared Book Qty to 0 for ${fmtInt(cleared)} balance line(s) (GHS ${fmtMoney(body?.totalValueClearedGhs ?? "0")}). Unit costs and recipes remain intact.`
+            : "All Book Quantities in the selected scope were already 0.",
+      });
+      await loadExecutiveDetail();
+    } catch (err) {
+      setToast({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not clear Book Quantities.",
+      });
+    } finally {
+      setClearingBulkQty(false);
+    }
+  }
 
   async function handleDeactivateItem(itemId: string, code: string) {
     const token = getStoredToken();
@@ -304,6 +364,16 @@ export default function DashboardPage() {
     a.click();
     URL.revokeObjectURL(url);
   }
+
+  const inventoryLocations = Array.from(
+    new Map(
+      (exec?.inventoryRows ?? [])
+        .filter((r) => Boolean(r.locationId))
+        .map((r) => [r.locationId!, r.locationCode]),
+    ).entries(),
+  )
+    .map(([id, code]) => ({ id, code }))
+    .sort((a, b) => a.code.localeCompare(b.code));
 
   const q = search.trim().toLowerCase();
   const filteredInventory = (exec?.inventoryRows ?? []).filter((r) => {
@@ -774,6 +844,30 @@ export default function DashboardPage() {
                     }
                   />
                 </div>
+                {tab === "inventory" && canBulkClearQty && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkClearLocationId("ALL");
+                      setBulkClearReason("Resetting book quantities before entering verified stock figures");
+                      setBulkClearConfirmed(false);
+                      setShowBulkClearModal(true);
+                    }}
+                    style={{
+                      padding: "0.48rem 0.9rem",
+                      borderRadius: "0.5rem",
+                      border: "1px solid #FCA5A5",
+                      backgroundColor: "#FEF2F2",
+                      color: "#991B1B",
+                      fontSize: "0.82rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    Clear All Book Qty
+                  </button>
+                )}
                 {tab === "margins" && (
                   <>
                     <div style={{ minWidth: "145px" }}>
@@ -1377,6 +1471,110 @@ export default function DashboardPage() {
             await loadExecutiveDetail();
           }}
         />
+
+        <Modal
+          open={showBulkClearModal}
+          onClose={() => setShowBulkClearModal(false)}
+          disableClose={clearingBulkQty}
+          maxWidth="480px"
+          ariaLabel="Clear all book quantities"
+        >
+          <div style={{ padding: "1.35rem", display: "grid", gap: "0.95rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.75rem" }}>
+              <div>
+                <h2 style={{ margin: 0, color: "#991B1B", fontSize: "1.18rem", fontWeight: 800 }}>
+                  Clear All Book Qty to 0
+                </h2>
+                <p style={{ margin: "0.2rem 0 0", fontSize: "0.82rem", color: oystaTheme.colors.status.neutral }}>
+                  Posts immutable <strong>COUNT_ADJUSTMENT</strong> ledger events to reset quantities to 0. <strong>Unit Costs and recipes stay intact.</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBulkClearModal(false)}
+                disabled={clearingBulkQty}
+                style={{ border: "1px solid #CBD5E1", backgroundColor: "#F8FAFC", borderRadius: "0.4rem", padding: "0.3rem 0.65rem", fontWeight: 700, cursor: "pointer" }}
+              >
+                Close
+              </button>
+            </div>
+
+            <form onSubmit={handleBulkClearBookQty} style={{ display: "grid", gap: "0.85rem", padding: 0 }}>
+              <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.84rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
+                <span>Location Scope</span>
+                <SearchableSelect
+                  value={bulkClearLocationId}
+                  onChange={setBulkClearLocationId}
+                  placeholder="All Locations"
+                  searchPlaceholder="Search location..."
+                  options={[
+                    { value: "ALL", label: "All Locations" },
+                    ...inventoryLocations.map((loc) => ({ value: loc.id, label: loc.code })),
+                  ]}
+                />
+              </label>
+
+              <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.84rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
+                <span>Reason (recorded in audit log)</span>
+                <input
+                  value={bulkClearReason}
+                  onChange={(e) => setBulkClearReason(e.target.value)}
+                  required
+                  style={{ padding: "0.55rem 0.7rem" }}
+                />
+              </label>
+
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "0.55rem",
+                  backgroundColor: "#FEF2F2",
+                  border: "1px solid #FCA5A5",
+                  borderRadius: "0.5rem",
+                  padding: "0.65rem 0.75rem",
+                  fontSize: "0.82rem",
+                  color: "#7F1D1D",
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={bulkClearConfirmed}
+                  onChange={(e) => setBulkClearConfirmed(e.target.checked)}
+                  style={{ marginTop: "0.1rem" }}
+                />
+                <span>I confirm I want to reset Book Qty to 0 for the selected scope.</span>
+              </label>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.55rem" }}>
+                <button
+                  type="button"
+                  onClick={() => setShowBulkClearModal(false)}
+                  disabled={clearingBulkQty}
+                  style={{ padding: "0.5rem 0.9rem", borderRadius: "0.45rem", border: "1px solid #CBD5E1", backgroundColor: "#FFFFFF", fontWeight: 700, cursor: "pointer" }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!bulkClearConfirmed || clearingBulkQty}
+                  style={{
+                    padding: "0.55rem 1.15rem",
+                    borderRadius: "0.45rem",
+                    border: "none",
+                    backgroundColor: !bulkClearConfirmed ? "#FCA5A5" : "#DC2626",
+                    color: "#FFFFFF",
+                    fontWeight: 700,
+                    cursor: !bulkClearConfirmed ? "not-allowed" : clearingBulkQty ? "wait" : "pointer",
+                  }}
+                >
+                  {clearingBulkQty ? "Clearing..." : "Clear Book Qty to 0"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </Modal>
       </main>
     </AuthGuard>
   );

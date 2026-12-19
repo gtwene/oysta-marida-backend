@@ -4,6 +4,7 @@ import {
   Decimal,
   ErrorCode,
   getCategoryGroup,
+  roundCurrency,
   STANDARD_STORE_CATEGORIES,
 } from "@oysta/shared";
 import type { PrismaClient, TransferType } from "@prisma/client";
@@ -1257,6 +1258,149 @@ export async function adjustItemBalanceAndCost(
           previousAvgUnitCost,
           newAvgUnitCost,
           costCleared: shouldClearCost,
+        },
+      };
+    },
+  );
+}
+
+export interface ClearAllBookQtyInput {
+  requestId: string;
+  locationId?: string | null;
+  reason: string;
+}
+
+export async function clearAllBookQuantities(
+  input: ClearAllBookQtyInput,
+  auth: AuthContext,
+  db: PrismaClient = prisma,
+) {
+  if (input.locationId) {
+    assertLocationScope(auth, input.locationId);
+  }
+
+  return executeIdempotent(
+    {
+      requestId: input.requestId,
+      endpoint: "/api/v1/inventory/clear-book-qty",
+      payload: input,
+      db,
+      timeoutMs: 60_000,
+    },
+    async (tx) => {
+      const locationFilter = input.locationId
+        ? { locationId: input.locationId }
+        : auth.hasGlobalScope
+          ? {}
+          : { locationId: { in: auth.locationIds } };
+
+      const balances = await tx.stockBalance.findMany({
+        where: {
+          ...locationFilter,
+          bookQty: { not: 0 },
+          item: { isActive: true },
+          location: { isActive: true },
+        },
+        orderBy: [{ itemId: "asc" }, { locationId: "asc" }],
+      });
+
+      const resetBatchId = crypto.randomUUID();
+      if (balances.length === 0) {
+        return {
+          statusCode: 200,
+          body: {
+            resetBatchId,
+            clearedCount: 0,
+            locationId: input.locationId ?? null,
+            totalValueClearedGhs: "0.00",
+          },
+        };
+      }
+
+      // Lock matched balance rows in deterministic order to avoid deadlocks
+      if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === "function") {
+        for (const bal of balances) {
+          await tx.$queryRaw`
+            SELECT id FROM "StockBalance"
+            WHERE "itemId" = ${bal.itemId}::uuid AND "locationId" = ${bal.locationId}::uuid
+            FOR UPDATE
+          `;
+        }
+      }
+
+      const todayIso = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Africa/Accra",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+      const businessDate = new Date(`${todayIso}T00:00:00.000Z`);
+      const now = new Date();
+
+      let totalValueCleared = new Decimal(0);
+      const ledgerEvents = balances.map((bal) => {
+        const book = new Decimal(bal.bookQty.toString());
+        const delta = book.negated();
+        const avgCost = new Decimal(bal.avgUnitCost.toString());
+        const lineValue = roundCurrency(book.mul(avgCost));
+        totalValueCleared = totalValueCleared.plus(lineValue);
+
+        return {
+          id: crypto.randomUUID(),
+          requestId: input.requestId,
+          businessDate,
+          postedAt: now,
+          eventType: "COUNT_ADJUSTMENT" as const,
+          itemId: bal.itemId,
+          locationId: bal.locationId,
+          baseQtyDelta: delta.toFixed(6),
+          unitCost: avgCost.toFixed(8),
+          totalCost: roundCurrency(delta.mul(avgCost)).toFixed(4),
+          refType: "BulkBookQtyReset",
+          refId: resetBatchId,
+          reason: input.reason,
+          postedById: auth.userId,
+          createdById: auth.userId,
+        };
+      });
+
+      await tx.ledgerEvent.createMany({ data: ledgerEvents });
+
+      await tx.stockBalance.updateMany({
+        where: { id: { in: balances.map((b) => b.id) } },
+        data: {
+          bookQty: "0",
+          usableQty: "0",
+          lastEventAt: now,
+        },
+      });
+
+      const totalValueClearedGhs = roundCurrency(totalValueCleared).toFixed(2);
+
+      await recordAuditEvent(
+        {
+          actorId: auth.userId,
+          action: "BULK_CLEAR_BOOK_QTY",
+          entityType: "StockBalance",
+          entityId: resetBatchId,
+          afterJson: {
+            clearedCount: balances.length,
+            locationId: input.locationId ?? null,
+            totalValueClearedGhs,
+          },
+          reason: input.reason,
+          requestId: input.requestId,
+        },
+        tx,
+      );
+
+      return {
+        statusCode: 200,
+        body: {
+          resetBatchId,
+          clearedCount: balances.length,
+          locationId: input.locationId ?? null,
+          totalValueClearedGhs,
         },
       };
     },
