@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../components/AuthGuard";
+import { Modal } from "../../components/Modal";
 import { PageLoader } from "../../components/PageLoader";
 import { Pagination } from "../../components/Pagination";
 import { SearchableSelect } from "../../components/SearchableSelect";
@@ -846,33 +847,23 @@ export default function DashboardPage() {
           </>
         )}
 
-        {editingRow && (
-          <div
-            className="oysta-modal-backdrop"
-            onClick={() => !savingAdjust && setEditingRow(null)}
-            style={{
-              position: "fixed",
-              inset: 0,
-              backgroundColor: "rgba(15, 23, 42, 0.55)",
-              zIndex: 80,
-              display: "grid",
-              placeItems: "center",
-              padding: "1rem",
-            }}
-          >
+        <Modal
+          open={!!editingRow}
+          onClose={() => setEditingRow(null)}
+          disableClose={savingAdjust}
+          maxWidth="520px"
+          ariaLabel="Edit or clear quantity and cost"
+        >
+          {editingRow && (
             <form
-              className="oysta-modal-card"
               onSubmit={handleSaveAdjustment}
-              onClick={(e) => e.stopPropagation()}
               style={{
-                backgroundColor: "#FFFFFF",
-                borderRadius: "0.85rem",
-                maxWidth: "520px",
-                width: "100%",
                 padding: "1.35rem",
                 display: "grid",
                 gap: "0.95rem",
-                boxShadow: "0 20px 50px rgba(15, 23, 42, 0.25)",
+                border: "none",
+                boxShadow: "none",
+                animation: "none",
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.75rem" }}>
@@ -918,7 +909,9 @@ export default function DashboardPage() {
                 />
                 {!editingRow.locationId && (
                   <span style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>
-                    No location balance yet (already 0).
+                    {editingRow.locationCode === "NONE"
+                      ? "No location balance yet (already 0)."
+                      : "Refresh page to enable location balance edit."}
                   </span>
                 )}
               </div>
@@ -1004,8 +997,8 @@ export default function DashboardPage() {
                 </button>
               </div>
             </form>
-          </div>
-        )}
+          )}
+        </Modal>
       </main>
     </AuthGuard>
   );

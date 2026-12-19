@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { oystaTheme } from "@oysta/ui";
+import { Modal } from "../../../components/Modal";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
@@ -761,34 +762,14 @@ export default function CashierAvailabilityPage() {
       )}
 
       {/* Ingredient Proof Modal */}
-      {selectedDish && (
-        <div
-          className="oysta-modal-backdrop"
-          onClick={() => setSelectedDish(null)}
-          style={{
-            position: "fixed",
-            inset: 0,
-            backgroundColor: "rgba(15, 23, 42, 0.55)",
-            zIndex: 80,
-            display: "grid",
-            placeItems: "center",
-            padding: "1rem",
-          }}
-        >
-          <div
-            className="oysta-modal-card"
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: "100%",
-              maxWidth: "780px",
-              maxHeight: "90vh",
-              overflowY: "auto",
-              backgroundColor: "#FFFFFF",
-              borderRadius: "0.85rem",
-              boxShadow: "0 20px 50px rgba(15, 23, 42, 0.25)",
-              display: "grid",
-            }}
-          >
+      <Modal
+        open={!!selectedDish}
+        onClose={() => setSelectedDish(null)}
+        maxWidth="780px"
+        ariaLabel="Ingredient proof"
+      >
+        {selectedDish && (
+          <div style={{ display: "grid" }}>
             <div style={{ padding: "1.1rem 1.25rem", borderBottom: "1px solid #E2E8F0", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem" }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: "1.2rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
@@ -926,8 +907,8 @@ export default function CashierAvailabilityPage() {
                 )}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

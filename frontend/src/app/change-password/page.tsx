@@ -84,7 +84,7 @@ export default function ChangePasswordPage() {
   }
 
   return (
-    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", backgroundColor: "#F1F5F9", padding: "1rem" }}>
+    <main style={{ minHeight: "100dvh", display: "grid", placeItems: "center", backgroundColor: "#F1F5F9", padding: "1rem" }}>
       <form
         onSubmit={handleSubmit}
         style={{

@@ -38,13 +38,32 @@ export default function TabletPinSwitchPage() {
   }
 
   return (
-    <form onSubmit={handleSubmit} style={{ backgroundColor: "#fff", padding: "1.5rem", borderRadius: "0.75rem", maxWidth: "420px", margin: "1rem auto", display: "grid", gap: "0.9rem" }}>
-      <h2 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 700 }}>
-        Tablet User PIN Switch
-      </h2>
-      <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.85rem" }}>
-        Every entry is attributed to your personal account on this shared tablet.
-      </p>
+    <form
+      onSubmit={handleSubmit}
+      style={{
+        width: "100%",
+        maxWidth: "420px",
+        margin: 0,
+        backgroundColor: "#fff",
+        padding: "1.75rem",
+        borderRadius: "0.85rem",
+        display: "grid",
+        gap: "0.9rem",
+      }}
+    >
+      <div style={{ textAlign: "center" }}>
+        <img
+          src="/oysta-logo.png"
+          alt="OYSTA-Marida"
+          style={{ height: "48px", width: "auto", margin: "0 auto 0.75rem", objectFit: "contain", display: "block" }}
+        />
+        <h2 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 700, margin: 0 }}>
+          Tablet User PIN Switch
+        </h2>
+        <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.85rem", margin: "0.25rem 0 0" }}>
+          Every entry is attributed to your personal account on this shared tablet.
+        </p>
+      </div>
       <input placeholder="Device Code" value={deviceCode} onChange={(e) => setDeviceCode(e.target.value)} required style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }} />
       <input placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} required style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }} />
       <input type="password" inputMode="numeric" placeholder="Personal PIN" value={pin} onChange={(e) => setPin(e.target.value)} required style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }} />

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { oystaTheme } from "@oysta/ui";
 import { clearAuthSession, getApiUrl, getStoredToken, type ClientAuthUser } from "../lib/auth-client";
 
@@ -81,8 +82,10 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    setMounted(true);
     try {
       setSidebarHidden(window.localStorage.getItem("oysta_sidebar_hidden") === "true");
     } catch {
@@ -343,15 +346,20 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
         {sidebarContent}
       </aside>
 
-      {mobileOpen && (
+      {mounted && mobileOpen && createPortal(
         <div
           className="oysta-modal-backdrop"
           onClick={() => setMobileOpen(false)}
           style={{
             position: "fixed",
-            inset: 0,
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            width: "100vw",
+            height: "100dvh",
             backgroundColor: "rgba(15, 23, 42, 0.55)",
-            zIndex: 50,
+            zIndex: 900,
             display: "flex",
           }}
         >
@@ -392,7 +400,8 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
             </button>
             {sidebarContent}
           </aside>
-        </div>
+        </div>,
+        document.body,
       )}
 
       <div className={`oysta-app-main${sidebarHidden ? "" : " with-sidebar"}`}>

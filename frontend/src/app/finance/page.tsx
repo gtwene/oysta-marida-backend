@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../components/AuthGuard";
+import { Modal } from "../../components/Modal";
 import { PageLoader } from "../../components/PageLoader";
 import { Pagination } from "../../components/Pagination";
 import { SearchableSelect } from "../../components/SearchableSelect";
@@ -592,36 +593,14 @@ export default function FinancePage() {
           </div>
         )}
 
-        {(loadingDetail || selectedInvoice) && (
-          <div
-            className="oysta-modal-backdrop"
-            onClick={() => !loadingDetail && setSelectedInvoice(null)}
-            style={{
-              position: "fixed",
-              inset: 0,
-              backgroundColor: "rgba(15, 23, 42, 0.55)",
-              zIndex: 80,
-              display: "grid",
-              placeItems: "center",
-              padding: "1rem",
-            }}
-          >
-            <div
-              className="oysta-modal-card"
-              onClick={(e) => e.stopPropagation()}
-              style={{
-                backgroundColor: "#fff",
-                borderRadius: "0.85rem",
-                maxWidth: "780px",
-                width: "100%",
-                maxHeight: "90vh",
-                overflowY: "auto",
-                padding: "1.5rem",
-                display: "grid",
-                gap: "1rem",
-                boxShadow: "0 20px 50px rgba(15, 23, 42, 0.25)",
-              }}
-            >
+        <Modal
+          open={loadingDetail || !!selectedInvoice}
+          onClose={() => setSelectedInvoice(null)}
+          disableClose={loadingDetail}
+          maxWidth="780px"
+          ariaLabel="Invoice details"
+        >
+          <div style={{ padding: "1.5rem", display: "grid", gap: "1rem" }}>
               {loadingDetail || !selectedInvoice ? (
                 <PageLoader label="Loading invoice details..." />
               ) : (
@@ -718,9 +697,8 @@ export default function FinancePage() {
                   )}
                 </>
               )}
-            </div>
           </div>
-        )}
+        </Modal>
       </main>
     </AuthGuard>
   );

@@ -41,7 +41,7 @@ export default function TabletLayout({ children }: { children: ReactNode }) {
 
   if (pathname === "/tablet/pin") {
     return (
-      <div style={{ minHeight: "100vh", backgroundColor: "#F8FAFC", fontFamily: "system-ui, sans-serif", padding: "1.5rem" }}>
+      <div style={{ minHeight: "100dvh", display: "grid", placeItems: "center", backgroundColor: "#F8FAFC", fontFamily: "system-ui, sans-serif", padding: "1rem" }}>
         {children}
       </div>
     );

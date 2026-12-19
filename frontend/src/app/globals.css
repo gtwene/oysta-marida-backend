@@ -148,7 +148,7 @@ tbody tr:hover {
   }
   to {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: none;
   }
 }
 
@@ -168,7 +168,7 @@ tbody tr:hover {
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: none;
   }
 }
 
@@ -179,7 +179,7 @@ tbody tr:hover {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -196,6 +196,12 @@ section {
 
 .oysta-modal-card {
   animation: oysta-scale-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.oysta-modal-card form {
+  border: none;
+  box-shadow: none;
+  animation: none;
 }
 
 .oysta-dropdown-menu {

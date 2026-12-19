@@ -121,7 +121,7 @@ export function AuthGuard({
 
   if (status === "checking") {
     return (
-      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", backgroundColor: "#F1F5F9" }}>
+      <div style={{ minHeight: "100dvh", display: "grid", placeItems: "center", backgroundColor: "#F1F5F9" }}>
         <div className="oysta-spinner" aria-label="Loading" />
       </div>
     );
@@ -129,8 +129,8 @@ export function AuthGuard({
 
   if (status === "forbidden") {
     return (
-      <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", fontFamily: "system-ui, sans-serif", padding: "2rem" }}>
-        <div style={{ maxWidth: "460px", backgroundColor: "#fff", padding: "2rem", borderRadius: "0.75rem", border: "1px solid #FCA5A5" }}>
+      <main style={{ minHeight: "100dvh", display: "grid", placeItems: "center", fontFamily: "system-ui, sans-serif", padding: "2rem" }}>
+        <div style={{ width: "100%", maxWidth: "460px", backgroundColor: "#fff", padding: "2rem", borderRadius: "0.75rem", border: "1px solid #FCA5A5" }}>
           <h1 style={{ color: oystaTheme.colors.status.danger, fontSize: "1.25rem", fontWeight: 700 }}>
             403 — Access Denied
           </h1>

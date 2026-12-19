@@ -21,8 +21,10 @@ export default function HomePage() {
 
   return (
     <AuthGuard>
-      <main style={{ maxWidth: "600px", margin: "2rem auto" }}>
-        <PageLoader label="Opening your workspace..." />
+      <main style={{ minHeight: "70dvh", display: "grid", placeItems: "center", padding: "1rem" }}>
+        <div style={{ width: "100%", maxWidth: "460px" }}>
+          <PageLoader label="Opening your workspace..." />
+        </div>
       </main>
     </AuthGuard>
   );
