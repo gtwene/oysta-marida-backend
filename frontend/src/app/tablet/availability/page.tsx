@@ -6,6 +6,7 @@ import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../../lib/auth-client";
+import { fmtInt, fmtQty, fmtQtyCompact } from "../../../lib/format";
 
 type Verdict =
   | "AVAILABLE_IN_UNIT"
@@ -96,21 +97,21 @@ const VERDICT_META: Record<
     border: "#A7F3D0",
     text: "#065F46",
     shortLabel: "Available in Kitchen / Bar",
-    describe: (d) => `YES — Kitchen/Bar can make ${d.unitServings}`,
+    describe: (d) => `YES — Kitchen/Bar can make ${fmtInt(d.unitServings)}`,
   },
   IN_MAIN_STORE_READY: {
     bg: "#FFFBEB",
     border: "#FDE68A",
     text: "#92400E",
     shortLabel: "In Main Store (Ready)",
-    describe: (d) => `IN MAIN STORE (Portioned) — ${d.readyStoreServings} ready to collect`,
+    describe: (d) => `IN MAIN STORE (Portioned) — ${fmtInt(d.readyStoreServings)} ready to collect`,
   },
   IN_MAIN_STORE_BULK: {
     bg: "#FFF7ED",
     border: "#FED7AA",
     text: "#9A3412",
     shortLabel: "In Main Store (Bulk)",
-    describe: (d) => `IN MAIN STORE (Bulk) — ${d.allStoreServings} in bulk store`,
+    describe: (d) => `IN MAIN STORE (Bulk) — ${fmtInt(d.allStoreServings)} in bulk store`,
   },
   OUT_OF_STOCK: {
     bg: "#FEF2F2",
@@ -369,6 +370,7 @@ export default function CashierAvailabilityPage() {
       {/* Toast */}
       {toast && (
         <div
+          className="oysta-toast"
           style={{
             padding: "0.8rem 1rem",
             borderRadius: "0.6rem",
@@ -472,7 +474,7 @@ export default function CashierAvailabilityPage() {
                 {card.title}
               </span>
               <span style={{ fontSize: "1.75rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
-                {card.count}
+                {fmtInt(card.count)}
               </span>
               <span style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral }}>
                 {card.sub}
@@ -715,14 +717,14 @@ export default function CashierAvailabilityPage() {
                           </div>
                         </td>
                         <td style={{ padding: "0.75rem 0.9rem", color: oystaTheme.colors.navy[900] }}>{item.category}</td>
-                        <td style={{ padding: "0.75rem 0.9rem", textAlign: "right", fontWeight: 700, color: Number(item.subStore3Qty) > 0 ? "#065F46" : "#991B1B" }}>
-                          {item.subStore3Qty} {item.baseUnit}
+                        <td style={{ padding: "0.75rem 0.9rem", textAlign: "right", fontWeight: 700, whiteSpace: "nowrap", color: Number(item.subStore3Qty) > 0 ? "#065F46" : "#991B1B" }}>
+                          {fmtQty(item.subStore3Qty)} {item.baseUnit}
                         </td>
-                        <td style={{ padding: "0.75rem 0.9rem", textAlign: "right", fontWeight: 600, color: Number(item.subStore2Qty) > 0 ? "#92400E" : oystaTheme.colors.status.neutral }}>
-                          {item.subStore2Qty} {item.baseUnit}
+                        <td style={{ padding: "0.75rem 0.9rem", textAlign: "right", fontWeight: 600, whiteSpace: "nowrap", color: Number(item.subStore2Qty) > 0 ? "#92400E" : oystaTheme.colors.status.neutral }}>
+                          {fmtQty(item.subStore2Qty)} {item.baseUnit}
                         </td>
-                        <td style={{ padding: "0.75rem 0.9rem", textAlign: "right", fontWeight: 600, color: Number(item.subStore1Qty) > 0 ? "#9A3412" : oystaTheme.colors.status.neutral }}>
-                          {item.subStore1Qty} {item.baseUnit}
+                        <td style={{ padding: "0.75rem 0.9rem", textAlign: "right", fontWeight: 600, whiteSpace: "nowrap", color: Number(item.subStore1Qty) > 0 ? "#9A3412" : oystaTheme.colors.status.neutral }}>
+                          {fmtQty(item.subStore1Qty)} {item.baseUnit}
                         </td>
                         <td style={{ padding: "0.75rem 0.9rem" }}>
                           <span
@@ -761,6 +763,7 @@ export default function CashierAvailabilityPage() {
       {/* Ingredient Proof Modal */}
       {selectedDish && (
         <div
+          className="oysta-modal-backdrop"
           onClick={() => setSelectedDish(null)}
           style={{
             position: "fixed",
@@ -773,6 +776,7 @@ export default function CashierAvailabilityPage() {
           }}
         >
           <div
+            className="oysta-modal-card"
             onClick={(e) => e.stopPropagation()}
             style={{
               width: "100%",
@@ -878,16 +882,16 @@ export default function CashierAvailabilityPage() {
                             </div>
                           </td>
                           <td style={{ padding: "0.65rem 0.75rem", textAlign: "right", whiteSpace: "nowrap" }}>
-                            {ing.qtyPerServing} {ing.baseUnit}
+                            {fmtQtyCompact(ing.qtyPerServing, 4)} {ing.baseUnit}
                           </td>
                           <td style={{ padding: "0.65rem 0.75rem", textAlign: "right", fontWeight: 700, whiteSpace: "nowrap", color: Number(ing.subStore3Qty) > 0 ? "#065F46" : "#991B1B" }}>
-                            {ing.subStore3Qty} {ing.baseUnit}
+                            {fmtQty(ing.subStore3Qty)} {ing.baseUnit}
                           </td>
                           <td style={{ padding: "0.65rem 0.75rem", textAlign: "right", fontWeight: 600, whiteSpace: "nowrap", color: Number(ing.subStore2Qty) > 0 ? "#92400E" : oystaTheme.colors.status.neutral }}>
-                            {ing.subStore2Qty} {ing.baseUnit}
+                            {fmtQty(ing.subStore2Qty)} {ing.baseUnit}
                           </td>
                           <td style={{ padding: "0.65rem 0.75rem", textAlign: "right", fontWeight: 600, whiteSpace: "nowrap", color: Number(ing.subStore1Qty) > 0 ? "#9A3412" : oystaTheme.colors.status.neutral }}>
-                            {ing.subStore1Qty} {ing.baseUnit}
+                            {fmtQty(ing.subStore1Qty)} {ing.baseUnit}
                           </td>
                         </tr>
                       ))}

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { PageLoader } from "../../components/PageLoader";
 import { getApiUrl, getStoredToken } from "../../lib/auth-client";
+import { fmtQty } from "../../lib/format";
 import { tabletDb } from "../../lib/offline/db";
 import { flushOutbox } from "../../lib/offline/sync";
 
@@ -159,7 +160,7 @@ export default function TabletHomePage() {
                 {balances.map((b, i) => (
                   <div key={`${b.itemCode}-${b.locationCode}-${i}`} style={{ display: "flex", justifyContent: "space-between", padding: "0.55rem 0.75rem", backgroundColor: "#F8FAFC", borderRadius: "0.5rem", border: "1px solid #E2E8F0", fontSize: "0.85rem" }}>
                     <span><strong>{b.itemName}</strong> ({b.locationCode})</span>
-                    <span style={{ fontWeight: 700 }}>{b.freeQty} {b.baseUnit}</span>
+                    <span style={{ fontWeight: 700, whiteSpace: "nowrap" }}>{fmtQty(b.freeQty)} {b.baseUnit}</span>
                   </div>
                 ))}
               </div>

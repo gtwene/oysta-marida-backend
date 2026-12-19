@@ -1,6 +1,7 @@
 "use client";
 
 import { oystaTheme } from "@oysta/ui";
+import { fmtInt } from "../lib/format";
 
 interface PaginationProps {
   totalItems: number;
@@ -40,9 +41,9 @@ export function Pagination({
       }}
     >
       <div>
-        Showing <strong style={{ color: oystaTheme.colors.navy[900] }}>{start}</strong>–
-        <strong style={{ color: oystaTheme.colors.navy[900] }}>{end}</strong> of{" "}
-        <strong style={{ color: oystaTheme.colors.navy[900] }}>{totalItems}</strong>
+        Showing <strong style={{ color: oystaTheme.colors.navy[900] }}>{fmtInt(start)}</strong>–
+        <strong style={{ color: oystaTheme.colors.navy[900] }}>{fmtInt(end)}</strong> of{" "}
+        <strong style={{ color: oystaTheme.colors.navy[900] }}>{fmtInt(totalItems)}</strong>
       </div>
 
       <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
@@ -90,7 +91,7 @@ export function Pagination({
         </button>
 
         <span style={{ fontWeight: 600, color: oystaTheme.colors.navy[900] }}>
-          Page {safePage} / {totalPages}
+          Page {fmtInt(safePage)} / {fmtInt(totalPages)}
         </span>
 
         <button

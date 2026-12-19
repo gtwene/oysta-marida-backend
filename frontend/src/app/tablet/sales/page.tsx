@@ -7,6 +7,7 @@ import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
+import { fmtGhs } from "../../../lib/format";
 
 interface OutletOption {
   id: string;
@@ -126,7 +127,7 @@ export default function TabletSalesClosePage() {
       for (const v of p.variants) {
         list.push({
           value: v.id,
-          label: `${p.name} — ${v.name} (GHS ${Number(v.netPrice).toFixed(2)})${p.recipeLineCount > 0 ? " · Recipe" : ""}`,
+          label: `${p.name} — ${v.name} (${fmtGhs(v.netPrice)})${p.recipeLineCount > 0 ? " · Recipe" : ""}`,
           keywords: `${p.code} ${p.name} ${v.code} ${v.name} ${p.category}`,
           netPrice: v.netPrice,
         });
@@ -209,7 +210,7 @@ export default function TabletSalesClosePage() {
           ? ` | Unmapped (no stock link): ${body.unmappedProducts.join(", ")}`
           : "";
       setMsg(
-        `Posted Daily Sales Close ${reportRef} (GHS ${computedTotal.toFixed(2)}). Deducted ${body.deductedItemsCount ?? 0} stock item(s) from Sub-store 3.${unmappedNote}`,
+        `Posted Daily Sales Close ${reportRef} (${fmtGhs(computedTotal)}). Deducted ${body.deductedItemsCount ?? 0} stock item(s) from Sub-store 3.${unmappedNote}`,
       );
       setReportRef("");
       setLines([{ variantId: "", quantitySold: "1", netRevenue: "0.00" }]);
@@ -352,7 +353,7 @@ export default function TabletSalesClosePage() {
 
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
             <div style={{ fontSize: "1rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
-              Report Total: GHS {computedTotal.toFixed(2)}
+              Report Total: {fmtGhs(computedTotal)}
             </div>
             <button
               type="submit"
@@ -410,7 +411,7 @@ export default function TabletSalesClosePage() {
                         <td style={{ padding: "0.6rem" }}>{r.outletName}</td>
                         <td style={{ padding: "0.6rem" }}>{r.shift} / {r.channel}</td>
                         <td style={{ padding: "0.6rem" }}>{r.lineCount}</td>
-                        <td style={{ padding: "0.6rem", fontWeight: 700 }}>GHS {Number(r.reportedTotal).toFixed(2)}</td>
+                        <td style={{ padding: "0.6rem", fontWeight: 700, whiteSpace: "nowrap" }}>{fmtGhs(r.reportedTotal)}</td>
                         <td style={{ padding: "0.6rem" }}>{r.status}</td>
                       </tr>
                     ))

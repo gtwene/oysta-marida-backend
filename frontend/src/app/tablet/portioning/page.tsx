@@ -6,6 +6,7 @@ import { AuthGuard } from "../../../components/AuthGuard";
 import { QuickAddItemForm, type CreatedItemOption } from "../../../components/QuickAddItemForm";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
+import { fmtGhs } from "../../../lib/format";
 
 interface LocationOption {
   id: string;
@@ -187,8 +188,8 @@ export default function PortioningPage() {
       }
 
       setStatusMsg(
-        `Processed! Source value GHS ${data.totalSourceValueGhs} = Transferred to Sub-store 2: GHS ${data.transferredValueGhs}` +
-          (Number(data.wasteLossValueGhs ?? 0) > 0 ? ` + Recorded Waste Loss: GHS ${data.wasteLossValueGhs}` : " (Zero double counting!)"),
+        `Processed! Source value ${fmtGhs(data.totalSourceValueGhs)} = Transferred to Sub-store 2: ${fmtGhs(data.transferredValueGhs)}` +
+          (Number(data.wasteLossValueGhs ?? 0) > 0 ? ` + Recorded Waste Loss: ${fmtGhs(data.wasteLossValueGhs)}` : " (Zero double counting!)"),
       );
       setSourceQty("");
       setWasteQtyBase("");

@@ -8,6 +8,7 @@ import { PageLoader } from "../../components/PageLoader";
 import { Pagination } from "../../components/Pagination";
 import { SearchableSelect } from "../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../lib/auth-client";
+import { fmtGhs, fmtMoney, fmtQtyCompact } from "../../lib/format";
 
 interface SupplierOption {
   id: string;
@@ -223,7 +224,7 @@ export default function FinancePage() {
       setErr(body.error?.message ?? "Payment allocation failed");
       return;
     }
-    setMsg(`Settled GHS ${inv.outstanding} on invoice ${inv.invoiceNumber}`);
+    setMsg(`Settled ${fmtGhs(inv.outstanding)} on invoice ${inv.invoiceNumber}`);
     if (selectedInvoice?.id === inv.id) {
       void handleViewInvoice(inv.id);
     }
@@ -327,7 +328,7 @@ export default function FinancePage() {
       setErr(body.error?.message ?? "Period close failed");
       return;
     }
-    setMsg(`Period certified & locked — Actual COGS: GHS ${body.metrics?.actualCogs}, Actual GP: GHS ${body.metrics?.actualGp}`);
+    setMsg(`Period certified & locked — Actual COGS: ${fmtGhs(body.metrics?.actualCogs)}, Actual GP: ${fmtGhs(body.metrics?.actualGp)}`);
     await loadAll();
   }
 
@@ -340,7 +341,7 @@ export default function FinancePage() {
               Finance &amp; Accounts Workbench
             </h1>
             <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.875rem" }}>
-              Supplier invoices &amp; ageing (Outstanding: <strong>GHS {totalOutstandingGhs.toFixed(2)}</strong>), PO funding clearance, and certified period close
+              Supplier invoices &amp; ageing (Outstanding: <strong>{fmtGhs(totalOutstandingGhs)}</strong>), PO funding clearance, and certified period close
             </p>
           </div>
           <Link href="/" style={{ color: oystaTheme.colors.navy[700], fontWeight: 600 }}>
@@ -445,8 +446,8 @@ export default function FinancePage() {
                         <td style={{ padding: "0.7rem", fontWeight: 600 }}>{inv.supplierName ?? inv.supplierId}</td>
                         <td style={{ padding: "0.7rem" }}>{inv.dueDate.slice(0, 10)}</td>
                         <td style={{ padding: "0.7rem" }}>{inv.ageingBucket}</td>
-                        <td style={{ padding: "0.7rem" }}>{Number(inv.grossPayable).toFixed(2)}</td>
-                        <td style={{ padding: "0.7rem", fontWeight: 700 }}>{Number(inv.outstanding).toFixed(2)}</td>
+                        <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(inv.grossPayable)}</td>
+                        <td style={{ padding: "0.7rem", fontWeight: 700, whiteSpace: "nowrap" }}>{fmtMoney(inv.outstanding)}</td>
                         <td style={{ padding: "0.7rem" }}>{inv.status}</td>
                         <td style={{ padding: "0.7rem", display: "flex", gap: "0.4rem" }} onClick={(e) => e.stopPropagation()}>
                           <button type="button" onClick={() => void handleViewInvoice(inv.id)} style={{ padding: "0.35rem 0.65rem", backgroundColor: "#E2E8F0", color: oystaTheme.colors.navy[900], border: "none", borderRadius: "0.35rem", fontWeight: 600, cursor: "pointer" }}>
@@ -499,7 +500,7 @@ export default function FinancePage() {
                     <tr key={po.id} style={{ borderTop: "1px solid #E2E8F0" }}>
                       <td style={{ padding: "0.7rem", fontWeight: 700 }}>{po.poNumber}</td>
                       <td style={{ padding: "0.7rem" }}>{po.paymentTerms}</td>
-                      <td style={{ padding: "0.7rem" }}>{Number(po.totalNetAmount).toFixed(2)}</td>
+                      <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(po.totalNetAmount)}</td>
                       <td style={{ padding: "0.7rem" }}>{po.poStatus}</td>
                       <td style={{ padding: "0.7rem", fontWeight: 700 }}>{po.fundingStatus}</td>
                       <td style={{ padding: "0.7rem" }}>
@@ -572,9 +573,9 @@ export default function FinancePage() {
                       <tr key={p.id} style={{ borderTop: "1px solid #E2E8F0" }}>
                         <td style={{ padding: "0.7rem", fontWeight: 700 }}>{p.periodStart.slice(0, 10)} → {p.periodEnd.slice(0, 10)}</td>
                         <td style={{ padding: "0.7rem" }}>{p.status}</td>
-                        <td style={{ padding: "0.7rem" }}>{p.netSales ?? "0.00"}</td>
-                        <td style={{ padding: "0.7rem", fontWeight: 700 }}>{p.actualCogs ?? "0.00"}</td>
-                        <td style={{ padding: "0.7rem" }}>{p.standardCogs ?? "0.00"}</td>
+                        <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(p.netSales ?? "0.00")}</td>
+                        <td style={{ padding: "0.7rem", fontWeight: 700, whiteSpace: "nowrap" }}>{fmtMoney(p.actualCogs ?? "0.00")}</td>
+                        <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(p.standardCogs ?? "0.00")}</td>
                       </tr>
                     ))
                   )}
@@ -593,6 +594,7 @@ export default function FinancePage() {
 
         {(loadingDetail || selectedInvoice) && (
           <div
+            className="oysta-modal-backdrop"
             onClick={() => !loadingDetail && setSelectedInvoice(null)}
             style={{
               position: "fixed",
@@ -605,6 +607,7 @@ export default function FinancePage() {
             }}
           >
             <div
+              className="oysta-modal-card"
               onClick={(e) => e.stopPropagation()}
               style={{
                 backgroundColor: "#fff",
@@ -644,9 +647,9 @@ export default function FinancePage() {
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "0.75rem", backgroundColor: "#F8FAFC", padding: "0.9rem", borderRadius: "0.6rem", border: "1px solid #E2E8F0" }}>
                     <div><div style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>Invoice Date</div><strong>{selectedInvoice.invoiceDate.slice(0, 10)}</strong></div>
                     <div><div style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>Due Date</div><strong>{selectedInvoice.dueDate.slice(0, 10)} ({selectedInvoice.ageingBucket})</strong></div>
-                    <div><div style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>Gross Payable</div><strong>GHS {Number(selectedInvoice.grossPayable).toFixed(2)}</strong></div>
-                    <div><div style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>Allocated Paid</div><strong>GHS {Number(selectedInvoice.allocatedPaid).toFixed(2)}</strong></div>
-                    <div><div style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>Outstanding</div><strong style={{ color: Number(selectedInvoice.outstanding) > 0 ? oystaTheme.colors.status.danger : oystaTheme.colors.status.ok }}>GHS {Number(selectedInvoice.outstanding).toFixed(2)}</strong></div>
+                    <div><div style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>Gross Payable</div><strong>{fmtGhs(selectedInvoice.grossPayable)}</strong></div>
+                    <div><div style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>Allocated Paid</div><strong>{fmtGhs(selectedInvoice.allocatedPaid)}</strong></div>
+                    <div><div style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>Outstanding</div><strong style={{ color: Number(selectedInvoice.outstanding) > 0 ? oystaTheme.colors.status.danger : oystaTheme.colors.status.ok }}>{fmtGhs(selectedInvoice.outstanding)}</strong></div>
                     <div><div style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>Status</div><strong>{selectedInvoice.status}</strong></div>
                   </div>
 
@@ -675,9 +678,9 @@ export default function FinancePage() {
                                 <td style={{ padding: "0.55rem", fontFamily: "monospace" }}>{l.itemCode}</td>
                                 <td style={{ padding: "0.55rem", fontWeight: 600 }}>{l.itemName}</td>
                                 <td style={{ padding: "0.55rem" }}>{l.locationName}</td>
-                                <td style={{ padding: "0.55rem" }}>{l.inputQty ?? l.baseQty} {l.inputUnit ?? l.baseUnit}</td>
-                                <td style={{ padding: "0.55rem" }}>GHS {Number(l.unitCost).toFixed(4)}</td>
-                                <td style={{ padding: "0.55rem", fontWeight: 700 }}>GHS {Number(l.totalCost).toFixed(2)}</td>
+                                <td style={{ padding: "0.55rem", whiteSpace: "nowrap" }}>{fmtQtyCompact(l.inputQty ?? l.baseQty)} {l.inputUnit ?? l.baseUnit}</td>
+                                <td style={{ padding: "0.55rem", whiteSpace: "nowrap" }}>{fmtGhs(l.unitCost, 4)}</td>
+                                <td style={{ padding: "0.55rem", fontWeight: 700, whiteSpace: "nowrap" }}>{fmtGhs(l.totalCost)}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -695,7 +698,7 @@ export default function FinancePage() {
                         {selectedInvoice.allocations.map((a) => (
                           <div key={a.id} style={{ padding: "0.6rem 0.8rem", backgroundColor: "#F0FDF4", border: "1px solid #BBF7D0", borderRadius: "0.45rem", fontSize: "0.84rem", display: "flex", justifyContent: "space-between" }}>
                             <span><strong>{a.payment.paymentRef}</strong> · {a.payment.paymentDate.slice(0, 10)} · {a.payment.method}</span>
-                            <strong>GHS {Number(a.allocatedAmount).toFixed(2)}</strong>
+                            <strong>{fmtGhs(a.allocatedAmount)}</strong>
                           </div>
                         ))}
                       </div>
@@ -709,7 +712,7 @@ export default function FinancePage() {
                         onClick={() => void handlePayInvoice(selectedInvoice)}
                         style={{ padding: "0.55rem 1.1rem", backgroundColor: oystaTheme.colors.status.ok, color: "#fff", border: "none", borderRadius: "0.45rem", fontWeight: 700, cursor: "pointer" }}
                       >
-                        Mark Paid (GHS {Number(selectedInvoice.outstanding).toFixed(2)})
+                        Mark Paid ({fmtGhs(selectedInvoice.outstanding)})
                       </button>
                     </div>
                   )}

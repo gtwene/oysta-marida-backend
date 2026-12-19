@@ -117,7 +117,7 @@ tbody tr:hover {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -141,9 +141,101 @@ tbody tr:hover {
   }
 }
 
+@keyframes oysta-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes oysta-backdrop-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes oysta-dropdown-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes oysta-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 main,
-form {
-  animation: oysta-fade-up 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+form,
+section {
+  animation: oysta-fade-up 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.oysta-modal-backdrop {
+  animation: oysta-backdrop-fade 0.18s ease both;
+  backdrop-filter: blur(3px);
+}
+
+.oysta-modal-card {
+  animation: oysta-scale-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.oysta-dropdown-menu {
+  animation: oysta-dropdown-in 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: top center;
+}
+
+.oysta-toast {
+  animation: oysta-toast-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.oysta-kpi-grid > * {
+  animation: oysta-fade-up 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.oysta-kpi-grid > *:nth-child(2) {
+  animation-delay: 50ms;
+}
+
+.oysta-kpi-grid > *:nth-child(3) {
+  animation-delay: 100ms;
+}
+
+.oysta-kpi-grid > *:nth-child(4) {
+  animation-delay: 150ms;
+}
+
+.oysta-kpi-grid > *:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 24px -6px rgba(40, 32, 80, 0.14);
+}
+
+.oysta-pill-strip > button {
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.oysta-pill-strip > button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 10px rgba(40, 32, 80, 0.1);
 }
 
 section > div {

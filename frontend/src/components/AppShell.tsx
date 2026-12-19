@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { clearAuthSession, getApiUrl, getStoredToken, type ClientAuthUser } from "../lib/auth-client";
 
@@ -78,6 +78,27 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
+
+  useEffect(() => {
+    try {
+      setSidebarHidden(window.localStorage.getItem("oysta_sidebar_hidden") === "true");
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  function toggleDesktopSidebar() {
+    setSidebarHidden((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("oysta_sidebar_hidden", String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
 
   const mgmtLinks = MANAGEMENT_NAV.filter((item) => hasAccess(user, item.permission));
   const opsLinks = OPERATIONS_NAV.filter((item) => hasAccess(user, item.permission));
@@ -279,23 +300,42 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
     <div style={{ minHeight: "100vh", display: "flex", backgroundColor: "#F1F5F9" }}>
       <style>{`
         .oysta-sidebar-desktop { display: none; }
-        .oysta-mobile-menu-btn { display: inline-flex; }
+        .oysta-mobile-menu-btn { display: inline-flex; align-items: center; gap: 0.35rem; }
+        .oysta-desktop-sidebar-btn { display: none !important; }
+        .oysta-app-main { flex: 1; min-width: 0; display: flex; flex-direction: column; margin-left: 0; transition: margin-left 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
         @media (min-width: 768px) {
-          .oysta-sidebar-desktop { display: block; width: 256px; flex-shrink: 0; }
+          .oysta-sidebar-desktop {
+            display: block;
+            position: fixed;
+            top: 0;
+            left: 0;
+            bottom: 0;
+            width: 256px;
+            z-index: 40;
+            overflow-y: auto;
+            transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease;
+          }
+          .oysta-sidebar-desktop.is-hidden {
+            transform: translateX(-100%);
+            opacity: 0;
+            pointer-events: none;
+          }
+          .oysta-app-main.with-sidebar {
+            margin-left: 256px;
+          }
           .oysta-mobile-menu-btn { display: none !important; }
+          .oysta-desktop-sidebar-btn { display: inline-flex !important; align-items: center; gap: 0.35rem; }
         }
       `}</style>
 
       <aside
-        className="oysta-sidebar-desktop"
+        className={`oysta-sidebar-desktop${sidebarHidden ? " is-hidden" : ""}`}
+        aria-hidden={sidebarHidden}
         style={{
           background: "linear-gradient(180deg, #1E1842 0%, #282050 100%)",
           color: "#FFFFFF",
-          position: "sticky",
-          top: 0,
-          height: "100vh",
-          overflowY: "auto",
           borderRight: "1px solid rgba(255,255,255,0.08)",
+          boxShadow: sidebarHidden ? "none" : "4px 0 24px rgba(15, 23, 42, 0.14)",
         }}
       >
         {sidebarContent}
@@ -303,6 +343,7 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
 
       {mobileOpen && (
         <div
+          className="oysta-modal-backdrop"
           onClick={() => setMobileOpen(false)}
           style={{
             position: "fixed",
@@ -316,25 +357,49 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
             className="oysta-drawer"
             onClick={(e) => e.stopPropagation()}
             style={{
-              width: "264px",
+              width: "268px",
+              maxWidth: "86vw",
               height: "100%",
               background: "linear-gradient(180deg, #1E1842 0%, #282050 100%)",
               color: "#FFFFFF",
               overflowY: "auto",
+              position: "relative",
             }}
           >
+            <button
+              type="button"
+              onClick={() => setMobileOpen(false)}
+              aria-label="Close menu"
+              style={{
+                position: "absolute",
+                top: "0.75rem",
+                right: "0.75rem",
+                width: "32px",
+                height: "32px",
+                minHeight: "32px",
+                borderRadius: "999px",
+                border: "1px solid rgba(255,255,255,0.2)",
+                backgroundColor: "rgba(255,255,255,0.08)",
+                color: "#FFFFFF",
+                fontWeight: 700,
+                cursor: "pointer",
+                zIndex: 5,
+              }}
+            >
+              ✕
+            </button>
             {sidebarContent}
           </aside>
         </div>
       )}
 
-      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      <div className={`oysta-app-main${sidebarHidden ? "" : " with-sidebar"}`}>
         <header
           style={{
             backgroundColor: "rgba(255, 255, 255, 0.92)",
             backdropFilter: "blur(8px)",
             borderBottom: "1px solid #E2E8F0",
-            padding: "0.8rem 1.5rem",
+            padding: "0.8rem 1.25rem",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
@@ -345,7 +410,7 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
             zIndex: 30,
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
             <button
               type="button"
               className="oysta-mobile-menu-btn"
@@ -361,6 +426,24 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
               }}
             >
               ☰ Menu
+            </button>
+            <button
+              type="button"
+              className="oysta-desktop-sidebar-btn"
+              onClick={toggleDesktopSidebar}
+              title={sidebarHidden ? "Show navigation sidebar" : "Hide navigation sidebar"}
+              style={{
+                padding: "0.4rem 0.7rem",
+                borderRadius: "0.45rem",
+                border: "1px solid #CBD5E1",
+                backgroundColor: sidebarHidden ? oystaTheme.colors.navy[900] : "#FFFFFF",
+                color: sidebarHidden ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                fontWeight: 700,
+                fontSize: "0.82rem",
+                cursor: "pointer",
+              }}
+            >
+              {sidebarHidden ? "☰ Show Menu" : "« Hide Menu"}
             </button>
             <span style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1.05rem", letterSpacing: "-0.01em" }}>
               {currentTitle}

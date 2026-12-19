@@ -8,6 +8,7 @@ import { PageLoader } from "../../components/PageLoader";
 import { Pagination } from "../../components/Pagination";
 import { SearchableSelect } from "../../components/SearchableSelect";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../lib/auth-client";
+import { fmtGhs, fmtInt, fmtMoney, fmtQty } from "../../lib/format";
 
 interface InventoryDetailRow {
   itemId: string;
@@ -282,21 +283,21 @@ export default function DashboardPage() {
           <PageLoader label="Loading executive inventory & margin data..." />
         ) : (
           <>
-            <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "1rem" }}>
+            <section className="oysta-kpi-grid">
               <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.navy[900]}`, boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Total Stock Value</div>
                 <div style={{ fontSize: "1.55rem", fontWeight: 800, color: oystaTheme.colors.navy[900], marginTop: "0.25rem", fontVariantNumeric: "tabular-nums" }}>
-                  GHS {exec?.summary.totalInventoryValueGhs ?? "0.00"}
+                  {fmtGhs(exec?.summary.totalInventoryValueGhs ?? "0.00")}
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.orange[600], marginTop: "0.25rem", fontWeight: 600 }}>
-                  {exec?.summary.totalTrackedItems ?? 0} tracked items
+                  {fmtInt(exec?.summary.totalTrackedItems ?? 0)} tracked items
                 </div>
               </div>
 
               <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: "4px solid #DC2626", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Out of Stock Items</div>
                 <div style={{ fontSize: "1.55rem", fontWeight: 800, color: (exec?.summary.outOfStockCount ?? 0) > 0 ? "#DC2626" : oystaTheme.colors.navy[900], marginTop: "0.25rem" }}>
-                  {exec?.summary.outOfStockCount ?? 0}
+                  {fmtInt(exec?.summary.outOfStockCount ?? 0)}
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
                   Requires reorder / count
@@ -306,7 +307,7 @@ export default function DashboardPage() {
               <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.gold[500]}`, boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Uncosted Items</div>
                 <div style={{ fontSize: "1.55rem", fontWeight: 800, color: (exec?.summary.uncostedCount ?? 0) > 0 ? "#D97706" : oystaTheme.colors.navy[900], marginTop: "0.25rem" }}>
-                  {exec?.summary.uncostedCount ?? 0}
+                  {fmtInt(exec?.summary.uncostedCount ?? 0)}
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
                   Missing approved cost
@@ -316,7 +317,7 @@ export default function DashboardPage() {
               <div style={{ backgroundColor: "#FFFFFF", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: "4px solid #10B981", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Menu &amp; Bar Costed</div>
                 <div style={{ fontSize: "1.55rem", fontWeight: 800, color: oystaTheme.colors.navy[900], marginTop: "0.25rem" }}>
-                  {exec?.summary.totalMenuMarginItems ?? 0}
+                  {fmtInt(exec?.summary.totalMenuMarginItems ?? 0)}
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
                   As of {exec?.asOf ? new Date(exec.asOf).toLocaleTimeString() : "..."}
@@ -341,7 +342,7 @@ export default function DashboardPage() {
                           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.82rem", fontWeight: 600 }}>
                             <span style={{ color: oystaTheme.colors.navy[900] }}>{bar.location}</span>
                             <span style={{ color: oystaTheme.colors.navy[700], fontVariantNumeric: "tabular-nums" }}>
-                              GHS {bar.value.toFixed(2)}
+                              {fmtGhs(bar.value)}
                             </span>
                           </div>
                           <div style={{ height: "10px", backgroundColor: "#F1F5F9", borderRadius: "999px", overflow: "hidden" }}>
@@ -396,8 +397,8 @@ export default function DashboardPage() {
                       <text x="68" y="65" textAnchor="middle" fontSize="11" fontWeight="600" fill="#64748B">
                         Total
                       </text>
-                      <text x="68" y="81" textAnchor="middle" fontSize="12" fontWeight="800" fill="#0F172A">
-                        GHS {totalCategoryVal.toFixed(0)}
+                      <text x="68" y="81" textAnchor="middle" fontSize="11" fontWeight="800" fill="#0F172A">
+                        {fmtGhs(totalCategoryVal, 0)}
                       </text>
                     </svg>
 
@@ -411,7 +412,7 @@ export default function DashboardPage() {
                               <span style={{ color: oystaTheme.colors.navy[900], fontWeight: 600 }}>{slice.category}</span>
                             </div>
                             <span style={{ color: oystaTheme.colors.status.neutral, fontVariantNumeric: "tabular-nums" }}>
-                              {pct}% (GHS {slice.value.toFixed(2)})
+                              {pct}% ({fmtGhs(slice.value)})
                             </span>
                           </div>
                         );
@@ -527,11 +528,11 @@ export default function DashboardPage() {
                             <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.name}</td>
                             <td style={{ padding: "0.7rem" }}>{r.category}</td>
                             <td style={{ padding: "0.7rem" }}>{r.locationCode}</td>
-                            <td style={{ padding: "0.7rem" }}>{r.bookQty} {r.baseUnit}</td>
-                            <td style={{ padding: "0.7rem" }}>
-                              {r.unitCostGhs !== null ? Number(r.unitCostGhs).toFixed(2) : <StatusBadge label="UNCOSTED" />}
+                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtQty(r.bookQty)} {r.baseUnit}</td>
+                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>
+                              {r.unitCostGhs !== null ? fmtMoney(r.unitCostGhs) : <StatusBadge label="UNCOSTED" />}
                             </td>
-                            <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.totalValueGhs}</td>
+                            <td style={{ padding: "0.7rem", fontWeight: 700, whiteSpace: "nowrap" }}>{fmtMoney(r.totalValueGhs)}</td>
                             <td style={{ padding: "0.7rem", display: "flex", gap: "0.35rem", alignItems: "center" }}>
                               <StatusBadge label={r.costStatus} />
                               <StatusBadge label={r.stockStatus} />
@@ -599,11 +600,11 @@ export default function DashboardPage() {
                             <td style={{ padding: "0.7rem", fontFamily: "monospace" }}>{r.code}</td>
                             <td style={{ padding: "0.7rem" }}>{r.outlet}</td>
                             <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.item}</td>
-                            <td style={{ padding: "0.7rem" }}>{r.sellingPriceGhs}</td>
-                            <td style={{ padding: "0.7rem" }}>{r.ingredientCostGhs}</td>
-                            <td style={{ padding: "0.7rem" }}>{r.packagingCostGhs}</td>
-                            <td style={{ padding: "0.7rem" }}>{r.totalCostGhs}</td>
-                            <td style={{ padding: "0.7rem", fontWeight: 700, color: oystaTheme.colors.status.ok }}>{r.gpPerUnitGhs ?? "N/A"}</td>
+                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(r.sellingPriceGhs)}</td>
+                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(r.ingredientCostGhs)}</td>
+                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(r.packagingCostGhs)}</td>
+                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>{fmtMoney(r.totalCostGhs)}</td>
+                            <td style={{ padding: "0.7rem", fontWeight: 700, color: oystaTheme.colors.status.ok, whiteSpace: "nowrap" }}>{r.gpPerUnitGhs !== null ? fmtMoney(r.gpPerUnitGhs) : "N/A"}</td>
                             <td style={{ padding: "0.7rem", fontWeight: 700 }}>{r.gpPct ? `${r.gpPct}%` : "N/A"}</td>
                             <td style={{ padding: "0.7rem" }}><StatusBadge label={r.status} /></td>
                           </tr>

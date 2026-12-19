@@ -7,6 +7,7 @@ import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../../lib/auth-client";
+import { fmtGhs, fmtInt, fmtQty } from "../../../lib/format";
 
 interface BalanceRow {
   itemId: string;
@@ -272,19 +273,19 @@ export default function TabletStockPage() {
           <div className="oysta-kpi-grid">
             <div style={{ padding: "0.85rem", borderRadius: "0.6rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.navy[900]}`, backgroundColor: "#F8FAFC" }}>
               <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Sub-store 1 · Bulk</div>
-              <div style={{ fontSize: "1.2rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>GHS {chainSummary.stage1ValueGhs}</div>
+              <div style={{ fontSize: "1.2rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>{fmtGhs(chainSummary.stage1ValueGhs)}</div>
             </div>
             <div style={{ padding: "0.85rem", borderRadius: "0.6rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.gold[500]}`, backgroundColor: "#F8FAFC" }}>
               <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Sub-store 2 · Processed</div>
-              <div style={{ fontSize: "1.2rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>GHS {chainSummary.stage2ValueGhs}</div>
+              <div style={{ fontSize: "1.2rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>{fmtGhs(chainSummary.stage2ValueGhs)}</div>
             </div>
             <div style={{ padding: "0.85rem", borderRadius: "0.6rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.orange[500]}`, backgroundColor: "#F8FAFC" }}>
               <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Sub-store 3 · Operating Units</div>
-              <div style={{ fontSize: "1.2rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>GHS {chainSummary.stage3ValueGhs}</div>
+              <div style={{ fontSize: "1.2rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>{fmtGhs(chainSummary.stage3ValueGhs)}</div>
             </div>
             <div style={{ padding: "0.85rem", borderRadius: "0.6rem", border: "1px solid #BBF7D0", borderTop: `4px solid ${oystaTheme.colors.status.ok}`, backgroundColor: "#F0FDF4" }}>
               <div style={{ fontSize: "0.75rem", color: "#166534", fontWeight: 700 }}>Combined Value (No Double Count)</div>
-              <div style={{ fontSize: "1.2rem", fontWeight: 800, color: "#166534" }}>GHS {chainSummary.totalValueGhs}</div>
+              <div style={{ fontSize: "1.2rem", fontWeight: 800, color: "#166534" }}>{fmtGhs(chainSummary.totalValueGhs)}</div>
             </div>
           </div>
         )}
@@ -317,9 +318,9 @@ export default function TabletStockPage() {
                   textAlign: "left",
                 }}
               >
-                <strong>{c.category}</strong> ({c.itemCount})
+                <strong>{c.category}</strong> ({fmtInt(c.itemCount)})
                 <div style={{ fontSize: "0.68rem", color: oystaTheme.colors.status.neutral }}>
-                  S1: GHS {c.stage1ValueGhs} · S2: GHS {c.stage2ValueGhs} · S3: GHS {c.stage3ValueGhs}
+                  S1: {fmtGhs(c.stage1ValueGhs)} · S2: {fmtGhs(c.stage2ValueGhs)} · S3: {fmtGhs(c.stage3ValueGhs)}
                 </div>
               </button>
             );
@@ -543,26 +544,26 @@ export default function TabletStockPage() {
                           {r.handlingMode === "PROCESSED" ? "Processed" : "Pass-Through"}
                         </span>
                       </td>
-                      <td style={{ padding: "0.6rem" }}>
-                        <strong>{r.stage1.qty}</strong> {r.baseUnit}
-                        <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral }}>GHS {r.stage1.valueGhs}</div>
+                      <td style={{ padding: "0.6rem", whiteSpace: "nowrap" }}>
+                        <strong>{fmtQty(r.stage1.qty)}</strong> {r.baseUnit}
+                        <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral }}>{fmtGhs(r.stage1.valueGhs)}</div>
+                      </td>
+                      <td style={{ padding: "0.6rem", whiteSpace: "nowrap" }}>
+                        <strong>{fmtQty(r.stage2.qty)}</strong> {r.baseUnit}
+                        <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral }}>{fmtGhs(r.stage2.valueGhs)}</div>
                       </td>
                       <td style={{ padding: "0.6rem" }}>
-                        <strong>{r.stage2.qty}</strong> {r.baseUnit}
-                        <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral }}>GHS {r.stage2.valueGhs}</div>
-                      </td>
-                      <td style={{ padding: "0.6rem" }}>
-                        <strong>{r.stage3.qty}</strong> {r.baseUnit}
-                        <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral }}>GHS {r.stage3.valueGhs}</div>
+                        <strong>{fmtQty(r.stage3.qty)}</strong> {r.baseUnit}
+                        <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral }}>{fmtGhs(r.stage3.valueGhs)}</div>
                         {r.stage3.locations.length > 0 && (
                           <div style={{ fontSize: "0.72rem", color: oystaTheme.colors.navy[700] }}>
-                            {r.stage3.locations.map((l) => `${l.code}: ${l.qty}`).join(", ")}
+                            {r.stage3.locations.map((l) => `${l.code}: ${fmtQty(l.qty)}`).join(", ")}
                           </div>
                         )}
                       </td>
-                      <td style={{ padding: "0.6rem", fontWeight: 800, color: "#166534" }}>
-                        <div>{r.totalQty} {r.baseUnit}</div>
-                        <div>GHS {r.totalValueGhs}</div>
+                      <td style={{ padding: "0.6rem", fontWeight: 800, color: "#166534", whiteSpace: "nowrap" }}>
+                        <div>{fmtQty(r.totalQty)} {r.baseUnit}</div>
+                        <div>{fmtGhs(r.totalValueGhs)}</div>
                       </td>
                     </tr>
                   ))
@@ -593,9 +594,9 @@ export default function TabletStockPage() {
                     <td style={{ padding: "0.6rem", fontFamily: "monospace" }}>{r.itemCode}</td>
                     <td style={{ padding: "0.6rem", fontWeight: 600 }}>{r.itemName}</td>
                     <td style={{ padding: "0.6rem" }}>{r.locationCode}</td>
-                    <td style={{ padding: "0.6rem" }}>{r.bookQty} {r.baseUnit}</td>
-                    <td style={{ padding: "0.6rem", fontWeight: 600 }}>{r.freeQty} {r.baseUnit}</td>
-                    <td style={{ padding: "0.6rem" }}>GHS {Number(r.avgUnitCost).toFixed(4)}</td>
+                    <td style={{ padding: "0.6rem", whiteSpace: "nowrap" }}>{fmtQty(r.bookQty)} {r.baseUnit}</td>
+                    <td style={{ padding: "0.6rem", fontWeight: 600, whiteSpace: "nowrap" }}>{fmtQty(r.freeQty)} {r.baseUnit}</td>
+                    <td style={{ padding: "0.6rem", whiteSpace: "nowrap" }}>{fmtGhs(r.avgUnitCost, 4)}</td>
                     {canDelete && (
                       <td style={{ padding: "0.6rem" }}>
                         <button
@@ -619,9 +620,9 @@ export default function TabletStockPage() {
           <div style={{ display: "grid", gap: "0.75rem" }}>
             {dailySummary && (
               <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", fontSize: "0.86rem" }}>
-                <span>Daily Closing Value: <strong>GHS {dailySummary.totalClosingValueGhs}</strong></span>
+                <span>Daily Closing Value: <strong>{fmtGhs(dailySummary.totalClosingValueGhs)}</strong></span>
                 <span style={{ color: oystaTheme.colors.status.danger }}>
-                  Spoilage / Waste Losses ({dailyDate}): <strong>GHS {dailySummary.totalWasteLossGhs}</strong>
+                  Spoilage / Waste Losses ({dailyDate}): <strong>{fmtGhs(dailySummary.totalWasteLossGhs)}</strong>
                 </span>
               </div>
             )}
@@ -653,16 +654,16 @@ export default function TabletStockPage() {
                       <tr key={`${r.itemId}-${r.locationId}`} style={{ borderBottom: "1px solid #E2E8F0" }}>
                         <td style={{ padding: "0.55rem", fontWeight: 600 }}>{r.itemName} <span style={{ fontSize: "0.72rem", color: "#64748B" }}>({r.baseUnit})</span></td>
                         <td style={{ padding: "0.55rem" }}>{r.locationCode}</td>
-                        <td style={{ padding: "0.55rem" }}>{r.openingQty}</td>
-                        <td style={{ padding: "0.55rem" }}>{r.receiptsQty}</td>
-                        <td style={{ padding: "0.55rem" }}>{r.transfersInQty}</td>
-                        <td style={{ padding: "0.55rem" }}>{r.transfersOutQty}</td>
-                        <td style={{ padding: "0.55rem" }}>{r.salesUsageQty}</td>
-                        <td style={{ padding: "0.55rem", color: Number(r.wasteLossQty) > 0 ? "#B91C1C" : undefined, fontWeight: Number(r.wasteLossQty) > 0 ? 700 : 400 }}>
-                          {r.wasteLossQty}{Number(r.wasteLossValueGhs) > 0 ? ` (GHS ${r.wasteLossValueGhs})` : ""}
+                        <td style={{ padding: "0.55rem", whiteSpace: "nowrap" }}>{fmtQty(r.openingQty)}</td>
+                        <td style={{ padding: "0.55rem", whiteSpace: "nowrap" }}>{fmtQty(r.receiptsQty)}</td>
+                        <td style={{ padding: "0.55rem", whiteSpace: "nowrap" }}>{fmtQty(r.transfersInQty)}</td>
+                        <td style={{ padding: "0.55rem", whiteSpace: "nowrap" }}>{fmtQty(r.transfersOutQty)}</td>
+                        <td style={{ padding: "0.55rem", whiteSpace: "nowrap" }}>{fmtQty(r.salesUsageQty)}</td>
+                        <td style={{ padding: "0.55rem", whiteSpace: "nowrap", color: Number(r.wasteLossQty) > 0 ? "#B91C1C" : undefined, fontWeight: Number(r.wasteLossQty) > 0 ? 700 : 400 }}>
+                          {fmtQty(r.wasteLossQty)}{Number(r.wasteLossValueGhs) > 0 ? ` (${fmtGhs(r.wasteLossValueGhs)})` : ""}
                         </td>
-                        <td style={{ padding: "0.55rem" }}>{r.countAdjQty}</td>
-                        <td style={{ padding: "0.55rem", fontWeight: 700 }}>{r.closingQty}</td>
+                        <td style={{ padding: "0.55rem", whiteSpace: "nowrap" }}>{fmtQty(r.countAdjQty)}</td>
+                        <td style={{ padding: "0.55rem", fontWeight: 700, whiteSpace: "nowrap" }}>{fmtQty(r.closingQty)}</td>
                       </tr>
                     ))
                   )}

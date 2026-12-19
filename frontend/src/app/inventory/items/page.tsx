@@ -16,6 +16,7 @@ import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
+import { fmtGhs, fmtQtyCompact } from "../../../lib/format";
 
 interface PackRow {
   id: string;
@@ -566,11 +567,11 @@ export default function StockItemsManagementPage() {
                             {item.handlingMode === "PROCESSED" ? "Processed (1→2→3)" : "Pass-Through (1→3)"}
                           </span>
                         </td>
-                        <td style={{ padding: "0.68rem" }}>
-                          {defPack ? `${defPack.packName} (${Number(defPack.baseUnitsPerPack)} ${item.baseUnit})` : "—"}
+                        <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
+                          {defPack ? `${defPack.packName} (${fmtQtyCompact(defPack.baseUnitsPerPack)} ${item.baseUnit})` : "—"}
                         </td>
-                        <td style={{ padding: "0.68rem" }}>
-                          {item.latestCostPerBase ? `GHS ${Number(item.latestCostPerBase).toFixed(4)}` : "UNCOSTED"}
+                        <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
+                          {item.latestCostPerBase ? fmtGhs(item.latestCostPerBase, 4) : "UNCOSTED"}
                         </td>
                         <td style={{ padding: "0.68rem" }}>
                           <span

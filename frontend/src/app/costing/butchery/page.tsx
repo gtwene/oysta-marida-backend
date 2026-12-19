@@ -5,6 +5,7 @@ import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { PageLoader } from "../../../components/PageLoader";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
+import { fmtGhs, fmtInt, fmtQtyCompact } from "../../../lib/format";
 
 interface OutputCutInput {
   cutName: string;
@@ -263,11 +264,11 @@ export default function BulkYieldMarginPage() {
           <PageLoader label="Calculating bulk yield & portion margins..." />
         ) : result ? (
           <>
-            <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem" }}>
+            <section className="oysta-kpi-grid">
               <div style={{ padding: "1.1rem", backgroundColor: "#fff", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.gold[500]}` }}>
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Usable Yield vs Trim Loss</div>
                 <div style={{ fontSize: "1.45rem", fontWeight: 800, color: oystaTheme.colors.navy[900], marginTop: "0.2rem" }}>
-                  {result.usableYieldPct}% <span style={{ fontSize: "0.9rem", color: "#B45309", fontWeight: 600 }}>({result.lossGrams} loss)</span>
+                  {result.usableYieldPct}% <span style={{ fontSize: "0.9rem", color: "#B45309", fontWeight: 600 }}>({fmtQtyCompact(result.lossGrams)} loss)</span>
                 </div>
                 <div style={{ height: "8px", backgroundColor: "#FEF3C7", borderRadius: "999px", overflow: "hidden", marginTop: "0.55rem" }}>
                   <div className="oysta-bar-fill" style={{ width: `${yieldPctNum}%`, height: "100%", backgroundColor: "#10B981", borderRadius: "999px" }} />
@@ -277,20 +278,20 @@ export default function BulkYieldMarginPage() {
               <div style={{ padding: "1.1rem", backgroundColor: "#fff", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.navy[900]}` }}>
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Total Consolidated Revenue</div>
                 <div style={{ fontSize: "1.45rem", fontWeight: 800, color: oystaTheme.colors.navy[900], marginTop: "0.2rem", fontVariantNumeric: "tabular-nums" }}>
-                  GHS {result.totalRevenueGhs}
+                  {fmtGhs(result.totalRevenueGhs)}
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
-                  Purchase Cost: GHS {result.totalCarcassCostGhs}
+                  Purchase Cost: {fmtGhs(result.totalCarcassCostGhs)}
                 </div>
               </div>
 
-              <div style={{ padding: "1.1rem", backgroundColor: "#fff", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: "4px solid #10B981" }}>
+              <div style={{ padding: "1.1rem", backgroundColor: "#fff", borderRadius: "0.85rem", border: "1px solid #E2E8F0", borderTop: `4px solid #10B981` }}>
                 <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Total Consolidated Gross Profit</div>
                 <div style={{ fontSize: "1.45rem", fontWeight: 800, color: oystaTheme.colors.status.ok, marginTop: "0.2rem", fontVariantNumeric: "tabular-nums" }}>
-                  GHS {result.wholeAnimalGpGhs} ({result.wholeAnimalGpPct}%)
+                  {fmtGhs(result.wholeAnimalGpGhs)} ({result.wholeAnimalGpPct}%)
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
-                  Cost / Usable Gram: GHS {result.costPerUsableGram ?? "N/A"}
+                  Cost / Usable Gram: {result.costPerUsableGram !== null ? fmtGhs(result.costPerUsableGram, 4) : "N/A"}
                 </div>
               </div>
             </section>
@@ -352,9 +353,9 @@ export default function BulkYieldMarginPage() {
                         />
                       </td>
                       <td style={{ padding: "0.65rem", whiteSpace: "nowrap", fontWeight: 700 }}>
-                        {c.portionsYielded} pcs
+                        {fmtInt(c.portionsYielded)} pcs
                       </td>
-                      <td style={{ padding: "0.65rem", whiteSpace: "nowrap" }}>GHS {c.meatCostPerPortionGhs}</td>
+                      <td style={{ padding: "0.65rem", whiteSpace: "nowrap" }}>{fmtGhs(c.meatCostPerPortionGhs)}</td>
                       <td style={{ padding: "0.65rem", minWidth: "85px" }}>
                         <input
                           inputMode="decimal"
@@ -367,7 +368,7 @@ export default function BulkYieldMarginPage() {
                           style={{ padding: "0.4rem 0.5rem" }}
                         />
                       </td>
-                      <td style={{ padding: "0.65rem", whiteSpace: "nowrap" }}>GHS {c.totalUnitCostGhs}</td>
+                      <td style={{ padding: "0.65rem", whiteSpace: "nowrap" }}>{fmtGhs(c.totalUnitCostGhs)}</td>
                       <td style={{ padding: "0.65rem", minWidth: "90px" }}>
                         <input
                           inputMode="decimal"
@@ -380,9 +381,9 @@ export default function BulkYieldMarginPage() {
                           style={{ padding: "0.4rem 0.5rem" }}
                         />
                       </td>
-                      <td style={{ padding: "0.65rem", whiteSpace: "nowrap" }}>GHS {c.cutRevenueGhs}</td>
+                      <td style={{ padding: "0.65rem", whiteSpace: "nowrap" }}>{fmtGhs(c.cutRevenueGhs)}</td>
                       <td style={{ padding: "0.65rem", whiteSpace: "nowrap", fontWeight: 700, color: oystaTheme.colors.status.ok }}>
-                        GHS {c.cutGpGhs}
+                        {fmtGhs(c.cutGpGhs)}
                       </td>
                       <td style={{ padding: "0.65rem", whiteSpace: "nowrap" }}>
                         <span style={{ padding: "0.2rem 0.5rem", borderRadius: "999px", backgroundColor: "#DCFCE7", color: "#166534", fontWeight: 700, fontSize: "0.78rem" }}>
