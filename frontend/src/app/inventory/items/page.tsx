@@ -433,20 +433,37 @@ export default function StockItemsManagementPage() {
                 />
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>{getMeasurementUnit(measurementUnit).shortLabel} per Pack (optional)</span>
+                <span>
+                  {(() => {
+                    const names: Record<string, string> = {
+                      PACK: "Pack",
+                      BOTTLE: "Bottle",
+                      CRATE: "Crate",
+                      BAG: "Bag",
+                      BOX: "Box",
+                      TIN: "Tin",
+                      PIECE: "Piece",
+                      KG: "kg",
+                      G: "g",
+                      L: "L",
+                      ML: "ml",
+                      CL: "cl",
+                    };
+                    const u = getMeasurementUnit(measurementUnit);
+                    return `Unit per ${names[u.code] ?? u.shortLabel} (optional)`;
+                  })()}
+                </span>
                 <input
                   value={baseUnitsPerPack}
                   onChange={(e) => setBaseUnitsPerPack(e.target.value)}
                   inputMode="decimal"
-                  placeholder={getMeasurementUnit(measurementUnit).code === "KG" ? "e.g. 25" : getMeasurementUnit(measurementUnit).code === "L" ? "e.g. 5" : "e.g. 20"}
+                  placeholder={getMeasurementUnit(measurementUnit).code === "KG" ? "e.g. 25" : getMeasurementUnit(measurementUnit).code === "L" ? "e.g. 5" : "e.g. 24"}
                   style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
                 />
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                 <span>
-                  {editingItem
-                    ? `New Cost per ${getMeasurementUnit(measurementUnit).shortLabel} (GHS, optional)`
-                    : `Initial Cost per ${getMeasurementUnit(measurementUnit).shortLabel} (GHS)`}
+                  {editingItem ? "New Cost per Unit (GHS, optional)" : "Initial Cost per Unit (GHS)"}
                 </span>
                 <input
                   value={unitCostPerBase}
@@ -457,7 +474,7 @@ export default function StockItemsManagementPage() {
                       ? `Current: ${(
                           Number(editingItem.latestCostPerBase) *
                           Number(getMeasurementUnit(measurementUnit).factorToBase)
-                        ).toFixed(2)} / ${getMeasurementUnit(measurementUnit).shortLabel}`
+                        ).toFixed(2)} / unit`
                       : getMeasurementUnit(measurementUnit).code === "KG"
                         ? "e.g. 25.00"
                         : "e.g. 0.025"

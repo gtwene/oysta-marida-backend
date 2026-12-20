@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Decimal } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { fmtGhs, fmtInt } from "../lib/format";
@@ -58,6 +58,11 @@ export function PackCostCalculator({
     defaultPackSize || (unitLabel === "ML" ? "750" : unitLabel === "G" ? "1000" : "1"),
   );
 
+  useEffect(() => {
+    if (defaultPackSize) return;
+    setPackSize(unitLabel === "ML" ? "750" : unitLabel === "G" ? "1000" : "1");
+  }, [unitLabel, defaultPackSize]);
+
   function computeAndApply(nextPrice: string, nextSize: string) {
     const pStr = nextPrice.trim();
     const sStr = nextSize.trim();
@@ -103,7 +108,7 @@ export function PackCostCalculator({
       }}
     >
       <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#166534" }}>
-        Auto-Calculate from Bottle / Pack Price
+        Auto-Calculate from Cost per Pack
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
@@ -136,7 +141,7 @@ export function PackCostCalculator({
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.55rem" }}>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.76rem", fontWeight: 600, color: oystaTheme.colors.navy[900] }}>
-          <span>Pack / Bottle Price (GHS)</span>
+          <span>Cost per Pack (GHS)</span>
           <input
             value={packPrice}
             onChange={(e) => {
