@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   ALL_ITEM_CATEGORIES,
+  Decimal,
   getMeasurementUnit,
   inferMeasurementUnit,
   MEASUREMENT_UNITS,
@@ -12,6 +13,8 @@ import {
 } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
+import { Modal } from "../../../components/Modal";
+import { PackCostCalculator } from "../../../components/PackCostCalculator";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
@@ -298,14 +301,17 @@ export default function StockItemsManagementPage() {
         {msg && <p style={{ margin: 0, color: oystaTheme.colors.status.ok, fontWeight: 600 }}>{msg}</p>}
         {err && <p style={{ margin: 0, color: oystaTheme.colors.status.danger, fontWeight: 600 }}>{err}</p>}
 
-        {showForm && (
+        <Modal
+          open={showForm}
+          onClose={() => setShowForm(false)}
+          disableClose={saving}
+          maxWidth="840px"
+          ariaLabel={editingItem ? `Edit ${editingItem.name}` : "Create New Stock Item"}
+        >
           <form
             onSubmit={handleSave}
             style={{
-              backgroundColor: "#fff",
-              padding: "1.1rem 1.15rem",
-              borderRadius: "0.75rem",
-              border: `1px solid ${oystaTheme.colors.orange[500]}60`,
+              padding: "1.35rem",
               display: "grid",
               gap: "1rem",
               minWidth: 0,
@@ -313,18 +319,35 @@ export default function StockItemsManagementPage() {
               overflow: "visible",
             }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h2 style={{ margin: 0, fontSize: "1.1rem", color: oystaTheme.colors.navy[900] }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem" }}>
+              <h2 style={{ margin: 0, fontSize: "1.15rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
                 {editingItem ? `Edit ${editingItem.name} (${editingItem.code})` : "Create New Stock Item"}
               </h2>
               <button
                 type="button"
                 onClick={() => setShowForm(false)}
-                style={{ background: "none", border: "1px solid #CBD5E1", borderRadius: "0.35rem", padding: "0.3rem 0.65rem", cursor: "pointer" }}
+                disabled={saving}
+                style={{ background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: "0.4rem", padding: "0.35rem 0.7rem", fontWeight: 700, cursor: "pointer" }}
               >
-                Cancel
+                Close
               </button>
             </div>
+
+            {err && (
+              <div
+                style={{
+                  backgroundColor: "#FEF2F2",
+                  border: "1px solid #FCA5A5",
+                  color: "#991B1B",
+                  borderRadius: "0.5rem",
+                  padding: "0.6rem 0.8rem",
+                  fontSize: "0.84rem",
+                  fontWeight: 600,
+                }}
+              >
+                {err}
+              </div>
+            )}
 
             <div className="oysta-form-grid">
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
@@ -444,6 +467,24 @@ export default function StockItemsManagementPage() {
               </label>
             </div>
 
+            <PackCostCalculator
+              key={editingItem?.id ?? "new"}
+              baseUnit={getMeasurementUnit(measurementUnit).baseUnit}
+              defaultPackSize={
+                editingItem?.packConversions.find((p) => p.isDefaultPurchase)?.baseUnitsPerPack
+                  ? String(Number(editingItem.packConversions.find((p) => p.isDefaultPurchase)!.baseUnitsPerPack))
+                  : undefined
+              }
+              onApplyUnitCost={(costPerBase) => {
+                const unitDef = getMeasurementUnit(measurementUnit);
+                const converted = new Decimal(costPerBase)
+                  .mul(new Decimal(unitDef.factorToBase))
+                  .toDecimalPlaces(6, Decimal.ROUND_HALF_UP)
+                  .toString();
+                setUnitCostPerBase(converted);
+              }}
+            />
+
             <div className="oysta-form-footer">
               <label
                 style={{
@@ -478,7 +519,7 @@ export default function StockItemsManagementPage() {
               </button>
             </div>
           </form>
-        )}
+        </Modal>
 
         <div className="oysta-filter-bar">
           <input

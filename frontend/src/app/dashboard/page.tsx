@@ -6,6 +6,7 @@ import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../components/AuthGuard";
 import { Modal } from "../../components/Modal";
 import { AddVariantModal, CopyToOutletModal, CreateMenuProductModal } from "../../components/OutletVariantModal";
+import { PackCostCalculator } from "../../components/PackCostCalculator";
 import { PageLoader } from "../../components/PageLoader";
 import { Pagination } from "../../components/Pagination";
 import { RecipeMarginModal, type MarginDetailRow } from "../../components/RecipeMarginModal";
@@ -1315,6 +1316,15 @@ export default function DashboardPage() {
                   </span>
                 )}
               </div>
+
+              <PackCostCalculator
+                key={`${editingRow.itemId}-${editingRow.locationCode}`}
+                baseUnit={editingRow.baseUnit}
+                onApplyUnitCost={(cost) => {
+                  setEditCost(cost);
+                  setClearCostFlag(false);
+                }}
+              />
 
               <div style={{ display: "grid", gap: "0.3rem" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
