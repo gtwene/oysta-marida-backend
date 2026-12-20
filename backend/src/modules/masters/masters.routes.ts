@@ -13,6 +13,7 @@ import {
   listLocations,
   listOutlets,
   listSuppliers,
+  previewNextItemCode,
   searchItems,
   updateItemWithPacks,
 } from "./masters.service.js";
@@ -20,7 +21,7 @@ import {
 export const mastersRouter: Router = Router();
 
 const createItemSchema = z.object({
-  code: z.string().min(2).max(40),
+  code: z.string().optional(),
   name: z.string().min(2).max(200),
   specification: z.string().optional(),
   category: z.string().min(2),
@@ -103,6 +104,20 @@ mastersRouter.get("/items", authenticate, async (req: AuthenticatedRequest, res:
     next(err);
   }
 });
+
+mastersRouter.get(
+  "/items/next-code",
+  authenticate,
+  requirePermission("masters:write"),
+  async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const nextCode = await previewNextItemCode();
+      res.json({ nextCode });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 mastersRouter.post(
   "/items",

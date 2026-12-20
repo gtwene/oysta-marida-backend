@@ -658,7 +658,7 @@ export default function FinancePage() {
                                 <td style={{ padding: "0.55rem", fontWeight: 600 }}>{l.itemName}</td>
                                 <td style={{ padding: "0.55rem" }}>{l.locationName}</td>
                                 <td style={{ padding: "0.55rem", whiteSpace: "nowrap" }}>{fmtQtyCompact(l.inputQty ?? l.baseQty)} {l.inputUnit ?? l.baseUnit}</td>
-                                <td style={{ padding: "0.55rem", whiteSpace: "nowrap" }}>{fmtGhs(l.unitCost, 4)}</td>
+                                <td style={{ padding: "0.55rem", whiteSpace: "nowrap" }}>{fmtGhs(l.unitCost)}</td>
                                 <td style={{ padding: "0.55rem", fontWeight: 700, whiteSpace: "nowrap" }}>{fmtGhs(l.totalCost)}</td>
                               </tr>
                             ))}

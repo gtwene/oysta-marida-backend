@@ -64,6 +64,7 @@ export default function StockItemsManagementPage() {
   const [editingItem, setEditingItem] = useState<ItemRow | null>(null);
   const [saving, setSaving] = useState(false);
   const [code, setCode] = useState("");
+  const [nextCode, setNextCode] = useState("OYST-000001");
   const [name, setName] = useState("");
   const [category, setCategory] = useState("Dry Foods");
   const [measurementUnit, setMeasurementUnit] = useState<MeasurementUnitCode>("KG");
@@ -121,9 +122,38 @@ export default function StockItemsManagementPage() {
     });
   }, [items, search, modeFilter, catFilter]);
 
+  const computeFallbackNextCode = useCallback(() => {
+    let maxSeq = 0;
+    for (const item of items) {
+      const m = /^OYST-(\d+)$/i.exec(item.code.trim());
+      if (m) {
+        const n = Number.parseInt(m[1]!, 10);
+        if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+      }
+    }
+    return `OYST-${String(maxSeq + 1).padStart(6, "0")}`;
+  }, [items]);
+
+  const loadNextCode = useCallback(async () => {
+    const token = getStoredToken();
+    if (!token) return;
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/masters/items/next-code`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const d = (await res.json()) as { nextCode?: string };
+        if (d.nextCode) setNextCode(d.nextCode);
+      }
+    } catch {
+      // keep client-computed fallback preview
+    }
+  }, []);
+
   function openCreate() {
     setEditingItem(null);
     setCode("");
+    setNextCode(computeFallbackNextCode());
     setName("");
     setCategory("Dry Foods");
     setMeasurementUnit("KG");
@@ -136,6 +166,7 @@ export default function StockItemsManagementPage() {
     setErr(null);
     setMsg(null);
     setShowForm(true);
+    void loadNextCode();
   }
 
   function openEdit(item: ItemRow) {
@@ -217,7 +248,6 @@ export default function StockItemsManagementPage() {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
           body: JSON.stringify({
-            code: code.trim().toUpperCase(),
             name: name.trim(),
             category,
             baseUnit: unitDef.baseUnit,
@@ -228,12 +258,12 @@ export default function StockItemsManagementPage() {
             ...(costPerBase ? { initialUnitCostPerBase: costPerBase } : {}),
           }),
         });
-        const body = (await res.json()) as { error?: { message: string } };
+        const body = (await res.json()) as { item?: { code: string }; error?: { message: string } };
         if (!res.ok) {
           setErr(body.error?.message ?? "Failed to create item");
           return;
         }
-        setMsg(`Created stock item ${name.trim()} (${code.trim().toUpperCase()}).`);
+        setMsg(`Created stock item ${name.trim()} (${body.item?.code ?? nextCode}).`);
       }
       setShowForm(false);
       await loadItems();
@@ -351,14 +381,20 @@ export default function StockItemsManagementPage() {
 
             <div className="oysta-form-grid">
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>Item Code</span>
+                <span>Item Code (System-Generated)</span>
                 <input
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  disabled={Boolean(editingItem)}
-                  required
-                  placeholder="e.g. WINGS-BOX"
-                  style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
+                  value={editingItem ? code : `${nextCode} (Auto-generated)`}
+                  disabled
+                  readOnly
+                  style={{
+                    padding: "0.55rem",
+                    border: "1px solid #CBD5E1",
+                    borderRadius: "0.45rem",
+                    backgroundColor: "#F1F5F9",
+                    color: "#475569",
+                    fontFamily: "monospace",
+                    fontWeight: 700,
+                  }}
                 />
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
@@ -629,7 +665,7 @@ export default function StockItemsManagementPage() {
                           {defPack ? `${defPack.packName} (${fmtQtyCompact(defPack.baseUnitsPerPack)} ${item.baseUnit})` : "—"}
                         </td>
                         <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
-                          {item.latestCostPerBase ? fmtGhs(item.latestCostPerBase, 4) : "UNCOSTED"}
+                          {item.latestCostPerBase ? fmtGhs(item.latestCostPerBase) : "UNCOSTED"}
                         </td>
                         <td style={{ padding: "0.68rem" }}>
                           <span

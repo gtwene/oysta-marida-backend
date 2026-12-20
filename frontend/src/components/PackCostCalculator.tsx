@@ -71,7 +71,7 @@ export function PackCostCalculator({
       const p = new Decimal(pStr);
       const s = new Decimal(sStr);
       if (p.isFinite() && s.isFinite() && p.gt(0) && s.gt(0)) {
-        const unitCost = p.div(s).toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toFixed(6);
+        const unitCost = p.div(s).toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString();
         onApplyUnitCost(unitCost);
       }
     } catch {
@@ -89,7 +89,7 @@ export function PackCostCalculator({
       if (p.isFinite() && s.isFinite() && p.gt(0) && s.gt(0)) {
         validPrice = p;
         validSize = s;
-        computedDisplay = p.div(s).toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4);
+        computedDisplay = p.div(s).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
       }
     }
   } catch {
@@ -179,7 +179,7 @@ export function PackCostCalculator({
             borderRadius: "0.4rem",
           }}
         >
-          Auto Unit Cost: <strong>GHS {computedDisplay}</strong> per {unitLabel} ({fmtGhs(validPrice.toString())} ÷ {fmtInt(validSize.toString())} {unitLabel})
+          Auto Unit Cost: <strong>{fmtGhs(computedDisplay)}</strong> per {unitLabel} ({fmtGhs(validPrice.toString())} ÷ {fmtInt(validSize.toString())} {unitLabel})
         </div>
       )}
     </div>

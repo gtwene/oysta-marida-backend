@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { Decimal, ErrorCode } from "@oysta/shared";
-import type { BaseUnit, ItemHandlingMode, PrismaClient, StorageType } from "@prisma/client";
+import type { BaseUnit, ItemHandlingMode, Prisma, PrismaClient, StorageType } from "@prisma/client";
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
@@ -93,9 +93,132 @@ export async function searchItems(
   });
 }
 
+export const ITEM_CODE_PREFIX = "OYST-";
+const ITEM_CODE_LOCK_KEY = 8801001;
+
+export function formatItemCode(seq: number): string {
+  return `${ITEM_CODE_PREFIX}${String(seq).padStart(6, "0")}`;
+}
+
+export function extractOystSequence(code: string): number | null {
+  const match = /^OYST-(\d+)$/i.exec(code.trim());
+  if (!match) return null;
+  const num = Number.parseInt(match[1]!, 10);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+async function allocateNextItemCode(
+  tx: Prisma.TransactionClient | PrismaClient,
+): Promise<string> {
+  if (typeof (tx as { $executeRawUnsafe?: unknown }).$executeRawUnsafe === "function") {
+    await (tx as PrismaClient).$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${ITEM_CODE_LOCK_KEY})`);
+  }
+  const existing = await tx.item.findMany({
+    where: { code: { startsWith: ITEM_CODE_PREFIX } },
+    select: { code: true },
+  });
+  let maxSeq = 0;
+  for (const row of existing) {
+    const seq = extractOystSequence(row.code);
+    if (seq !== null && seq > maxSeq) {
+      maxSeq = seq;
+    }
+  }
+  return formatItemCode(maxSeq + 1);
+}
+
+export async function previewNextItemCode(db: PrismaClient = prisma): Promise<string> {
+  const existing = await db.item.findMany({
+    where: { code: { startsWith: ITEM_CODE_PREFIX } },
+    select: { code: true },
+  });
+  let maxSeq = 0;
+  for (const row of existing) {
+    const seq = extractOystSequence(row.code);
+    if (seq !== null && seq > maxSeq) {
+      maxSeq = seq;
+    }
+  }
+  return formatItemCode(maxSeq + 1);
+}
+
+export async function renumberLegacyItemCodes(
+  actorId: string | null,
+  db: PrismaClient = prisma,
+) {
+  return db.$transaction(async (tx) => {
+    if (typeof (tx as { $executeRawUnsafe?: unknown }).$executeRawUnsafe === "function") {
+      await (tx as PrismaClient).$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${ITEM_CODE_LOCK_KEY})`);
+    }
+    const allItems = await tx.item.findMany({
+      select: { id: true, code: true, name: true },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+    });
+
+    let maxSeq = 0;
+    const legacyItems: Array<{ id: string; code: string; name: string }> = [];
+    for (const item of allItems) {
+      const seq = extractOystSequence(item.code);
+      if (seq !== null) {
+        if (seq > maxSeq) maxSeq = seq;
+      } else {
+        legacyItems.push(item);
+      }
+    }
+
+    if (legacyItems.length === 0) {
+      return {
+        updatedCount: 0,
+        totalItems: allItems.length,
+        nextCode: formatItemCode(maxSeq + 1),
+        mappings: [] as Array<{ id: string; name: string; oldCode: string; newCode: string }>,
+      };
+    }
+
+    const mappings: Array<{ id: string; name: string; oldCode: string; newCode: string }> = [];
+    for (const item of legacyItems) {
+      maxSeq += 1;
+      const newCode = formatItemCode(maxSeq);
+      await tx.item.update({
+        where: { id: item.id },
+        data: { code: newCode },
+      });
+      mappings.push({
+        id: item.id,
+        name: item.name,
+        oldCode: item.code,
+        newCode,
+      });
+    }
+
+    const nextCode = formatItemCode(maxSeq + 1);
+    await recordAuditEvent(
+      {
+        actorId,
+        action: "ITEM_CODES_RENUMBERED",
+        entityType: "Item",
+        afterJson: {
+          updatedCount: mappings.length,
+          totalItems: allItems.length,
+          nextCode,
+          sampleMappings: mappings.slice(0, 25),
+        },
+      },
+      tx,
+    );
+
+    return {
+      updatedCount: mappings.length,
+      totalItems: allItems.length,
+      nextCode,
+      mappings,
+    };
+  }, { timeout: 120_000, maxWait: 15_000 });
+}
+
 export async function createItemWithPacks(
   input: {
-    code: string;
+    code?: string;
     name: string;
     specification?: string;
     category: string;
@@ -148,10 +271,11 @@ export async function createItemWithPacks(
   }));
 
   return db.$transaction(async (tx) => {
+    const generatedCode = await allocateNextItemCode(tx);
     const item = await tx.item.create({
       data: {
         id: crypto.randomUUID(),
-        code: input.code.trim().toUpperCase(),
+        code: generatedCode,
         name: input.name.trim(),
         specification: input.specification ?? null,
         category: input.category.trim(),

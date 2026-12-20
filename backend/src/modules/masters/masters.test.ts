@@ -5,7 +5,14 @@ import {
   toBaseQuantity,
   toBaseUnitCost,
 } from "@oysta/shared";
-import { createItemWithPacks, deactivateItem, updateItemWithPacks } from "./masters.service.js";
+import {
+  createItemWithPacks,
+  deactivateItem,
+  extractOystSequence,
+  formatItemCode,
+  renumberLegacyItemCodes,
+  updateItemWithPacks,
+} from "./masters.service.js";
 
 describe("Slice 2: Masters & Pack Conversions", () => {
   it("rejects non-positive pack conversion factors", async () => {
@@ -189,5 +196,109 @@ describe("Slice 2: Masters & Pack Conversions", () => {
         }),
       }),
     );
+  });
+
+  it("auto-generates sequential OYST-000001, OYST-000002 item codes on create", async () => {
+    expect(formatItemCode(1)).toBe("OYST-000001");
+    expect(formatItemCode(99)).toBe("OYST-000099");
+    expect(formatItemCode(100)).toBe("OYST-000100");
+    expect(formatItemCode(1000)).toBe("OYST-001000");
+    expect(extractOystSequence("OYST-000014")).toBe(14);
+    expect(extractOystSequence("RICE-LG")).toBeNull();
+
+    const makeMockDb = (existingCodes: Array<{ code: string }>) => {
+      const mockTx = {
+        $executeRawUnsafe: vi.fn().mockResolvedValue(0),
+        item: {
+          findMany: vi.fn().mockResolvedValue(existingCodes),
+          create: vi.fn().mockImplementation(async (args: { data: { code: string; id: string } }) => ({
+            ...args.data,
+            packConversions: [],
+          })),
+        },
+        auditEvent: {
+          create: vi.fn().mockResolvedValue({ id: "aud-1" }),
+        },
+      };
+      const db = {
+        $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+      } as unknown as Parameters<typeof createItemWithPacks>[2];
+      return { db, mockTx };
+    };
+
+    const first = makeMockDb([]);
+    const createdFirst = await createItemWithPacks(
+      {
+        code: "MANUAL-IGNORED",
+        name: "First Item",
+        category: "Dry Foods",
+        baseUnit: "G",
+        packs: [],
+      },
+      "user-1",
+      first.db,
+    );
+    expect(createdFirst.code).toBe("OYST-000001");
+    expect(first.mockTx.$executeRawUnsafe).toHaveBeenCalledTimes(1);
+
+    const next = makeMockDb([{ code: "OYST-000001" }, { code: "OYST-000014" }]);
+    const createdNext = await createItemWithPacks(
+      {
+        name: "Next Item",
+        category: "Dry Foods",
+        baseUnit: "PIECE",
+        packs: [],
+      },
+      "user-1",
+      next.db,
+    );
+    expect(createdNext.code).toBe("OYST-000015");
+  });
+
+  it("renumbers legacy item codes into OYST-000001 sequence idempotently", async () => {
+    const items = [
+      { id: "id-a", code: "WATER-500", name: "Bottled water" },
+      { id: "id-b", code: "OYST-000001", name: "Already numbered" },
+      { id: "id-c", code: "RICE-LG", name: "Long grain rice" },
+    ];
+    const mockTx = {
+      $executeRawUnsafe: vi.fn().mockResolvedValue(0),
+      item: {
+        findMany: vi.fn().mockResolvedValue(items),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      auditEvent: {
+        create: vi.fn().mockResolvedValue({ id: "aud-renum" }),
+      },
+    };
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof renumberLegacyItemCodes>[1];
+
+    const res = await renumberLegacyItemCodes(null, mockDb);
+    expect(res.updatedCount).toBe(2);
+    expect(res.totalItems).toBe(3);
+    expect(res.nextCode).toBe("OYST-000004");
+    expect(mockTx.item.update).toHaveBeenNthCalledWith(1, {
+      where: { id: "id-a" },
+      data: { code: "OYST-000002" },
+    });
+    expect(mockTx.item.update).toHaveBeenNthCalledWith(2, {
+      where: { id: "id-c" },
+      data: { code: "OYST-000003" },
+    });
+    expect(mockTx.auditEvent.create).toHaveBeenCalledTimes(1);
+
+    // Second run when all items already follow OYST-NNNNNN
+    mockTx.item.findMany.mockResolvedValueOnce([
+      { id: "id-b", code: "OYST-000001", name: "Already numbered" },
+      { id: "id-a", code: "OYST-000002", name: "Bottled water" },
+      { id: "id-c", code: "OYST-000003", name: "Long grain rice" },
+    ]);
+    mockTx.item.update.mockClear();
+    const second = await renumberLegacyItemCodes(null, mockDb);
+    expect(second.updatedCount).toBe(0);
+    expect(second.nextCode).toBe("OYST-000004");
+    expect(mockTx.item.update).not.toHaveBeenCalled();
   });
 });

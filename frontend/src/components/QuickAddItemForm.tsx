@@ -31,7 +31,6 @@ interface QuickAddItemFormProps {
 
 export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps) {
   const [name, setName] = useState("");
-  const [code, setCode] = useState("");
   const [category, setCategory] = useState("Dry Foods");
   const [measurementUnit, setMeasurementUnit] = useState<MeasurementUnitCode>("KG");
   const [packName, setPackName] = useState("");
@@ -43,10 +42,6 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
     setError(null);
     if (name.trim().length < 2) {
       setError("Enter an item name (at least 2 characters).");
-      return;
-    }
-    if (code.trim() && code.trim().length < 2) {
-      setError("Item code must be at least 2 characters.");
       return;
     }
     if ((packName.trim() && !baseUnitsPerPack.trim()) || (!packName.trim() && baseUnitsPerPack.trim())) {
@@ -62,15 +57,6 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
       setError("Session expired. Please sign in again.");
       return;
     }
-
-    const generatedCode =
-      code.trim().toUpperCase() ||
-      `${name
-        .trim()
-        .toUpperCase()
-        .replace(/[^A-Z0-9]+/g, "-")
-        .replace(/^-|-$/g, "")
-        .slice(0, 24)}-${Math.floor(100 + Math.random() * 900)}`;
 
     const unitDef = getMeasurementUnit(measurementUnit);
     const packs: Array<{ packName: string; baseUnitsPerPack: string; isDefaultPurchase: boolean }> = [];
@@ -97,7 +83,6 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          code: generatedCode,
           name: name.trim(),
           category: category.trim() || "General",
           baseUnit: unitDef.baseUnit,
@@ -155,12 +140,20 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
           />
         </label>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
-          <span>Code (Optional)</span>
+          <span>Item Code (System-Generated)</span>
           <input
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            placeholder="Auto if blank"
-            style={{ padding: "0.5rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem" }}
+            value="Auto-generated (OYST-######)"
+            disabled
+            readOnly
+            style={{
+              padding: "0.5rem",
+              border: "1px solid #CBD5E1",
+              borderRadius: "0.4rem",
+              backgroundColor: "#F1F5F9",
+              color: "#475569",
+              fontFamily: "monospace",
+              fontWeight: 700,
+            }}
           />
         </label>
       </div>

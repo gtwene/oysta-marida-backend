@@ -394,7 +394,7 @@ export function RecipeMarginModal({
             {Number(line.prepYieldFraction) < 1 ? `${(Number(line.prepYieldFraction) * 100).toFixed(0)}%` : "100%"}
           </td>
           <td style={{ padding: "0.55rem 0.65rem", whiteSpace: "nowrap" }}>
-            {line.unitCostGhs !== null ? fmtMoney(line.unitCostGhs, 4) : "—"}
+            {line.unitCostGhs !== null ? fmtMoney(line.unitCostGhs) : "—"}
           </td>
           <td style={{ padding: "0.55rem 0.65rem", fontWeight: 700, whiteSpace: "nowrap" }}>
             {line.lineCostGhs !== null ? fmtMoney(line.lineCostGhs) : "—"}
@@ -727,11 +727,11 @@ export function RecipeMarginModal({
                     line.kind === "ITEM"
                       ? catalogItems.map((it) => ({
                           value: it.id,
-                          label: `${it.code} — ${it.name} (${it.baseUnit}${it.unitCostGhs ? ` · GHS ${it.unitCostGhs}` : " · UNCOSTED"})`,
+                          label: `${it.code} — ${it.name} (${it.baseUnit}${it.unitCostGhs ? ` · ${fmtGhs(it.unitCostGhs)}` : " · UNCOSTED"})`,
                         }))
                       : catalogBatches.map((b) => ({
                           value: b.id,
-                          label: `${b.code} — ${b.name} (${b.batchYieldUnit}${b.unitCostGhs ? ` · GHS ${b.unitCostGhs}` : " · UNCOSTED"})`,
+                          label: `${b.code} — ${b.name} (${b.batchYieldUnit}${b.unitCostGhs ? ` · ${fmtGhs(b.unitCostGhs)}` : " · UNCOSTED"})`,
                         }));
 
                   const pickedItem = line.kind === "ITEM" ? catalogItems.find((i) => i.id === line.refId) : undefined;
@@ -851,7 +851,7 @@ export function RecipeMarginModal({
                             }}
                           >
                             {autoUnitCost !== null
-                              ? `@ ${fmtGhs(autoUnitCost, 4)}/${line.unit}${autoLineCost !== null ? ` → ${fmtGhs(autoLineCost)}` : ""}`
+                              ? `@ ${fmtGhs(autoUnitCost)}/${line.unit}${autoLineCost !== null ? ` → ${fmtGhs(autoLineCost)}` : ""}`
                               : "UNCOSTED — set Unit Cost on item"}
                           </span>
                         )}

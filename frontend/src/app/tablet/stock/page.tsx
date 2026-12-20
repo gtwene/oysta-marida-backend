@@ -596,7 +596,7 @@ export default function TabletStockPage() {
                     <td style={{ padding: "0.6rem" }}>{r.locationCode}</td>
                     <td style={{ padding: "0.6rem", whiteSpace: "nowrap" }}>{fmtQty(r.bookQty)} {r.baseUnit}</td>
                     <td style={{ padding: "0.6rem", fontWeight: 600, whiteSpace: "nowrap" }}>{fmtQty(r.freeQty)} {r.baseUnit}</td>
-                    <td style={{ padding: "0.6rem", whiteSpace: "nowrap" }}>{fmtGhs(r.avgUnitCost, 4)}</td>
+                    <td style={{ padding: "0.6rem", whiteSpace: "nowrap" }}>{fmtGhs(r.avgUnitCost)}</td>
                     {canDelete && (
                       <td style={{ padding: "0.6rem" }}>
                         <button

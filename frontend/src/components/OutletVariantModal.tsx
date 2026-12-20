@@ -806,7 +806,7 @@ export function CreateMenuProductModal({ open, onClose, onSuccess }: CreateMenuP
                     { value: "", label: "None (link recipe later)" },
                     ...items.map((it) => ({
                       value: it.id,
-                      label: `${it.code} — ${it.name} (${it.baseUnit}${it.unitCostGhs ? ` · GHS ${it.unitCostGhs}` : " · UNCOSTED"})`,
+                      label: `${it.code} — ${it.name} (${it.baseUnit}${it.unitCostGhs ? ` · GHS ${fmtMoney(it.unitCostGhs)}` : " · UNCOSTED"})`,
                     })),
                   ]}
                 />

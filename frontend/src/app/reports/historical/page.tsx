@@ -503,7 +503,7 @@ export default function HistoricalReportsPage() {
                   {fmtGhs(report.stageBreakdown.combinedClosingValueGhs)}
                 </div>
                 <div style={{ fontSize: "0.72rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
-                  S1: {fmtGhs(report.stageBreakdown.stage1ValueGhs, 0)} · S2: {fmtGhs(report.stageBreakdown.stage2ValueGhs, 0)} · S3: {fmtGhs(report.stageBreakdown.stage3ValueGhs, 0)}
+                  S1: {fmtGhs(report.stageBreakdown.stage1ValueGhs)} · S2: {fmtGhs(report.stageBreakdown.stage2ValueGhs)} · S3: {fmtGhs(report.stageBreakdown.stage3ValueGhs)}
                 </div>
               </div>
 
@@ -602,7 +602,7 @@ export default function HistoricalReportsPage() {
                           {pt.label} {isSelected ? "· Selected" : ""}
                         </strong>
                         <span style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>
-                          Close {fmtGhs(pt.closingValueGhs, 0)} · Rcpt {fmtGhs(pt.receiptsValueGhs, 0)} · Sales {fmtGhs(pt.netSalesGhs, 0)} · Waste {fmtGhs(pt.wasteValueGhs, 0)}
+                          Close {fmtGhs(pt.closingValueGhs)} · Rcpt {fmtGhs(pt.receiptsValueGhs)} · Sales {fmtGhs(pt.netSalesGhs)} · Waste {fmtGhs(pt.wasteValueGhs)}
                         </span>
                       </div>
                       <div style={{ display: "grid", gap: "0.2rem" }}>

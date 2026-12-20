@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Decimal } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../components/AuthGuard";
 import { Modal } from "../../components/Modal";
@@ -128,7 +129,16 @@ export default function DashboardPage() {
           : String(numQty)
         : row.bookQty,
     );
-    setEditCost(row.unitCostGhs ?? "");
+    if (row.unitCostGhs !== null && row.unitCostGhs !== "") {
+      try {
+        const d = new Decimal(row.unitCostGhs);
+        setEditCost(d.decimalPlaces() <= 2 ? d.toFixed(2) : d.toString());
+      } catch {
+        setEditCost(row.unitCostGhs);
+      }
+    } else {
+      setEditCost("");
+    }
     setClearCostFlag(false);
     setEditReason("Executive stock/cost adjustment");
     setToast(null);
@@ -740,8 +750,8 @@ export default function DashboardPage() {
                       <text x="68" y="65" textAnchor="middle" fontSize="11" fontWeight="600" fill="#64748B">
                         Total
                       </text>
-                      <text x="68" y="81" textAnchor="middle" fontSize="11" fontWeight="800" fill="#0F172A">
-                        {fmtGhs(totalCategoryVal, 0)}
+                      <text x="68" y="81" textAnchor="middle" fontSize="9.5" fontWeight="800" fill="#0F172A">
+                        {fmtGhs(totalCategoryVal)}
                       </text>
                     </svg>
 
@@ -1349,7 +1359,7 @@ export default function DashboardPage() {
                     if (e.target.value.trim() !== "") setClearCostFlag(false);
                   }}
                   inputMode="decimal"
-                  placeholder={clearCostFlag ? "Will be cleared to UNCOSTED" : "e.g. 0.0500"}
+                  placeholder={clearCostFlag ? "Will be cleared to UNCOSTED" : "e.g. 0.05"}
                   style={{ padding: "0.6rem 0.75rem", backgroundColor: clearCostFlag ? "#FFFBEB" : "#FFFFFF" }}
                 />
               </div>

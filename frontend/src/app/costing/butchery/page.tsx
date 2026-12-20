@@ -291,7 +291,7 @@ export default function BulkYieldMarginPage() {
                   {fmtGhs(result.wholeAnimalGpGhs)} ({result.wholeAnimalGpPct}%)
                 </div>
                 <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
-                  Cost / Usable Gram: {result.costPerUsableGram !== null ? fmtGhs(result.costPerUsableGram, 4) : "N/A"}
+                  Cost / Usable Gram: {result.costPerUsableGram !== null ? fmtGhs(result.costPerUsableGram) : "N/A"}
                 </div>
               </div>
             </section>
