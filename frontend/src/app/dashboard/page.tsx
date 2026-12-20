@@ -100,6 +100,7 @@ export default function DashboardPage() {
   const [inlinePriceVariantId, setInlinePriceVariantId] = useState<string | null>(null);
   const [inlinePriceValue, setInlinePriceValue] = useState("");
   const [savingInlinePrice, setSavingInlinePrice] = useState(false);
+  const [approvingVariantId, setApprovingVariantId] = useState<string | null>(null);
   const [editingRow, setEditingRow] = useState<InventoryDetailRow | null>(null);
   const [editQty, setEditQty] = useState("");
   const [editCost, setEditCost] = useState("");
@@ -182,6 +183,44 @@ export default function DashboardPage() {
       });
     } finally {
       setSavingInlinePrice(false);
+    }
+  }
+
+  async function handleApproveMargin(row: MarginDetailRow) {
+    const token = getStoredToken();
+    if (!token || !row.totalCostGhs) return;
+    if (row.status !== "CHECK" && row.status !== "WATCH") return;
+    setApprovingVariantId(row.variantId);
+    setToast(null);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/recipes/variants/${row.variantId}/approve-margin`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          sellingPriceGhs: row.sellingPriceGhs,
+          totalCostGhs: row.totalCostGhs,
+          originalStatus: row.status,
+        }),
+      });
+      const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      if (!res.ok) {
+        throw new Error(body?.error?.message ?? `Could not confirm status (${res.status})`);
+      }
+      setToast({
+        kind: "success",
+        text: `Marked ${row.item} (${row.outlet}) as OK. It will automatically re-check if cost or price changes.`,
+      });
+      await loadExecutiveDetail();
+    } catch (err) {
+      setToast({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not mark item as OK.",
+      });
+    } finally {
+      setApprovingVariantId(null);
     }
   }
 
@@ -1072,7 +1111,7 @@ export default function DashboardPage() {
                         <th style={{ padding: "0.75rem" }}>Menu / Bar Item</th>
                         <th style={{ padding: "0.75rem" }}>Sell Price (GHS)</th>
                         <th style={{ padding: "0.75rem" }}>Ing. Cost (GHS)</th>
-                        <th style={{ padding: "0.75rem" }}>Pack (GHS)</th>
+                        <th style={{ padding: "0.75rem" }}>Packaging Cost (GHS)</th>
                         <th style={{ padding: "0.75rem" }}>Total Cost (GHS)</th>
                         <th style={{ padding: "0.75rem" }}>GP / Unit (GHS)</th>
                         <th style={{ padding: "0.75rem" }}>GP %</th>
@@ -1218,7 +1257,40 @@ export default function DashboardPage() {
                             <td style={{ padding: "0.7rem", fontWeight: 700, whiteSpace: "nowrap" }}>
                               {r.gpPct !== null ? `${r.gpPct}%` : "N/A"}
                             </td>
-                            <td style={{ padding: "0.7rem" }}><StatusBadge label={r.status} /></td>
+                            <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>
+                              <div style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", flexWrap: "nowrap" }}>
+                                <StatusBadge label={r.status} />
+                                {(r.status === "CHECK" || r.status === "WATCH") && canEditRecipes && r.totalCostGhs !== null && (
+                                  <button
+                                    type="button"
+                                    disabled={approvingVariantId === r.variantId}
+                                    onClick={() => void handleApproveMargin(r)}
+                                    title="Confirm this price & recipe are okay and mark status as OK"
+                                    style={{
+                                      padding: "0.18rem 0.48rem",
+                                      borderRadius: "0.35rem",
+                                      border: "1px solid #16A34A",
+                                      backgroundColor: "#F0FDF4",
+                                      color: "#15803D",
+                                      fontSize: "0.7rem",
+                                      fontWeight: 700,
+                                      cursor: approvingVariantId === r.variantId ? "wait" : "pointer",
+                                      whiteSpace: "nowrap",
+                                    }}
+                                  >
+                                    {approvingVariantId === r.variantId ? "..." : "Mark OK"}
+                                  </button>
+                                )}
+                                {r.marginVerified && (
+                                  <span
+                                    title={`Verified OK${r.marginVerifiedBy ? ` by ${r.marginVerifiedBy}` : ""}`}
+                                    style={{ fontSize: "0.7rem", fontWeight: 700, color: "#15803D", whiteSpace: "nowrap" }}
+                                  >
+                                    ✓ Verified
+                                  </span>
+                                )}
+                              </div>
+                            </td>
                             <td style={{ padding: "0.7rem", whiteSpace: "nowrap" }}>
                               <button
                                 type="button"
@@ -1442,6 +1514,8 @@ export default function DashboardPage() {
             setSelectedMarginVariantId(null);
             setAddVariantRow(row);
           }}
+          onApproveMargin={handleApproveMargin}
+          approvingMargin={Boolean(selectedMarginRow && approvingVariantId === selectedMarginRow.variantId)}
         />
 
         <CopyToOutletModal

@@ -38,6 +38,10 @@ export interface ExecutiveMarginRow {
   foodCostPct: string | null;
   suggestedPriceGhs: string | null;
   status: MenuCostStatus;
+  rawStatus?: MenuCostStatus;
+  marginVerified?: boolean;
+  marginVerifiedBy?: string | null;
+  marginVerifiedAt?: string | null;
   isSample: boolean;
   recipeId: string | null;
   recipeCode: string | null;
@@ -105,11 +109,20 @@ export interface MarginProductInput {
   }>;
 }
 
+export interface MarginApprovalSnapshot {
+  sellingPriceGhs: string;
+  totalCostGhs: string;
+  originalStatus: string;
+  approvedBy: string;
+  approvedAt: string;
+}
+
 export interface ComputeMarginsInput {
   outlets: MarginOutletInput[];
   items: MarginItemInput[];
   recipes: MarginRecipeInput[];
   products: MarginProductInput[];
+  approvedMargins?: Map<string, MarginApprovalSnapshot>;
 }
 
 const MAX_RECIPE_DEPTH = 4;
@@ -610,6 +623,26 @@ export function computeExecutiveMargins(input: ComputeMarginsInput): ExecutiveMa
         minCashMargin,
       });
 
+      const sellingPriceStr = roundCurrency(sellingPrice).toFixed(2);
+      const totalCostStr = roundCurrency(totalCostPerUnit).toFixed(2);
+      let effectiveStatus: MenuCostStatus = pricingEval.status;
+      let marginVerified = false;
+      let marginVerifiedBy: string | null = null;
+      let marginVerifiedAt: string | null = null;
+      if (pricingEval.status === "CHECK" || pricingEval.status === "WATCH") {
+        const approval = input.approvedMargins?.get(variant.id);
+        if (
+          approval &&
+          approval.sellingPriceGhs === sellingPriceStr &&
+          approval.totalCostGhs === totalCostStr
+        ) {
+          effectiveStatus = "OK";
+          marginVerified = true;
+          marginVerifiedBy = approval.approvedBy;
+          marginVerifiedAt = approval.approvedAt;
+        }
+      }
+
       rows.push({
         productId: product.id,
         variantId: variant.id,
@@ -619,15 +652,19 @@ export function computeExecutiveMargins(input: ComputeMarginsInput): ExecutiveMa
         outletName,
         category: product.category,
         item: itemLabel,
-        sellingPriceGhs: roundCurrency(sellingPrice).toFixed(2),
+        sellingPriceGhs: sellingPriceStr,
         ingredientCostGhs: roundCurrency(ingCostPerUnit).toFixed(2),
         packagingCostGhs: roundCurrency(packCostPerUnit).toFixed(2),
-        totalCostGhs: roundCurrency(totalCostPerUnit).toFixed(2),
+        totalCostGhs: totalCostStr,
         gpPerUnitGhs: pricingEval.standardGp,
         gpPct: pricingEval.gpPct,
         foodCostPct: pricingEval.foodCostPct,
         suggestedPriceGhs: pricingEval.suggestedNetPrice ?? suggestedFromTarget,
-        status: pricingEval.status,
+        status: effectiveStatus,
+        rawStatus: pricingEval.status,
+        marginVerified,
+        marginVerifiedBy,
+        marginVerifiedAt,
         isSample: product.isSample,
         recipeId: recipe.id,
         recipeCode: recipe.code,
@@ -647,7 +684,7 @@ export async function loadExecutiveMargins(
   db: PrismaClient,
   outletId?: string,
 ): Promise<ExecutiveMarginRow[]> {
-  const [outlets, products, recipes, items, costVersions, yieldRecords] = await Promise.all([
+  const [outlets, products, recipes, items, costVersions, yieldRecords, marginApprovals] = await Promise.all([
     db.outlet.findMany({ where: { isActive: true } }),
     db.product.findMany({
       where: { isActive: true, ...(outletId ? { outletId } : {}) },
@@ -679,6 +716,11 @@ export async function loadExecutiveMargins(
     }),
     db.yieldRecord.findMany({
       orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
+    }),
+    db.auditEvent.findMany({
+      where: { action: "MARGIN_STATUS_APPROVED", entityType: "ProductVariant" },
+      orderBy: { createdAt: "desc" },
+      include: { actor: { select: { fullName: true, username: true } } },
     }),
   ]);
 
@@ -790,10 +832,28 @@ export async function loadExecutiveMargins(
     })),
   }));
 
+  const approvedMargins = new Map<string, MarginApprovalSnapshot>();
+  for (const ev of marginApprovals) {
+    if (!ev.entityId || approvedMargins.has(ev.entityId)) continue;
+    const json = (ev.afterJson ?? {}) as Record<string, unknown>;
+    if (typeof json.sellingPriceGhs !== "string" || typeof json.totalCostGhs !== "string") continue;
+    approvedMargins.set(ev.entityId, {
+      sellingPriceGhs: json.sellingPriceGhs,
+      totalCostGhs: json.totalCostGhs,
+      originalStatus: typeof json.originalStatus === "string" ? json.originalStatus : "CHECK",
+      approvedBy:
+        typeof json.approvedByName === "string"
+          ? json.approvedByName
+          : (ev.actor?.fullName ?? ev.actor?.username ?? "Manager"),
+      approvedAt: typeof json.approvedAt === "string" ? json.approvedAt : ev.createdAt.toISOString(),
+    });
+  }
+
   return computeExecutiveMargins({
     outlets: outletInputs,
     items: itemInputs,
     recipes: recipeInputs,
     products: productInputs,
+    approvedMargins,
   });
 }

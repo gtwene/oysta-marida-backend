@@ -44,6 +44,10 @@ export interface MarginDetailRow {
   foodCostPct: string | null;
   suggestedPriceGhs: string | null;
   status: string;
+  rawStatus?: string;
+  marginVerified?: boolean;
+  marginVerifiedBy?: string | null;
+  marginVerifiedAt?: string | null;
   isSample: boolean;
   recipeId: string | null;
   recipeCode: string | null;
@@ -121,6 +125,8 @@ interface RecipeMarginModalProps {
   onSaved: (variantId: string, message: string) => Promise<void>;
   onCopyToOutlet?: (row: MarginDetailRow) => void;
   onAddVariant?: (row: MarginDetailRow) => void;
+  onApproveMargin?: (row: MarginDetailRow) => Promise<void>;
+  approvingMargin?: boolean;
 }
 
 export function RecipeMarginModal({
@@ -131,6 +137,8 @@ export function RecipeMarginModal({
   onSaved,
   onCopyToOutlet,
   onAddVariant,
+  onApproveMargin,
+  approvingMargin = false,
 }: RecipeMarginModalProps) {
   const [editMode, setEditMode] = useState(initialEditMode);
   const [expandedBatchIds, setExpandedBatchIds] = useState<Set<string>>(new Set());
@@ -535,7 +543,7 @@ export function RecipeMarginModal({
               </div>
             </div>
             <div style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "0.6rem", padding: "0.65rem 0.8rem" }}>
-              <div style={{ fontSize: "0.72rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Packaging</div>
+              <div style={{ fontSize: "0.72rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Packaging Cost</div>
               <div style={{ fontSize: "1.05rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
                 {fmtGhs(row.packagingCostGhs)}
               </div>
@@ -559,6 +567,65 @@ export function RecipeMarginModal({
               </div>
             </div>
           </div>
+
+          {!editMode && (row.status === "CHECK" || row.status === "WATCH") && canEdit && row.totalCostGhs !== null && onApproveMargin && (
+            <div
+              style={{
+                backgroundColor: "#FFFBEB",
+                border: "1px solid #FCD34D",
+                color: "#92400E",
+                borderRadius: "0.55rem",
+                padding: "0.65rem 0.85rem",
+                fontSize: "0.82rem",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "0.75rem",
+                flexWrap: "wrap",
+              }}
+            >
+              <span>
+                <strong>{row.status}:</strong>{" "}
+                {row.status === "CHECK"
+                  ? "Margin is higher than target — double-check the recipe & selling price, then confirm if everything is right."
+                  : "Cost % is slightly above target — confirm if this price & cost are acceptable."}
+              </span>
+              <button
+                type="button"
+                disabled={approvingMargin}
+                onClick={() => void onApproveMargin(row)}
+                style={{
+                  padding: "0.4rem 0.85rem",
+                  borderRadius: "0.4rem",
+                  border: "1px solid #16A34A",
+                  backgroundColor: "#16A34A",
+                  color: "#FFFFFF",
+                  fontSize: "0.78rem",
+                  fontWeight: 700,
+                  cursor: approvingMargin ? "wait" : "pointer",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {approvingMargin ? "Confirming..." : "Confirm & Mark OK"}
+              </button>
+            </div>
+          )}
+
+          {!editMode && row.marginVerified && (
+            <div
+              style={{
+                backgroundColor: "#ECFDF5",
+                border: "1px solid #A7F3D0",
+                color: "#065F46",
+                borderRadius: "0.55rem",
+                padding: "0.55rem 0.85rem",
+                fontSize: "0.8rem",
+                fontWeight: 600,
+              }}
+            >
+              Verified OK{row.marginVerifiedBy ? ` by ${row.marginVerifiedBy}` : ""} — will automatically re-check if selling price or ingredient cost changes.
+            </div>
+          )}
 
           {!editMode && row.missingCostItems.length > 0 && (
             <div style={{ backgroundColor: "#FFFBEB", border: "1px solid #FCD34D", color: "#92400E", borderRadius: "0.55rem", padding: "0.65rem 0.85rem", fontSize: "0.82rem" }}>
@@ -688,7 +755,7 @@ export function RecipeMarginModal({
                       ) : (
                         <div style={{ display: "flex", flexWrap: "wrap", gap: "1rem", color: "#064E3B", fontWeight: 600 }}>
                           <span>Est. Ing. Cost: <strong>{fmtGhs(estIng)}</strong></span>
-                          <span>Est. Pack: <strong>{fmtGhs(estPack)}</strong></span>
+                          <span>Est. Packaging Cost: <strong>{fmtGhs(estPack)}</strong></span>
                           <span>Est. Total: <strong>{fmtGhs(estTotal)}</strong></span>
                           <span>Est. GP / Unit: <strong>{estGp !== null ? fmtGhs(estGp) : "Enter selling price"}</strong></span>
                           {estGpPct !== null && (

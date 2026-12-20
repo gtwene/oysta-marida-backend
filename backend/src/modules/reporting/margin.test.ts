@@ -367,6 +367,9 @@ describe("Executive recipe margin & breakdown engine", () => {
       yieldRecord: {
         findMany: vi.fn().mockResolvedValue([]),
       },
+      auditEvent: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
     } as unknown as PrismaClient;
 
     const rows = await loadExecutiveMargins(mockDb);
@@ -517,5 +520,73 @@ describe("Executive recipe margin & breakdown engine", () => {
     expect(ginDbl.totalCostGhs).toBe("12.00"); // 60 * 0.20
     expect(wine250.recipeLines[0]?.quantity).toBe("250");
     expect(ginDbl.recipeLines[0]?.quantity).toBe("60");
+  });
+
+  it("marks CHECK/WATCH status as OK when approved for the same price and cost, and re-flags on change", () => {
+    const approvedMargins = new Map([
+      [
+        "vw-check",
+        {
+          sellingPriceGhs: "10.00",
+          totalCostGhs: "2.00",
+          originalStatus: "CHECK",
+          approvedBy: "Albert Eliason",
+          approvedAt: "2026-12-20T15:30:00.000Z",
+        },
+      ],
+    ]);
+
+    const baseInput = {
+      outlets: [
+        { id: "o-tay", code: "TAY", name: "Tayiba", pricingMethod: "COST_PLUS" as const, targetCostPct: "35", minCashMargin: "0" },
+      ],
+      items: [
+        { id: "i-w", code: "000001", name: "Bottled Water", baseUnit: "PIECE", effectiveUnitCost: "2.00", yieldFraction: "1" },
+      ],
+      recipes: [
+        {
+          id: "r-w",
+          code: "RCP-W",
+          name: "Bottled Water",
+          recipeType: "BEVERAGE" as const,
+          productId: "p-w",
+          status: "PUBLISHED" as const,
+          notes: null,
+          batchYieldQty: "1",
+          saleableUnits: "1",
+          lines: [{ id: "lw", itemId: "i-w", subRecipeId: null, quantity: "1", unit: "pc", prepYieldFraction: "1", isPackaging: false, isOptionalGarnish: false }],
+        },
+      ],
+      products: [
+        { id: "p-w", code: "W-TAY", outletId: "o-tay", name: "Bottled Water", category: "Drinks - Bottled", isSample: false, variants: [{ id: "vw-check", code: "W-TAY-STD", name: "Standard", netPrice: "10" }] },
+      ],
+      approvedMargins,
+    };
+
+    const verified = computeExecutiveMargins(baseInput);
+    expect(verified[0]!.status).toBe("OK");
+    expect(verified[0]!.rawStatus).toBe("CHECK");
+    expect(verified[0]!.marginVerified).toBe(true);
+    expect(verified[0]!.marginVerifiedBy).toBe("Albert Eliason");
+
+    // Price changed -> approval invalidates, reverts to CHECK
+    const priceChanged = computeExecutiveMargins({
+      ...baseInput,
+      products: [
+        { id: "p-w", code: "W-TAY", outletId: "o-tay", name: "Bottled Water", category: "Drinks - Bottled", isSample: false, variants: [{ id: "vw-check", code: "W-TAY-STD", name: "Standard", netPrice: "12" }] },
+      ],
+    });
+    expect(priceChanged[0]!.status).toBe("CHECK");
+    expect(priceChanged[0]!.marginVerified).toBe(false);
+
+    // Ingredient cost changed -> approval invalidates, reverts to CHECK
+    const costChanged = computeExecutiveMargins({
+      ...baseInput,
+      items: [
+        { id: "i-w", code: "000001", name: "Bottled Water", baseUnit: "PIECE", effectiveUnitCost: "2.20", yieldFraction: "1" },
+      ],
+    });
+    expect(costChanged[0]!.status).toBe("CHECK");
+    expect(costChanged[0]!.marginVerified).toBe(false);
   });
 });
