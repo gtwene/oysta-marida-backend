@@ -6,6 +6,7 @@ import { loadEnv, type AppEnv } from "./config/env.js";
 import { errorHandler, requestIdMiddleware } from "./lib/errors.js";
 import { adminRouter } from "./modules/admin/admin.routes.js";
 import { approvalsRouter } from "./modules/approvals/approvals.routes.js";
+import { auditContextMiddleware } from "./modules/audit/audit-context.js";
 import { auditRouter } from "./modules/audit/audit.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { barRouter } from "./modules/bar/bar.routes.js";
@@ -40,6 +41,7 @@ export function createApp(env: AppEnv = loadEnv()): Express {
   app.use(express.json({ limit: "2mb" }));
   app.use(cookieParser() as unknown as RequestHandler);
   app.use(requestIdMiddleware);
+  app.use(auditContextMiddleware);
 
   app.get("/health", (_req: Request, res: Response) => {
     res.status(200).json({

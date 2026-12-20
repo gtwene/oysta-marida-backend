@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { ErrorCode } from "@oysta/shared";
 import { AppError } from "../../lib/errors.js";
+import { setAuditActor } from "../audit/audit-context.js";
 import { verifyAccessToken, type AuthContext } from "./auth.service.js";
 
 export interface AuthenticatedRequest extends Request {
@@ -17,6 +18,7 @@ export function authenticate(req: AuthenticatedRequest, _res: Response, next: Ne
   const token = header.slice("Bearer ".length).trim();
   try {
     req.auth = verifyAccessToken(token);
+    setAuditActor(req.auth.userId, req.auth.username, req.auth.roles);
     next();
   } catch (err) {
     next(err);

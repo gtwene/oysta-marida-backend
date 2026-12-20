@@ -400,10 +400,20 @@ export async function updateItemWithPacks(
   }
 
   return db.$transaction(async (tx) => {
-    const existing = await tx.item.findUnique({ where: { id: itemId } });
+    const existing = await tx.item.findUnique({
+      where: { id: itemId },
+      include: { packConversions: { where: { isActive: true }, orderBy: { isDefaultPurchase: "desc" } } },
+    });
     if (!existing) {
       throw new AppError(404, ErrorCode.NOT_FOUND, "Item not found");
     }
+    const prevCost =
+      typeof (tx as { costVersion?: { findFirst?: unknown } }).costVersion?.findFirst === "function"
+        ? await tx.costVersion.findFirst({
+            where: { itemId, status: { not: "SUPERSEDED" } },
+            orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
+          })
+        : null;
 
     if (input.baseUnit && input.baseUnit !== existing.baseUnit) {
       const ledgerCount = await tx.ledgerEvent.count({ where: { itemId } });
@@ -495,6 +505,15 @@ export async function updateItemWithPacks(
       include: { packConversions: { where: { isActive: true }, orderBy: { isDefaultPurchase: "desc" } } },
     });
 
+    const prevDefaultPack =
+      existing.packConversions?.find((p) => p.isDefaultPurchase) ?? existing.packConversions?.[0] ?? null;
+    const nextDefaultPack =
+      updated?.packConversions?.find((p) => p.isDefaultPurchase) ?? updated?.packConversions?.[0] ?? null;
+    const nextCostPerBase =
+      input.newUnitCostPerBase && new Decimal(input.newUnitCostPerBase).gt(0)
+        ? new Decimal(input.newUnitCostPerBase).toFixed(8)
+        : (prevCost?.unitCostPerBase?.toString() ?? null);
+
     await recordAuditEvent(
       {
         actorId,
@@ -502,18 +521,32 @@ export async function updateItemWithPacks(
         entityType: "Item",
         entityId: itemId,
         beforeJson: {
+          code: existing.code,
           name: existing.name,
           category: existing.category,
           baseUnit: existing.baseUnit,
           handlingMode: existing.handlingMode,
+          storageType: existing.storageType,
+          isCritical: existing.isCritical,
           isActive: existing.isActive,
+          defaultPack: prevDefaultPack
+            ? `${prevDefaultPack.packName} (${prevDefaultPack.baseUnitsPerPack.toString()})`
+            : null,
+          unitCostPerBase: prevCost?.unitCostPerBase?.toString() ?? null,
         },
         afterJson: {
+          code: updated?.code,
           name: updated?.name,
           category: updated?.category,
           baseUnit: updated?.baseUnit,
           handlingMode: updated?.handlingMode,
+          storageType: updated?.storageType,
+          isCritical: updated?.isCritical,
           isActive: updated?.isActive,
+          defaultPack: nextDefaultPack
+            ? `${nextDefaultPack.packName} (${nextDefaultPack.baseUnitsPerPack.toString()})`
+            : null,
+          unitCostPerBase: nextCostPerBase,
         },
       },
       tx,

@@ -10,7 +10,7 @@ import { clearAuthSession, getApiUrl, getStoredToken, type ClientAuthUser } from
 interface NavItem {
   href: string;
   label: string;
-  icon: "home" | "chart" | "calendar" | "wallet" | "scissors" | "alert" | "users" | "grid" | "box" | "receive" | "cut" | "clipboard" | "transfer" | "check" | "cash" | "trash";
+  icon: "home" | "chart" | "calendar" | "wallet" | "scissors" | "alert" | "shield" | "users" | "grid" | "box" | "receive" | "cut" | "clipboard" | "transfer" | "check" | "cash" | "trash";
   permission?: string;
 }
 
@@ -20,6 +20,7 @@ const MANAGEMENT_NAV: NavItem[] = [
   { href: "/finance", label: "Finance & Payables", icon: "wallet", permission: "finance:clear" },
   { href: "/costing/butchery", label: "Bulk Yield & Margin", icon: "scissors", permission: "reports:read" },
   { href: "/exceptions", label: "Exceptions & Approvals", icon: "alert", permission: "approvals:read" },
+  { href: "/audit", label: "Audit Trail", icon: "shield", permission: "audit:read" },
   { href: "/admin/users", label: "Users & Locations", icon: "users", permission: "admin:users" },
 ];
 
@@ -46,6 +47,7 @@ function NavIcon({ name }: { name: NavItem["icon"] }) {
     wallet: "M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zm13 5h4",
     scissors: "M6 6l12 12M6 18L18 6",
     alert: "M12 9v4m0 4h.01M10.3 3.9L1.8 18.5A1.5 1.5 0 0 0 3.1 20.8h17.8a1.5 1.5 0 0 0 1.3-2.3L13.7 3.9a1.5 1.5 0 0 0-2.6 0z",
+    shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
     users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m7-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm11 10v-2a4 4 0 0 0-3-3.87",
     grid: "M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z",
     box: "M21 8l-9-5-9 5v8l9 5 9-5V8zm-9 4L3 8m9 4l9-4m-9 4v9",

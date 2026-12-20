@@ -4,6 +4,7 @@ import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
+import { recordAuditEvent } from "../audit/audit.service.js";
 import { authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
 import { classifyAgeingBucket, computeInvoiceOutstanding } from "./finance.service.js";
 
@@ -73,6 +74,21 @@ financeRouter.post(
           createdById: req.auth!.userId,
         },
       });
+      await recordAuditEvent({
+        actorId: req.auth!.userId,
+        action: "SUPPLIER_INVOICE_CREATED",
+        entityType: "SupplierInvoice",
+        entityId: invoice.id,
+        afterJson: {
+          invoiceNumber: invoice.invoiceNumber,
+          supplierId: invoice.supplierId,
+          grossPayable: invoice.grossPayable.toString(),
+          invoiceDate: body.invoiceDate,
+          dueDate: body.dueDate,
+          status: invoice.status,
+        },
+        reason: `Supplier invoice ${invoice.invoiceNumber} recorded`,
+      });
       res.status(201).json({ invoice });
     } catch (err) {
       next(err);
@@ -131,6 +147,28 @@ financeRouter.post(
           where: { id: inv.id },
           data: { allocatedPaid: nextPaid.toString(), status: nextStatus },
         });
+        await recordAuditEvent(
+          {
+            actorId: req.auth!.userId,
+            action: "SUPPLIER_PAYMENT_ALLOCATED",
+            entityType: "SupplierInvoice",
+            entityId: inv.id,
+            beforeJson: {
+              allocatedPaid: inv.allocatedPaid.toString(),
+              status: inv.status,
+            },
+            afterJson: {
+              paymentRef: payment.paymentRef,
+              amount: body.amount,
+              method: body.method,
+              paymentDate: body.paymentDate,
+              allocatedPaid: nextPaid.toString(),
+              status: nextStatus,
+            },
+            reason: `Allocated ${body.method} payment ${payment.paymentRef}`,
+          },
+          tx,
+        );
         return { payment, invoice: updatedInv };
       });
 
