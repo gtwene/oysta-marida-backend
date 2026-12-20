@@ -5,7 +5,7 @@ import {
   toBaseQuantity,
   toBaseUnitCost,
 } from "@oysta/shared";
-import { createItemWithPacks, deactivateItem } from "./masters.service.js";
+import { createItemWithPacks, deactivateItem, updateItemWithPacks } from "./masters.service.js";
 
 describe("Slice 2: Masters & Pack Conversions", () => {
   it("rejects non-positive pack conversion factors", async () => {
@@ -66,5 +66,128 @@ describe("Slice 2: Masters & Pack Conversions", () => {
     expect(inferMeasurementUnit("ML", "1 cl", "10")).toBe("CL");
     expect(inferMeasurementUnit("PIECE", "1 Bottle", "1")).toBe("BOTTLE");
     expect(inferMeasurementUnit("PIECE", "1 Box", "24")).toBe("BOX");
+  });
+
+  it("clears previous default purchase pack before upserting renamed default pack on update", async () => {
+    const existingItem = {
+      id: "item-1",
+      code: "WATER-500",
+      name: "Bottled water 500ml",
+      category: "Bottled Water",
+      baseUnit: "PIECE",
+      handlingMode: "PASS_THROUGH",
+      isActive: true,
+    };
+    const updatedItem = {
+      ...existingItem,
+      packConversions: [
+        { id: "pack-2", packName: "pack of 27", baseUnitsPerPack: "27", isDefaultPurchase: true, isActive: true },
+        { id: "pack-1", packName: "pack of 24", baseUnitsPerPack: "24", isDefaultPurchase: false, isActive: true },
+      ],
+    };
+
+    const mockTx = {
+      item: {
+        findUnique: vi.fn().mockResolvedValueOnce(existingItem).mockResolvedValueOnce(updatedItem),
+        update: vi.fn().mockResolvedValue(existingItem),
+      },
+      packConversion: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        upsert: vi.fn().mockResolvedValue({ id: "pack-2" }),
+        delete: vi.fn(),
+        deleteMany: vi.fn(),
+      },
+      auditEvent: {
+        create: vi.fn().mockResolvedValue({ id: "aud-1" }),
+      },
+    };
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof updateItemWithPacks>[3];
+
+    const result = await updateItemWithPacks(
+      "item-1",
+      {
+        packs: [{ packName: "pack of 27", baseUnitsPerPack: "27", isDefaultPurchase: true }],
+      },
+      "user-1",
+      mockDb,
+    );
+
+    expect(mockTx.packConversion.updateMany).toHaveBeenCalledWith({
+      where: { itemId: "item-1", isDefaultPurchase: true },
+      data: { isDefaultPurchase: false },
+    });
+    expect(mockTx.packConversion.upsert).toHaveBeenCalledWith({
+      where: { itemId_packName: { itemId: "item-1", packName: "pack of 27" } },
+      update: {
+        baseUnitsPerPack: "27",
+        isDefaultPurchase: true,
+        isActive: true,
+      },
+      create: expect.objectContaining({
+        itemId: "item-1",
+        packName: "pack of 27",
+        baseUnitsPerPack: "27",
+        isDefaultPurchase: true,
+        isActive: true,
+        createdById: "user-1",
+      }),
+    });
+    expect(mockTx.packConversion.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+      mockTx.packConversion.upsert.mock.invocationCallOrder[0]!,
+    );
+    expect(mockTx.packConversion.delete).not.toHaveBeenCalled();
+    expect(mockTx.packConversion.deleteMany).not.toHaveBeenCalled();
+    expect(result).toEqual(updatedItem);
+  });
+
+  it("does not clear existing default pack when updating with only non-default packs", async () => {
+    const existingItem = {
+      id: "item-1",
+      code: "WATER-500",
+      name: "Bottled water 500ml",
+      category: "Bottled Water",
+      baseUnit: "PIECE",
+      handlingMode: "PASS_THROUGH",
+      isActive: true,
+    };
+
+    const mockTx = {
+      item: {
+        findUnique: vi.fn().mockResolvedValue(existingItem),
+        update: vi.fn().mockResolvedValue(existingItem),
+      },
+      packConversion: {
+        updateMany: vi.fn(),
+        upsert: vi.fn().mockResolvedValue({ id: "pack-3" }),
+      },
+      auditEvent: {
+        create: vi.fn().mockResolvedValue({ id: "aud-2" }),
+      },
+    };
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof updateItemWithPacks>[3];
+
+    await updateItemWithPacks(
+      "item-1",
+      {
+        packs: [{ packName: "loose 6-pack", baseUnitsPerPack: "6", isDefaultPurchase: false }],
+      },
+      "user-1",
+      mockDb,
+    );
+
+    expect(mockTx.packConversion.updateMany).not.toHaveBeenCalled();
+    expect(mockTx.packConversion.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { itemId_packName: { itemId: "item-1", packName: "loose 6-pack" } },
+        update: expect.objectContaining({
+          isDefaultPurchase: false,
+          isActive: true,
+        }),
+      }),
+    );
   });
 });

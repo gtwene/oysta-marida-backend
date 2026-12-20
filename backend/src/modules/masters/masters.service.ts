@@ -123,6 +123,30 @@ export async function createItemWithPacks(
     }
   }
 
+  const normalizedPacksMap = new Map<
+    string,
+    { packName: string; baseUnitsPerPack: string; isDefaultPurchase: boolean }
+  >();
+  for (const pack of input.packs) {
+    const cleanName = pack.packName.trim();
+    normalizedPacksMap.set(cleanName, {
+      packName: cleanName,
+      baseUnitsPerPack: pack.baseUnitsPerPack,
+      isDefaultPurchase: pack.isDefaultPurchase ?? false,
+    });
+  }
+  const normalizedPacks = Array.from(normalizedPacksMap.values());
+  let lastDefaultPackIdx = -1;
+  for (let i = 0; i < normalizedPacks.length; i++) {
+    if (normalizedPacks[i]!.isDefaultPurchase) {
+      lastDefaultPackIdx = i;
+    }
+  }
+  const finalPacks = normalizedPacks.map((p, i) => ({
+    ...p,
+    isDefaultPurchase: lastDefaultPackIdx >= 0 ? i === lastDefaultPackIdx : false,
+  }));
+
   return db.$transaction(async (tx) => {
     const item = await tx.item.create({
       data: {
@@ -141,11 +165,11 @@ export async function createItemWithPacks(
         densityGPerMl: input.densityGPerMl ?? null,
         createdById: actorId,
         packConversions: {
-          create: input.packs.map((p) => ({
+          create: finalPacks.map((p) => ({
             id: crypto.randomUUID(),
-            packName: p.packName.trim(),
+            packName: p.packName,
             baseUnitsPerPack: p.baseUnitsPerPack,
-            isDefaultPurchase: p.isDefaultPurchase ?? false,
+            isDefaultPurchase: p.isDefaultPurchase,
             createdById: actorId,
           })),
         },
@@ -253,14 +277,30 @@ export async function updateItemWithPacks(
       },
     });
 
-    if (input.packs) {
-      for (const pack of input.packs) {
+    if (input.packs && input.packs.length > 0) {
+      const hasDefaultInBatch = input.packs.some((p) => p.isDefaultPurchase);
+      let lastDefaultIndex = -1;
+      if (hasDefaultInBatch) {
+        await tx.packConversion.updateMany({
+          where: { itemId, isDefaultPurchase: true },
+          data: { isDefaultPurchase: false },
+        });
+        for (let i = 0; i < input.packs.length; i++) {
+          if (input.packs[i]!.isDefaultPurchase) {
+            lastDefaultIndex = i;
+          }
+        }
+      }
+
+      for (let i = 0; i < input.packs.length; i++) {
+        const pack = input.packs[i]!;
         const cleanName = pack.packName.trim();
+        const isDefault = hasDefaultInBatch ? i === lastDefaultIndex : false;
         await tx.packConversion.upsert({
           where: { itemId_packName: { itemId, packName: cleanName } },
           update: {
             baseUnitsPerPack: pack.baseUnitsPerPack,
-            isDefaultPurchase: pack.isDefaultPurchase ?? false,
+            isDefaultPurchase: isDefault,
             isActive: true,
           },
           create: {
@@ -268,7 +308,7 @@ export async function updateItemWithPacks(
             itemId,
             packName: cleanName,
             baseUnitsPerPack: pack.baseUnitsPerPack,
-            isDefaultPurchase: pack.isDefaultPurchase ?? false,
+            isDefaultPurchase: isDefault,
             isActive: true,
             createdById: actorId,
           },
