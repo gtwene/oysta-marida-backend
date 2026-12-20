@@ -8,7 +8,7 @@ import {
 import {
   createItemWithPacks,
   deactivateItem,
-  extractOystSequence,
+  extractItemSequence,
   formatItemCode,
   renumberLegacyItemCodes,
   updateItemWithPacks,
@@ -198,13 +198,14 @@ describe("Slice 2: Masters & Pack Conversions", () => {
     );
   });
 
-  it("auto-generates sequential OYST-000001, OYST-000002 item codes on create", async () => {
-    expect(formatItemCode(1)).toBe("OYST-000001");
-    expect(formatItemCode(99)).toBe("OYST-000099");
-    expect(formatItemCode(100)).toBe("OYST-000100");
-    expect(formatItemCode(1000)).toBe("OYST-001000");
-    expect(extractOystSequence("OYST-000014")).toBe(14);
-    expect(extractOystSequence("RICE-LG")).toBeNull();
+  it("auto-generates sequential 6-digit numeric item codes (000001, 000002) on create", async () => {
+    expect(formatItemCode(1)).toBe("000001");
+    expect(formatItemCode(99)).toBe("000099");
+    expect(formatItemCode(100)).toBe("000100");
+    expect(formatItemCode(1000)).toBe("001000");
+    expect(extractItemSequence("000014")).toBe(14);
+    expect(extractItemSequence("OYST-000014")).toBeNull();
+    expect(extractItemSequence("RICE-LG")).toBeNull();
 
     const makeMockDb = (existingCodes: Array<{ code: string }>) => {
       const mockTx = {
@@ -238,10 +239,10 @@ describe("Slice 2: Masters & Pack Conversions", () => {
       "user-1",
       first.db,
     );
-    expect(createdFirst.code).toBe("OYST-000001");
+    expect(createdFirst.code).toBe("000001");
     expect(first.mockTx.$executeRawUnsafe).toHaveBeenCalledTimes(1);
 
-    const next = makeMockDb([{ code: "OYST-000001" }, { code: "OYST-000014" }]);
+    const next = makeMockDb([{ code: "000001" }, { code: "000014" }]);
     const createdNext = await createItemWithPacks(
       {
         name: "Next Item",
@@ -252,13 +253,13 @@ describe("Slice 2: Masters & Pack Conversions", () => {
       "user-1",
       next.db,
     );
-    expect(createdNext.code).toBe("OYST-000015");
+    expect(createdNext.code).toBe("000015");
   });
 
-  it("renumbers legacy item codes into OYST-000001 sequence idempotently", async () => {
+  it("strips OYST- prefix and renumbers legacy codes into 6-digit numeric sequence idempotently", async () => {
     const items = [
-      { id: "id-a", code: "WATER-500", name: "Bottled water" },
-      { id: "id-b", code: "OYST-000001", name: "Already numbered" },
+      { id: "id-a", code: "OYST-000001", name: "Bottled water" },
+      { id: "id-b", code: "000003", name: "Already numbered" },
       { id: "id-c", code: "RICE-LG", name: "Long grain rice" },
     ];
     const mockTx = {
@@ -278,27 +279,27 @@ describe("Slice 2: Masters & Pack Conversions", () => {
     const res = await renumberLegacyItemCodes(null, mockDb);
     expect(res.updatedCount).toBe(2);
     expect(res.totalItems).toBe(3);
-    expect(res.nextCode).toBe("OYST-000004");
-    expect(mockTx.item.update).toHaveBeenNthCalledWith(1, {
+    expect(res.nextCode).toBe("000005");
+    expect(mockTx.item.update).toHaveBeenCalledWith({
       where: { id: "id-a" },
-      data: { code: "OYST-000002" },
+      data: { code: "000001" },
     });
-    expect(mockTx.item.update).toHaveBeenNthCalledWith(2, {
+    expect(mockTx.item.update).toHaveBeenCalledWith({
       where: { id: "id-c" },
-      data: { code: "OYST-000003" },
+      data: { code: "000004" },
     });
     expect(mockTx.auditEvent.create).toHaveBeenCalledTimes(1);
 
-    // Second run when all items already follow OYST-NNNNNN
+    // Second run when all items already follow pure 6-digit sequence
     mockTx.item.findMany.mockResolvedValueOnce([
-      { id: "id-b", code: "OYST-000001", name: "Already numbered" },
-      { id: "id-a", code: "OYST-000002", name: "Bottled water" },
-      { id: "id-c", code: "OYST-000003", name: "Long grain rice" },
+      { id: "id-a", code: "000001", name: "Bottled water" },
+      { id: "id-b", code: "000003", name: "Already numbered" },
+      { id: "id-c", code: "000004", name: "Long grain rice" },
     ]);
     mockTx.item.update.mockClear();
     const second = await renumberLegacyItemCodes(null, mockDb);
     expect(second.updatedCount).toBe(0);
-    expect(second.nextCode).toBe("OYST-000004");
+    expect(second.nextCode).toBe("000005");
     expect(mockTx.item.update).not.toHaveBeenCalled();
   });
 });

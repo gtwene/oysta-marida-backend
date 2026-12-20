@@ -73,7 +73,7 @@ export default function ExceptionsQueuePage() {
 
   return (
     <AuthGuard requiredPermission="approvals:read">
-      <main style={{ padding: "2rem", fontFamily: "system-ui, sans-serif", maxWidth: "1040px", margin: "0 auto", display: "grid", gap: "1.25rem" }}>
+      <main style={{ width: "100%", fontFamily: "system-ui, sans-serif", display: "grid", gap: "1.25rem" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <h1 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.5rem", fontWeight: 700 }}>
             Manager Exceptions Queue

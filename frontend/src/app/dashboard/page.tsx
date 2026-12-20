@@ -465,7 +465,7 @@ export default function DashboardPage() {
 
   return (
     <AuthGuard requiredPermission="reports:read">
-      <main style={{ maxWidth: "1260px", margin: "0 auto", display: "grid", gap: "1.25rem" }}>
+      <main style={{ width: "100%", display: "grid", gap: "1.25rem" }}>
         <header style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "1rem" }}>
           <div>
             <h1 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.6rem", fontWeight: 800, margin: 0 }}>

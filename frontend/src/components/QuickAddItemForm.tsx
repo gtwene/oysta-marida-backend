@@ -142,7 +142,7 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
           <span>Item Code (System-Generated)</span>
           <input
-            value="Auto-generated (OYST-######)"
+            value="Auto-generated (000001...)"
             disabled
             readOnly
             style={{

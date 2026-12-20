@@ -64,7 +64,7 @@ export default function StockItemsManagementPage() {
   const [editingItem, setEditingItem] = useState<ItemRow | null>(null);
   const [saving, setSaving] = useState(false);
   const [code, setCode] = useState("");
-  const [nextCode, setNextCode] = useState("OYST-000001");
+  const [nextCode, setNextCode] = useState("000001");
   const [name, setName] = useState("");
   const [category, setCategory] = useState("Dry Foods");
   const [measurementUnit, setMeasurementUnit] = useState<MeasurementUnitCode>("KG");
@@ -125,13 +125,13 @@ export default function StockItemsManagementPage() {
   const computeFallbackNextCode = useCallback(() => {
     let maxSeq = 0;
     for (const item of items) {
-      const m = /^OYST-(\d+)$/i.exec(item.code.trim());
+      const m = /^(\d{6,})$/.exec(item.code.trim());
       if (m) {
         const n = Number.parseInt(m[1]!, 10);
         if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
       }
     }
-    return `OYST-${String(maxSeq + 1).padStart(6, "0")}`;
+    return String(maxSeq + 1).padStart(6, "0");
   }, [items]);
 
   const loadNextCode = useCallback(async () => {
@@ -298,7 +298,7 @@ export default function StockItemsManagementPage() {
 
   return (
     <AuthGuard requiredPermission="masters:write">
-      <main className="oysta-main-pad" style={{ maxWidth: "1200px", margin: "0 auto", display: "grid", gap: "1.15rem" }}>
+      <main style={{ width: "100%", display: "grid", gap: "1.15rem" }}>
         <div className="oysta-page-header">
           <div>
             <h1 style={{ margin: 0, color: oystaTheme.colors.navy[900], fontSize: "1.45rem", fontWeight: 800 }}>
@@ -637,7 +637,7 @@ export default function StockItemsManagementPage() {
                     const defPack = item.packConversions.find((p) => p.isDefaultPurchase) ?? item.packConversions[0];
                     return (
                       <tr key={item.id} style={{ borderTop: "1px solid #E2E8F0" }}>
-                        <td style={{ padding: "0.68rem", fontFamily: "monospace", fontWeight: 600 }}>{item.code}</td>
+                        <td style={{ padding: "0.68rem", fontFamily: "monospace", fontWeight: 600, whiteSpace: "nowrap" }}>{item.code}</td>
                         <td style={{ padding: "0.68rem", fontWeight: 700 }}>{item.name}</td>
                         <td style={{ padding: "0.68rem" }}>{item.category}</td>
                         <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
@@ -654,6 +654,8 @@ export default function StockItemsManagementPage() {
                               borderRadius: "999px",
                               fontSize: "0.74rem",
                               fontWeight: 700,
+                              whiteSpace: "nowrap",
+                              display: "inline-block",
                               backgroundColor: item.handlingMode === "PROCESSED" ? "#FEF3C7" : "#E0E7FF",
                               color: item.handlingMode === "PROCESSED" ? "#92400E" : "#1E3A8A",
                             }}

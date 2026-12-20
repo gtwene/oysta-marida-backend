@@ -22,7 +22,7 @@ async function main() {
       }
     }
   } else {
-    console.log("All items already follow the OYST-NNNNNN sequence. No changes made.");
+    console.log("All items already follow the 6-digit numeric sequence (000001...). No changes made.");
   }
 }
 

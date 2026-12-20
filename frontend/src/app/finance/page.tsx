@@ -335,7 +335,7 @@ export default function FinancePage() {
 
   return (
     <AuthGuard requiredPermission="reports:read">
-      <main style={{ padding: "1.5rem", fontFamily: "system-ui, sans-serif", maxWidth: "1150px", margin: "0 auto", display: "grid", gap: "1.25rem" }}>
+      <main style={{ width: "100%", fontFamily: "system-ui, sans-serif", display: "grid", gap: "1.25rem" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
           <div>
             <h1 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.5rem", fontWeight: 700 }}>

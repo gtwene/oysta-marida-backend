@@ -280,7 +280,7 @@ export default function HistoricalReportsPage() {
 
   return (
     <AuthGuard requiredPermission="reports:read">
-      <main style={{ maxWidth: "1360px", margin: "0 auto", display: "grid", gap: "1.15rem" }}>
+      <main style={{ width: "100%", display: "grid", gap: "1.15rem" }}>
         <style>{`
           @media print {
             .oysta-sidebar-desktop,

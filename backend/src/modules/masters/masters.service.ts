@@ -93,15 +93,15 @@ export async function searchItems(
   });
 }
 
-export const ITEM_CODE_PREFIX = "OYST-";
+export const ITEM_CODE_DIGITS = 6;
 const ITEM_CODE_LOCK_KEY = 8801001;
 
 export function formatItemCode(seq: number): string {
-  return `${ITEM_CODE_PREFIX}${String(seq).padStart(6, "0")}`;
+  return String(seq).padStart(ITEM_CODE_DIGITS, "0");
 }
 
-export function extractOystSequence(code: string): number | null {
-  const match = /^OYST-(\d+)$/i.exec(code.trim());
+export function extractItemSequence(code: string): number | null {
+  const match = /^(\d{6,})$/.exec(code.trim());
   if (!match) return null;
   const num = Number.parseInt(match[1]!, 10);
   return Number.isFinite(num) && num > 0 ? num : null;
@@ -114,12 +114,11 @@ async function allocateNextItemCode(
     await (tx as PrismaClient).$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${ITEM_CODE_LOCK_KEY})`);
   }
   const existing = await tx.item.findMany({
-    where: { code: { startsWith: ITEM_CODE_PREFIX } },
     select: { code: true },
   });
   let maxSeq = 0;
   for (const row of existing) {
-    const seq = extractOystSequence(row.code);
+    const seq = extractItemSequence(row.code);
     if (seq !== null && seq > maxSeq) {
       maxSeq = seq;
     }
@@ -129,12 +128,11 @@ async function allocateNextItemCode(
 
 export async function previewNextItemCode(db: PrismaClient = prisma): Promise<string> {
   const existing = await db.item.findMany({
-    where: { code: { startsWith: ITEM_CODE_PREFIX } },
     select: { code: true },
   });
   let maxSeq = 0;
   for (const row of existing) {
-    const seq = extractOystSequence(row.code);
+    const seq = extractItemSequence(row.code);
     if (seq !== null && seq > maxSeq) {
       maxSeq = seq;
     }
@@ -146,74 +144,108 @@ export async function renumberLegacyItemCodes(
   actorId: string | null,
   db: PrismaClient = prisma,
 ) {
-  return db.$transaction(async (tx) => {
-    if (typeof (tx as { $executeRawUnsafe?: unknown }).$executeRawUnsafe === "function") {
-      await (tx as PrismaClient).$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${ITEM_CODE_LOCK_KEY})`);
-    }
-    const allItems = await tx.item.findMany({
-      select: { id: true, code: true, name: true },
-      orderBy: [{ name: "asc" }, { id: "asc" }],
-    });
-
-    let maxSeq = 0;
-    const legacyItems: Array<{ id: string; code: string; name: string }> = [];
-    for (const item of allItems) {
-      const seq = extractOystSequence(item.code);
-      if (seq !== null) {
-        if (seq > maxSeq) maxSeq = seq;
-      } else {
-        legacyItems.push(item);
+  return db.$transaction(
+    async (tx) => {
+      if (typeof (tx as { $executeRawUnsafe?: unknown }).$executeRawUnsafe === "function") {
+        await (tx as PrismaClient).$executeRawUnsafe(`SELECT pg_advisory_xact_lock(${ITEM_CODE_LOCK_KEY})`);
       }
-    }
-
-    if (legacyItems.length === 0) {
-      return {
-        updatedCount: 0,
-        totalItems: allItems.length,
-        nextCode: formatItemCode(maxSeq + 1),
-        mappings: [] as Array<{ id: string; name: string; oldCode: string; newCode: string }>,
-      };
-    }
-
-    const mappings: Array<{ id: string; name: string; oldCode: string; newCode: string }> = [];
-    for (const item of legacyItems) {
-      maxSeq += 1;
-      const newCode = formatItemCode(maxSeq);
-      await tx.item.update({
-        where: { id: item.id },
-        data: { code: newCode },
+      const allItems = await tx.item.findMany({
+        select: { id: true, code: true, name: true },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
       });
-      mappings.push({
-        id: item.id,
-        name: item.name,
-        oldCode: item.code,
-        newCode,
-      });
-    }
 
-    const nextCode = formatItemCode(maxSeq + 1);
-    await recordAuditEvent(
-      {
-        actorId,
-        action: "ITEM_CODES_RENUMBERED",
-        entityType: "Item",
-        afterJson: {
-          updatedCount: mappings.length,
+      const usedCodes = new Set<string>();
+      let maxSeq = 0;
+      const legacyItems: Array<{ id: string; code: string; name: string }> = [];
+      for (const item of allItems) {
+        const seq = extractItemSequence(item.code);
+        if (seq !== null) {
+          usedCodes.add(formatItemCode(seq));
+          if (seq > maxSeq) maxSeq = seq;
+        } else {
+          legacyItems.push(item);
+        }
+      }
+
+      if (legacyItems.length === 0) {
+        return {
+          updatedCount: 0,
           totalItems: allItems.length,
-          nextCode,
-          sampleMappings: mappings.slice(0, 25),
-        },
-      },
-      tx,
-    );
+          nextCode: formatItemCode(maxSeq + 1),
+          mappings: [] as Array<{ id: string; name: string; oldCode: string; newCode: string }>,
+        };
+      }
 
-    return {
-      updatedCount: mappings.length,
-      totalItems: allItems.length,
-      nextCode,
-      mappings,
-    };
-  }, { timeout: 120_000, maxWait: 15_000 });
+      const mappings: Array<{ id: string; name: string; oldCode: string; newCode: string }> = [];
+      for (const item of legacyItems) {
+        const oystMatch = /^OYST-(\d+)$/i.exec(item.code.trim());
+        let newCode: string;
+        if (oystMatch) {
+          const candidateSeq = Number.parseInt(oystMatch[1]!, 10);
+          const candidateCode = formatItemCode(candidateSeq);
+          if (Number.isFinite(candidateSeq) && candidateSeq > 0 && !usedCodes.has(candidateCode)) {
+            newCode = candidateCode;
+            if (candidateSeq > maxSeq) maxSeq = candidateSeq;
+          } else {
+            do {
+              maxSeq += 1;
+              newCode = formatItemCode(maxSeq);
+            } while (usedCodes.has(newCode));
+          }
+        } else {
+          do {
+            maxSeq += 1;
+            newCode = formatItemCode(maxSeq);
+          } while (usedCodes.has(newCode));
+        }
+
+        usedCodes.add(newCode);
+        mappings.push({
+          id: item.id,
+          name: item.name,
+          oldCode: item.code,
+          newCode,
+        });
+      }
+
+      const BATCH_SIZE = 25;
+      for (let i = 0; i < mappings.length; i += BATCH_SIZE) {
+        const batch = mappings.slice(i, i + BATCH_SIZE);
+        await Promise.all(
+          batch.map((m) =>
+            tx.item.update({
+              where: { id: m.id },
+              data: { code: m.newCode },
+            }),
+          ),
+        );
+      }
+
+      const nextCode = formatItemCode(maxSeq + 1);
+      await recordAuditEvent(
+        {
+          actorId,
+          action: "ITEM_CODES_RENUMBERED",
+          entityType: "Item",
+          afterJson: {
+            updatedCount: mappings.length,
+            totalItems: allItems.length,
+            nextCode,
+            sampleMappings: mappings.slice(0, 25),
+          },
+        },
+        tx,
+      );
+
+      return {
+        updatedCount: mappings.length,
+        totalItems: allItems.length,
+        nextCode,
+        mappings,
+      };
+    },
+    { timeout: 120_000, maxWait: 15_000 },
+  );
 }
 
 export async function createItemWithPacks(

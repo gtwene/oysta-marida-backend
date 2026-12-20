@@ -80,7 +80,7 @@ export default function TabletLayout({ children }: { children: ReactNode }) {
   return (
     <AuthGuard loginPath="/tablet/pin">
       <AppShell user={user} headerRight={syncBadges}>
-        <div style={{ maxWidth: "1040px", margin: "0 auto" }}>{children}</div>
+        <div style={{ width: "100%" }}>{children}</div>
       </AppShell>
     </AuthGuard>
   );
