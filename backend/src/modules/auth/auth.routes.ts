@@ -27,14 +27,21 @@ const pinSwitchSchema = z.object({
   pin: z.string().min(4).max(12),
 });
 
-function setRefreshCookie(res: Response, token: string): void {
+function getRefreshCookieOptions() {
   const env = loadEnv();
-  res.cookie("oysta_refresh", token, {
+  const isProd = env.NODE_ENV === "production";
+  return {
     httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    maxAge: 7 * 24 * 60 * 60 * 1000,
+    sameSite: (isProd ? "none" : "lax") as "none" | "lax",
+    secure: isProd,
     path: "/api/v1/auth",
+  };
+}
+
+function setRefreshCookie(res: Response, token: string): void {
+  res.cookie("oysta_refresh", token, {
+    ...getRefreshCookieOptions(),
+    maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
 
@@ -80,18 +87,39 @@ authRouter.post("/refresh", async (req: Request, res: Response, next: NextFuncti
   }
 });
 
+authRouter.post("/extend", authenticate, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const ctx = await buildAuthContext(req.auth!.userId, req.auth!.deviceId);
+    const accessToken = signAccessToken(ctx);
+    const newRefresh = signRefreshToken(ctx.userId);
+    setRefreshCookie(res, newRefresh);
+    res.json({ accessToken, user: ctx });
+  } catch (err) {
+    next(err);
+  }
+});
+
 authRouter.post("/logout", authenticate, async (req: AuthenticatedRequest, res: Response, next) => {
   try {
+    const rawReason =
+      req.body && typeof req.body === "object" && "reason" in req.body
+        ? (req.body as { reason?: unknown }).reason
+        : undefined;
+    const reason =
+      typeof rawReason === "string" && rawReason.trim().length > 0
+        ? rawReason.trim().slice(0, 200)
+        : undefined;
     await recordAuditEvent({
       actorId: req.auth?.userId ?? null,
       deviceId: req.auth?.deviceId ?? null,
       action: "LOGOUT",
       entityType: "User",
       entityId: req.auth?.userId ?? null,
+      reason,
       requestId: res.locals.requestId as string | undefined,
       ipAddress: req.ip,
     });
-    res.clearCookie("oysta_refresh", { path: "/api/v1/auth" });
+    res.clearCookie("oysta_refresh", getRefreshCookieOptions());
     res.status(204).send();
   } catch (err) {
     next(err);

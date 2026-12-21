@@ -1,15 +1,23 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { oystaTheme } from "@oysta/ui";
 import { AppShell } from "./AppShell";
 import {
   clearAuthSession,
+  extendOrRefreshSession,
   getApiUrl,
+  getLastActivityAt,
   getStoredToken,
   getStoredUser,
-  saveAuthSession,
+  getTokenExpMs,
+  IDLE_TIMEOUT_MS,
+  IDLE_WARNING_MS,
+  LAST_ACTIVITY_KEY,
+  TOKEN_KEY,
+  TOKEN_REFRESH_LEAD_MS,
+  touchActivity,
   type ClientAuthUser,
 } from "../lib/auth-client";
 
@@ -30,6 +38,34 @@ export function AuthGuard({
   const pathname = usePathname();
   const [status, setStatus] = useState<"checking" | "authorized" | "forbidden">("checking");
   const [user, setUser] = useState<ClientAuthUser | null>(null);
+  const [warningSecondsLeft, setWarningSecondsLeft] = useState<number | null>(null);
+  const loggingOutRef = useRef(false);
+  const lastTouchRef = useRef(0);
+
+  const performIdleLogout = useCallback(async () => {
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
+    const token = getStoredToken();
+    try {
+      if (token) {
+        await fetch(`${getApiUrl()}/api/v1/auth/logout`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          credentials: "include",
+          body: JSON.stringify({ reason: "Auto-logout after 10 minutes of inactivity" }),
+        });
+      }
+    } catch {
+      // best-effort audit logout call
+    } finally {
+      clearAuthSession();
+      setWarningSecondsLeft(null);
+      router.replace(`${loginPath}?reason=idle`);
+    }
+  }, [loginPath, router]);
 
   useEffect(() => {
     let active = true;
@@ -41,7 +77,38 @@ export function AuthGuard({
         return;
       }
 
+      if (Date.now() - getLastActivityAt() >= IDLE_TIMEOUT_MS) {
+        void performIdleLogout();
+        return;
+      }
+
       const cachedUser = getStoredUser();
+      const applyUser = (nextUser: ClientAuthUser) => {
+        if (!active) return;
+        setUser(nextUser);
+
+        if (nextUser.mustChangePassword && pathname !== "/change-password") {
+          router.replace("/change-password");
+          return;
+        }
+
+        const hasRole =
+          !requiredRoles ||
+          requiredRoles.length === 0 ||
+          nextUser.roles.some((r) => requiredRoles.includes(r));
+        const hasPerm =
+          !requiredPermission ||
+          nextUser.roles.includes("ADMIN") ||
+          nextUser.permissions.includes("*") ||
+          nextUser.permissions.includes(requiredPermission);
+
+        if (!hasRole || !hasPerm) {
+          setStatus("forbidden");
+          return;
+        }
+        setStatus("authorized");
+      };
+
       if (cachedUser) {
         const hasRole =
           !requiredRoles ||
@@ -66,7 +133,20 @@ export function AuthGuard({
         const res = await fetch(`${getApiUrl()}/api/v1/auth/me`, {
           headers: { Authorization: `Bearer ${token}` },
         });
+        if (res.status === 401) {
+          const extended = await extendOrRefreshSession();
+          if (!active) return;
+          if (!extended) {
+            clearAuthSession();
+            router.replace(loginPath);
+            return;
+          }
+          touchActivity();
+          applyUser(extended.user);
+          return;
+        }
         if (!res.ok) {
+          if (cachedUser) return;
           clearAuthSession();
           router.replace(loginPath);
           return;
@@ -79,35 +159,16 @@ export function AuthGuard({
         }
 
         if (!active) return;
-        saveAuthSession(token, data.user);
-        setUser(data.user);
-
-        if (data.user.mustChangePassword && pathname !== "/change-password") {
-          router.replace("/change-password");
-          return;
-        }
-
-        if (
-          requiredRoles &&
-          requiredRoles.length > 0 &&
-          !data.user.roles.some((r) => requiredRoles.includes(r))
-        ) {
-          setStatus("forbidden");
-          return;
-        }
-
-        if (
-          requiredPermission &&
-          !data.user.roles.includes("ADMIN") &&
-          !data.user.permissions.includes("*") &&
-          !data.user.permissions.includes(requiredPermission)
-        ) {
-          setStatus("forbidden");
-          return;
-        }
-
-        setStatus("authorized");
+        localStorage.setItem("oysta_auth_user", JSON.stringify(data.user));
+        applyUser(data.user);
       } catch {
+        // Keep session alive on transient network errors if token hasn't expired and user isn't idle
+        const expMs = getTokenExpMs(token);
+        const notExpired = expMs === null || expMs > Date.now();
+        const notIdle = Date.now() - getLastActivityAt() < IDLE_TIMEOUT_MS;
+        if (cachedUser && notExpired && notIdle) {
+          return;
+        }
         clearAuthSession();
         router.replace(loginPath);
       }
@@ -117,7 +178,124 @@ export function AuthGuard({
     return () => {
       active = false;
     };
-  }, [loginPath, pathname, requiredPermission, requiredRoles, router]);
+  }, [loginPath, pathname, performIdleLogout, requiredPermission, requiredRoles, router]);
+
+  useEffect(() => {
+    if (status !== "authorized") return;
+    touchActivity();
+    lastTouchRef.current = Date.now();
+
+    const onActivity = () => {
+      const now = Date.now();
+      if (now - lastTouchRef.current < 5000) return;
+      lastTouchRef.current = now;
+      touchActivity(now);
+      setWarningSecondsLeft(null);
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TOKEN_KEY && !e.newValue) {
+        router.replace(loginPath);
+      } else if (e.key === LAST_ACTIVITY_KEY && e.newValue) {
+        setWarningSecondsLeft(null);
+      }
+    };
+
+    const checkIdleAndRefresh = () => {
+      const idleMs = Date.now() - getLastActivityAt();
+      if (idleMs >= IDLE_TIMEOUT_MS) {
+        void performIdleLogout();
+        return;
+      }
+      if (idleMs >= IDLE_WARNING_MS) {
+        setWarningSecondsLeft(Math.max(1, Math.ceil((IDLE_TIMEOUT_MS - idleMs) / 1000)));
+        return;
+      }
+      setWarningSecondsLeft(null);
+
+      const token = getStoredToken();
+      if (token) {
+        const expMs = getTokenExpMs(token);
+        if (expMs !== null && expMs - Date.now() <= TOKEN_REFRESH_LEAD_MS) {
+          void extendOrRefreshSession();
+        }
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        checkIdleAndRefresh();
+      }
+    };
+
+    const events = ["mousemove", "mousedown", "keydown", "scroll", "touchstart", "click", "pointerdown"] as const;
+    events.forEach((evt) => window.addEventListener(evt, onActivity, { passive: true }));
+    window.addEventListener("storage", onStorage);
+    document.addEventListener("visibilitychange", onVisibility);
+    const interval = window.setInterval(checkIdleAndRefresh, 5000);
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, onActivity));
+      window.removeEventListener("storage", onStorage);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(interval);
+    };
+  }, [loginPath, performIdleLogout, router, status]);
+
+  const warningBanner =
+    warningSecondsLeft !== null ? (
+      <div
+        role="alert"
+        style={{
+          position: "fixed",
+          bottom: "1.25rem",
+          right: "1.25rem",
+          zIndex: 1100,
+          backgroundColor: "#FFFBEB",
+          border: "1px solid #F59E0B",
+          borderRadius: "0.65rem",
+          padding: "0.85rem 1rem",
+          boxShadow: "0 12px 28px rgba(15, 23, 42, 0.18)",
+          display: "flex",
+          alignItems: "center",
+          gap: "0.85rem",
+          maxWidth: "380px",
+          fontFamily: "system-ui, sans-serif",
+        }}
+      >
+        <div style={{ fontSize: "0.82rem", color: "#92400E", lineHeight: 1.35 }}>
+          <strong>Still working?</strong>
+          <div>Signing out due to inactivity in <strong>{warningSecondsLeft}s</strong>.</div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            const now = Date.now();
+            lastTouchRef.current = now;
+            touchActivity(now);
+            setWarningSecondsLeft(null);
+            const token = getStoredToken();
+            const expMs = token ? getTokenExpMs(token) : null;
+            if (token && expMs !== null && expMs - now <= TOKEN_REFRESH_LEAD_MS) {
+              void extendOrRefreshSession();
+            }
+          }}
+          style={{
+            padding: "0.45rem 0.75rem",
+            borderRadius: "0.4rem",
+            border: "none",
+            backgroundColor: oystaTheme.colors.navy[900],
+            color: "#FFFFFF",
+            fontSize: "0.78rem",
+            fontWeight: 700,
+            cursor: "pointer",
+            whiteSpace: "nowrap",
+          }}
+        >
+          Stay Signed In
+        </button>
+      </div>
+    ) : null;
 
   if (status === "checking") {
     return (
@@ -162,8 +340,18 @@ export function AuthGuard({
   }
 
   if (pathname?.startsWith("/tablet")) {
-    return <>{children}</>;
+    return (
+      <>
+        {children}
+        {warningBanner}
+      </>
+    );
   }
 
-  return <AppShell user={user}>{children}</AppShell>;
+  return (
+    <AppShell user={user}>
+      {children}
+      {warningBanner}
+    </AppShell>
+  );
 }

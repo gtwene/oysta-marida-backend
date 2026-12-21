@@ -2,6 +2,7 @@ import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { errorHandler } from "../../lib/errors.js";
+import { prisma } from "../../lib/prisma.js";
 import { decideApprovalRequest } from "../approvals/approvals.service.js";
 import {
   assertLocationScope,
@@ -10,6 +11,7 @@ import {
   requirePermission,
   type AuthenticatedRequest,
 } from "./auth.middleware.js";
+import { authRouter } from "./auth.routes.js";
 import { hashSecret, signAccessToken, verifySecret, type AuthContext } from "./auth.service.js";
 
 describe("Slice 1: Auth, RBAC, Outlet Scope, Approvals & Audit", () => {
@@ -147,5 +149,59 @@ describe("Slice 1: Auth, RBAC, Outlet Scope, Approvals & Audit", () => {
 
     expect(result.status).toBe("APPROVED");
     expect(mockTx.auditEvent.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("extends active session via POST /api/v1/auth/extend and rejects unauthenticated requests", async () => {
+    const userId = "00000000-0000-4000-8000-000000000099";
+    const userCtx: AuthContext = {
+      userId,
+      username: "g.twene",
+      fullName: "Godfrey Twene",
+      roles: ["ADMIN"],
+      permissions: ["*"],
+      outletIds: [],
+      locationIds: [],
+      hasGlobalScope: true,
+    };
+
+    const spy = vi.spyOn(prisma.user, "findUnique").mockResolvedValue({
+      id: userId,
+      username: "g.twene",
+      fullName: "Godfrey Twene",
+      isActive: true,
+      mustChangePassword: false,
+      roles: [
+        {
+          role: {
+            code: "ADMIN",
+            permissions: [{ permission: { code: "*" } }],
+          },
+        },
+      ],
+      outletScopes: [],
+    } as never);
+
+    try {
+      const app = express();
+      app.use(express.json());
+      app.use("/api/v1/auth", authRouter);
+      app.use(errorHandler);
+
+      // Unauthenticated must be rejected with 401
+      const unauth = await request(app).post("/api/v1/auth/extend");
+      expect(unauth.status).toBe(401);
+
+      // Valid access token must return a renewed token and user context
+      const token = signAccessToken(userCtx);
+      const ok = await request(app)
+        .post("/api/v1/auth/extend")
+        .set("Authorization", `Bearer ${token}`);
+      expect(ok.status).toBe(200);
+      expect(typeof ok.body.accessToken).toBe("string");
+      expect(ok.body.user.userId).toBe(userId);
+      expect(ok.headers["set-cookie"]?.[0]).toContain("oysta_refresh=");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

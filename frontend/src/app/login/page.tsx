@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { oystaTheme } from "@oysta/ui";
 import { getApiUrl, saveAuthSession, type ClientAuthUser } from "../../lib/auth-client";
@@ -10,7 +10,15 @@ export default function LoginPage() {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [idleNotice, setIdleNotice] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("reason") === "idle") {
+      setIdleNotice(true);
+    }
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -84,6 +92,23 @@ export default function LoginPage() {
           </p>
         </div>
 
+        {idleNotice && (
+          <div
+            role="status"
+            style={{
+              backgroundColor: "#FFFBEB",
+              border: "1px solid #FCD34D",
+              color: "#92400E",
+              borderRadius: "0.5rem",
+              padding: "0.65rem 0.85rem",
+              fontSize: "0.84rem",
+              fontWeight: 600,
+            }}
+          >
+            You were signed out after 10 minutes of inactivity. Please sign in to continue.
+          </div>
+        )}
+
         <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.875rem" }}>
           <span>Username or Email</span>
           <input
@@ -94,6 +119,23 @@ export default function LoginPage() {
             style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
           />
         </label>
+
+        {idleNotice && (
+          <div
+            role="status"
+            style={{
+              backgroundColor: "#FFFBEB",
+              border: "1px solid #FCD34D",
+              color: "#92400E",
+              borderRadius: "0.5rem",
+              padding: "0.65rem 0.85rem",
+              fontSize: "0.84rem",
+              fontWeight: 600,
+            }}
+          >
+            You were signed out after 10 minutes of inactivity. Please sign in to continue.
+          </div>
+        )}
 
         <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.875rem" }}>
           <span>Password</span>
