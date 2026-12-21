@@ -302,4 +302,286 @@ describe("Slice 2: Masters & Pack Conversions", () => {
     expect(second.nextCode).toBe("000005");
     expect(mockTx.item.update).not.toHaveBeenCalled();
   });
+
+  it("allows changing baseUnit when ledger history exists but all balances, lots, and reservations are 0 and new cost is supplied", async () => {
+    const existingItem = {
+      id: "item-jw",
+      code: "000089",
+      name: "Johnnie Walker Black 750ml",
+      category: "Spirits & Liquers",
+      baseUnit: "PIECE",
+      handlingMode: "PASS_THROUGH",
+      storageType: "DRY",
+      isCritical: false,
+      isActive: true,
+      packConversions: [],
+    };
+    const updatedItem = { ...existingItem, baseUnit: "ML" };
+
+    const mockTx = {
+      item: {
+        findUnique: vi.fn().mockResolvedValueOnce(existingItem).mockResolvedValueOnce(updatedItem),
+        update: vi.fn().mockResolvedValue(updatedItem),
+      },
+      costVersion: {
+        findFirst: vi.fn().mockResolvedValue({ unitCostPerBase: "460" }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        create: vi.fn().mockResolvedValue({ id: "cv-new" }),
+      },
+      stockBalance: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "bal-1",
+            itemId: "item-jw",
+            locationId: "loc-1",
+            bookQty: "0",
+            usableQty: "0",
+            reservedQty: "0",
+            avgUnitCost: "460",
+            location: { code: "MAIN", name: "Main Store" },
+          },
+        ]),
+        updateMany: vi.fn(),
+      },
+      stockLot: {
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn(),
+      },
+      reservation: {
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn(),
+      },
+      ledgerEvent: {
+        createMany: vi.fn(),
+      },
+      auditEvent: {
+        create: vi.fn().mockResolvedValue({ id: "aud-1" }),
+      },
+    };
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof updateItemWithPacks>[3];
+
+    const res = await updateItemWithPacks(
+      "item-jw",
+      { baseUnit: "ML", newUnitCostPerBase: "0.613333" },
+      "user-1",
+      mockDb,
+    );
+
+    expect(res.baseUnit).toBe("ML");
+    expect(mockTx.item.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "item-jw" },
+        data: expect.objectContaining({ baseUnit: "ML" }),
+      }),
+    );
+    expect(mockTx.ledgerEvent.createMany).not.toHaveBeenCalled();
+    expect(mockTx.stockBalance.updateMany).not.toHaveBeenCalled();
+    expect(mockTx.costVersion.create).toHaveBeenCalledTimes(1);
+    expect(mockTx.auditEvent.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects changing baseUnit with HTTP 400 when previous cost exists and newUnitCostPerBase is missing", async () => {
+    const existingItem = {
+      id: "item-jw",
+      code: "000089",
+      name: "Johnnie Walker Black 750ml",
+      category: "Spirits & Liquers",
+      baseUnit: "PIECE",
+      handlingMode: "PASS_THROUGH",
+      storageType: "DRY",
+      isCritical: false,
+      isActive: true,
+      packConversions: [],
+    };
+    const mockTx = {
+      item: { findUnique: vi.fn().mockResolvedValue(existingItem), update: vi.fn() },
+      costVersion: { findFirst: vi.fn().mockResolvedValue({ unitCostPerBase: "460" }) },
+    };
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof updateItemWithPacks>[3];
+
+    await expect(
+      updateItemWithPacks("item-jw", { baseUnit: "ML" }, "user-1", mockDb),
+    ).rejects.toThrow("Please enter a New Cost per Unit in ML");
+    expect(mockTx.item.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects changing baseUnit with HTTP 409 NON_ZERO_BALANCES when live stock or reservations exist without force-zero", async () => {
+    const existingItem = {
+      id: "item-jw",
+      code: "000089",
+      name: "Johnnie Walker Black 750ml",
+      category: "Spirits & Liquers",
+      baseUnit: "PIECE",
+      handlingMode: "PASS_THROUGH",
+      storageType: "DRY",
+      isCritical: false,
+      isActive: true,
+      packConversions: [],
+    };
+    const mockTx = {
+      item: { findUnique: vi.fn().mockResolvedValue(existingItem), update: vi.fn() },
+      costVersion: { findFirst: vi.fn().mockResolvedValue({ unitCostPerBase: "460" }) },
+      stockBalance: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "bal-1",
+            itemId: "item-jw",
+            locationId: "loc-1",
+            bookQty: "3",
+            usableQty: "2",
+            reservedQty: "1",
+            avgUnitCost: "460",
+            location: { code: "MAIN", name: "Main Store" },
+          },
+        ]),
+      },
+      stockLot: { findMany: vi.fn().mockResolvedValue([]) },
+      reservation: { findMany: vi.fn().mockResolvedValue([]) },
+    };
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof updateItemWithPacks>[3];
+
+    await expect(
+      updateItemWithPacks(
+        "item-jw",
+        { baseUnit: "ML", newUnitCostPerBase: "0.613333" },
+        "user-1",
+        mockDb,
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      details: expect.objectContaining({
+        code: "NON_ZERO_BALANCES",
+        totalBookQty: "3",
+        totalUsableQty: "2",
+        totalReservedQty: "1",
+      }),
+    });
+    expect(mockTx.item.update).not.toHaveBeenCalled();
+  });
+
+  it("force-zeros balances, lots, and active reservations via immutable COUNT_ADJUSTMENT events before changing baseUnit", async () => {
+    const existingItem = {
+      id: "item-jw",
+      code: "000089",
+      name: "Johnnie Walker Black 750ml",
+      category: "Spirits & Liquers",
+      baseUnit: "PIECE",
+      handlingMode: "PASS_THROUGH",
+      storageType: "DRY",
+      isCritical: false,
+      isActive: true,
+      packConversions: [],
+    };
+    const updatedItem = { ...existingItem, baseUnit: "ML" };
+
+    const mockTx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      item: {
+        findUnique: vi.fn().mockResolvedValueOnce(existingItem).mockResolvedValueOnce(updatedItem),
+        update: vi.fn().mockResolvedValue(updatedItem),
+      },
+      costVersion: {
+        findFirst: vi.fn().mockResolvedValue({ unitCostPerBase: "460" }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        create: vi.fn().mockResolvedValue({ id: "cv-new" }),
+      },
+      stockBalance: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "bal-1",
+            itemId: "item-jw",
+            locationId: "loc-1",
+            bookQty: "3",
+            usableQty: "2",
+            reservedQty: "1",
+            avgUnitCost: "460",
+            location: { code: "MAIN", name: "Main Store" },
+          },
+        ]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      stockLot: {
+        findMany: vi.fn().mockResolvedValue([{ id: "lot-1", remainingQty: "3" }]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      reservation: {
+        findMany: vi.fn().mockResolvedValue([{ id: "res-1" }]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      ledgerEvent: {
+        createMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+      auditEvent: {
+        create: vi.fn().mockResolvedValue({ id: "aud-1" }),
+      },
+    };
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof updateItemWithPacks>[3];
+
+    const res = await updateItemWithPacks(
+      "item-jw",
+      {
+        baseUnit: "ML",
+        newUnitCostPerBase: "0.613333",
+        forceZeroBalancesForBaseUnitChange: true,
+        baseUnitChangeReason: "Converting whisky to ml",
+      },
+      "user-1",
+      mockDb,
+    );
+
+    expect(res.baseUnit).toBe("ML");
+    expect(mockTx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(mockTx.ledgerEvent.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          eventType: "COUNT_ADJUSTMENT",
+          itemId: "item-jw",
+          locationId: "loc-1",
+          baseQtyDelta: "-3.000000",
+          unitCost: "460.00000000",
+          totalCost: "-1380.0000",
+          inputUnit: "PIECE",
+          refType: "BaseUnitChangeReset",
+          reason: "Converting whisky to ml",
+          postedById: "user-1",
+        }),
+      ],
+    });
+    expect(mockTx.stockBalance.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["bal-1"] } },
+      data: expect.objectContaining({
+        bookQty: "0",
+        usableQty: "0",
+        reservedQty: "0",
+      }),
+    });
+    expect(mockTx.stockLot.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["lot-1"] } },
+      data: { remainingQty: "0" },
+    });
+    expect(mockTx.reservation.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["res-1"] } },
+      data: { status: "CANCELLED" },
+    });
+    expect(mockTx.costVersion.create).toHaveBeenCalledTimes(1);
+    expect(mockTx.auditEvent.create).toHaveBeenCalledTimes(2);
+    expect(mockTx.auditEvent.create).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: "ITEM_FORCE_ZEROED_FOR_BASE_UNIT_CHANGE",
+          entityType: "Item",
+          entityId: "item-jw",
+        }),
+      }),
+    );
+  });
 });

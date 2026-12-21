@@ -95,6 +95,11 @@ const ACTION_TAXONOMY: Record<string, { category: AuditCategory; severity: Audit
   LOCATION_UPDATED: { category: "USER_ACCESS", severity: "MEDIUM", label: "Location Updated" },
 
   // INVENTORY_LEDGER
+  ITEM_FORCE_ZEROED_FOR_BASE_UNIT_CHANGE: {
+    category: "INVENTORY_LEDGER",
+    severity: "CRITICAL",
+    label: "Stock Force-Zeroed for Base Unit Change",
+  },
   BOOK_QTY_BULK_CLEARED: { category: "INVENTORY_LEDGER", severity: "CRITICAL", label: "Bulk Book Qty Cleared" },
   STOCK_BALANCE_ADJUSTED: { category: "INVENTORY_LEDGER", severity: "HIGH", label: "Stock Balance Adjusted" },
   COUNT_ADJUSTMENT_POSTED: { category: "INVENTORY_LEDGER", severity: "HIGH", label: "Count Adjustment Posted" },

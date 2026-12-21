@@ -9,6 +9,7 @@ import {
 import {
   createItemWithPacks,
   deactivateItem,
+  getItemBaseUnitChangeImpact,
   listLocationPolicies,
   listLocations,
   listOutlets,
@@ -58,6 +59,8 @@ const updateItemSchema = z.object({
   isCritical: z.boolean().optional(),
   isActive: z.boolean().optional(),
   newUnitCostPerBase: z.string().optional(),
+  forceZeroBalancesForBaseUnitChange: z.boolean().optional(),
+  baseUnitChangeReason: z.string().max(300).optional(),
   packs: z
     .array(
       z.object({
@@ -128,6 +131,20 @@ mastersRouter.post(
       const body = createItemSchema.parse(req.body);
       const item = await createItemWithPacks(body, req.auth!.userId);
       res.status(201).json({ item });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+mastersRouter.get(
+  "/items/:id/base-unit-impact",
+  authenticate,
+  requirePermission("masters:write"),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const impact = await getItemBaseUnitChangeImpact(String(req.params.id));
+      res.json(impact);
     } catch (err) {
       next(err);
     }

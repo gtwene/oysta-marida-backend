@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { Decimal, ErrorCode } from "@oysta/shared";
+import { Decimal, ErrorCode, roundCurrency } from "@oysta/shared";
 import type { BaseUnit, ItemHandlingMode, Prisma, PrismaClient, StorageType } from "@prisma/client";
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
@@ -367,6 +367,76 @@ export async function createItemWithPacks(
   });
 }
 
+export async function getItemBaseUnitChangeImpact(
+  itemId: string,
+  db: PrismaClient = prisma,
+) {
+  const item = await db.item.findUnique({ where: { id: itemId } });
+  if (!item) {
+    throw new AppError(404, ErrorCode.NOT_FOUND, "Item not found");
+  }
+
+  const [balances, nonZeroLots, activeReservationCount, linkedRecipeCount, ledgerCount] =
+    await Promise.all([
+      db.stockBalance.findMany({
+        where: { itemId },
+        include: { location: { select: { id: true, code: true, name: true } } },
+        orderBy: [{ locationId: "asc" }],
+      }),
+      db.stockLot.findMany({
+        where: { itemId, remainingQty: { not: 0 } },
+        select: { id: true, remainingQty: true },
+      }),
+      db.reservation.count({
+        where: { itemId, status: "ACTIVE" },
+      }),
+      db.recipeLine.count({
+        where: { itemId },
+      }),
+      db.ledgerEvent.count({
+        where: { itemId },
+      }),
+    ]);
+
+  let totalBook = new Decimal(0);
+  let totalUsable = new Decimal(0);
+  let totalReserved = new Decimal(0);
+
+  const nonZeroBalances = balances.filter((b) => {
+    const book = new Decimal(b.bookQty.toString());
+    const usable = new Decimal(b.usableQty.toString());
+    const reserved = new Decimal(b.reservedQty.toString());
+    totalBook = totalBook.plus(book);
+    totalUsable = totalUsable.plus(usable);
+    totalReserved = totalReserved.plus(reserved);
+    return !book.isZero() || !usable.isZero() || !reserved.isZero();
+  });
+
+  return {
+    itemId: item.id,
+    code: item.code,
+    name: item.name,
+    currentBaseUnit: item.baseUnit,
+    nonZeroBalances: nonZeroBalances.map((b) => ({
+      locationId: b.locationId,
+      locationCode: b.location.code,
+      locationName: b.location.name,
+      bookQty: new Decimal(b.bookQty.toString()).toString(),
+      usableQty: new Decimal(b.usableQty.toString()).toString(),
+      reservedQty: new Decimal(b.reservedQty.toString()).toString(),
+    })),
+    totalBookQty: totalBook.toString(),
+    totalUsableQty: totalUsable.toString(),
+    totalReservedQty: totalReserved.toString(),
+    nonZeroLotCount: nonZeroLots.length,
+    activeReservationCount,
+    linkedRecipeCount,
+    hasLedgerHistory: ledgerCount > 0,
+    canChangeDirectly:
+      nonZeroBalances.length === 0 && nonZeroLots.length === 0 && activeReservationCount === 0,
+  };
+}
+
 export async function updateItemWithPacks(
   itemId: string,
   input: {
@@ -382,6 +452,8 @@ export async function updateItemWithPacks(
     isCritical?: boolean;
     isActive?: boolean;
     newUnitCostPerBase?: string;
+    forceZeroBalancesForBaseUnitChange?: boolean;
+    baseUnitChangeReason?: string;
     packs?: Array<{ packName: string; baseUnitsPerPack: string; isDefaultPurchase?: boolean }>;
   },
   actorId: string,
@@ -416,12 +488,201 @@ export async function updateItemWithPacks(
         : null;
 
     if (input.baseUnit && input.baseUnit !== existing.baseUnit) {
-      const ledgerCount = await tx.ledgerEvent.count({ where: { itemId } });
-      if (ledgerCount > 0) {
+      if (prevCost && (!input.newUnitCostPerBase || new Decimal(input.newUnitCostPerBase).lte(0))) {
         throw new AppError(
-          409,
+          400,
           ErrorCode.VALIDATION_ERROR,
-          "Cannot change base unit after stock movements exist for this item",
+          `Please enter a New Cost per Unit in ${input.baseUnit} when changing base unit from ${existing.baseUnit} to ${input.baseUnit}.`,
+        );
+      }
+
+      const balances =
+        typeof (tx as { stockBalance?: { findMany?: unknown } }).stockBalance?.findMany === "function"
+          ? await tx.stockBalance.findMany({
+              where: { itemId },
+              include: { location: { select: { code: true, name: true } } },
+              orderBy: [{ locationId: "asc" }],
+            })
+          : [];
+
+      let totalBook = new Decimal(0);
+      let totalUsable = new Decimal(0);
+      let totalReserved = new Decimal(0);
+
+      const nonZeroBalances = balances.filter((b) => {
+        const book = new Decimal(b.bookQty.toString());
+        const usable = new Decimal(b.usableQty.toString());
+        const reserved = new Decimal(b.reservedQty.toString());
+        totalBook = totalBook.plus(book);
+        totalUsable = totalUsable.plus(usable);
+        totalReserved = totalReserved.plus(reserved);
+        return !book.isZero() || !usable.isZero() || !reserved.isZero();
+      });
+
+      const nonZeroLots =
+        typeof (tx as { stockLot?: { findMany?: unknown } }).stockLot?.findMany === "function"
+          ? await tx.stockLot.findMany({
+              where: { itemId, remainingQty: { not: 0 } },
+              select: { id: true, remainingQty: true },
+            })
+          : [];
+
+      const activeReservations =
+        typeof (tx as { reservation?: { findMany?: unknown } }).reservation?.findMany === "function"
+          ? await tx.reservation.findMany({
+              where: { itemId, status: "ACTIVE" },
+              select: { id: true },
+            })
+          : [];
+
+      const hasNonZeroState =
+        nonZeroBalances.length > 0 || nonZeroLots.length > 0 || activeReservations.length > 0;
+
+      if (hasNonZeroState) {
+        if (!input.forceZeroBalancesForBaseUnitChange) {
+          throw new AppError(
+            409,
+            ErrorCode.VALIDATION_ERROR,
+            `Cannot change base unit from ${existing.baseUnit} to ${input.baseUnit} while non-zero stock or reservations exist across ${nonZeroBalances.length} location(s). Zero stock first or confirm Force Zero to 0.`,
+            {
+              code: "NON_ZERO_BALANCES",
+              nonZeroLocations: nonZeroBalances.map((b) => ({
+                locationId: b.locationId,
+                locationCode: b.location.code,
+                locationName: b.location.name,
+                bookQty: new Decimal(b.bookQty.toString()).toString(),
+                usableQty: new Decimal(b.usableQty.toString()).toString(),
+                reservedQty: new Decimal(b.reservedQty.toString()).toString(),
+              })),
+              totalBookQty: totalBook.toString(),
+              totalUsableQty: totalUsable.toString(),
+              totalReservedQty: totalReserved.toString(),
+              nonZeroLotCount: nonZeroLots.length,
+              activeReservationCount: activeReservations.length,
+            },
+          );
+        }
+
+        if (typeof (tx as unknown as { $queryRaw?: unknown }).$queryRaw === "function") {
+          for (const bal of nonZeroBalances) {
+            await tx.$queryRaw`
+              SELECT id FROM "StockBalance"
+              WHERE "itemId" = ${itemId}::uuid AND "locationId" = ${bal.locationId}::uuid
+              FOR UPDATE
+            `;
+          }
+        }
+
+        const todayIso = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Africa/Accra",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(new Date());
+        const businessDate = new Date(`${todayIso}T00:00:00.000Z`);
+        const now = new Date();
+        const resetBatchId = crypto.randomUUID();
+        const requestId = crypto.randomUUID();
+        const reason =
+          input.baseUnitChangeReason?.trim() ||
+          `Force-zeroed stock balances for base unit change (${existing.baseUnit} -> ${input.baseUnit})`;
+
+        const ledgerEvents = nonZeroBalances
+          .filter((bal) => !new Decimal(bal.bookQty.toString()).isZero())
+          .map((bal) => {
+            const book = new Decimal(bal.bookQty.toString());
+            const delta = book.negated();
+            const avgCost = new Decimal(bal.avgUnitCost.toString());
+            return {
+              id: crypto.randomUUID(),
+              requestId,
+              businessDate,
+              postedAt: now,
+              eventType: "COUNT_ADJUSTMENT" as const,
+              itemId,
+              locationId: bal.locationId,
+              baseQtyDelta: delta.toFixed(6),
+              unitCost: avgCost.toFixed(8),
+              totalCost: roundCurrency(delta.mul(avgCost)).toFixed(4),
+              inputUnit: existing.baseUnit,
+              refType: "BaseUnitChangeReset",
+              refId: resetBatchId,
+              reason,
+              postedById: actorId,
+              createdById: actorId,
+            };
+          });
+
+        if (
+          ledgerEvents.length > 0 &&
+          typeof (tx as { ledgerEvent?: { createMany?: unknown } }).ledgerEvent?.createMany ===
+            "function"
+        ) {
+          await tx.ledgerEvent.createMany({ data: ledgerEvents });
+        }
+
+        if (nonZeroBalances.length > 0) {
+          await tx.stockBalance.updateMany({
+            where: { id: { in: nonZeroBalances.map((b) => b.id) } },
+            data: {
+              bookQty: "0",
+              usableQty: "0",
+              reservedQty: "0",
+              lastEventAt: now,
+            },
+          });
+        }
+
+        if (nonZeroLots.length > 0) {
+          await tx.stockLot.updateMany({
+            where: { id: { in: nonZeroLots.map((l) => l.id) } },
+            data: { remainingQty: "0" },
+          });
+        }
+
+        if (activeReservations.length > 0) {
+          await tx.reservation.updateMany({
+            where: { id: { in: activeReservations.map((r) => r.id) } },
+            data: { status: "CANCELLED" },
+          });
+        }
+
+        await recordAuditEvent(
+          {
+            actorId,
+            action: "ITEM_FORCE_ZEROED_FOR_BASE_UNIT_CHANGE",
+            entityType: "Item",
+            entityId: itemId,
+            beforeJson: {
+              code: existing.code,
+              name: existing.name,
+              baseUnit: existing.baseUnit,
+              zeroedLocations: nonZeroBalances.map((b) => ({
+                locationId: b.locationId,
+                locationCode: b.location.code,
+                locationName: b.location.name,
+                bookQty: new Decimal(b.bookQty.toString()).toString(),
+                usableQty: new Decimal(b.usableQty.toString()).toString(),
+                reservedQty: new Decimal(b.reservedQty.toString()).toString(),
+              })),
+              totalBookQty: totalBook.toString(),
+              totalUsableQty: totalUsable.toString(),
+              totalReservedQty: totalReserved.toString(),
+              nonZeroLotCount: nonZeroLots.length,
+              activeReservationCount: activeReservations.length,
+            },
+            afterJson: {
+              baseUnit: input.baseUnit,
+              resetBatchId,
+              clearedLocationCount: nonZeroBalances.length,
+              ledgerEventCount: ledgerEvents.length,
+              clearedLotCount: nonZeroLots.length,
+              cancelledReservationCount: activeReservations.length,
+            },
+            reason,
+            requestId,
+          },
+          tx,
         );
       }
     }

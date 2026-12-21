@@ -46,6 +46,27 @@ interface ItemRow {
   latestCostDate: string | null;
 }
 
+interface BaseUnitImpact {
+  itemId: string;
+  currentBaseUnit: "G" | "ML" | "PIECE";
+  nonZeroBalances: Array<{
+    locationId: string;
+    locationCode: string;
+    locationName: string;
+    bookQty: string;
+    usableQty: string;
+    reservedQty: string;
+  }>;
+  totalBookQty: string;
+  totalUsableQty: string;
+  totalReservedQty: string;
+  nonZeroLotCount: number;
+  activeReservationCount: number;
+  linkedRecipeCount: number;
+  hasLedgerHistory: boolean;
+  canChangeDirectly: boolean;
+}
+
 const CATEGORIES: readonly string[] = ALL_ITEM_CATEGORIES;
 
 export default function StockItemsManagementPage() {
@@ -74,6 +95,11 @@ export default function StockItemsManagementPage() {
   const [baseUnitsPerPack, setBaseUnitsPerPack] = useState("");
   const [unitCostPerBase, setUnitCostPerBase] = useState("");
   const [isCritical, setIsCritical] = useState(false);
+  const [baseUnitImpact, setBaseUnitImpact] = useState<BaseUnitImpact | null>(null);
+  const [impactLoading, setImpactLoading] = useState(false);
+  const [showBaseUnitConfirm, setShowBaseUnitConfirm] = useState(false);
+  const [confirmForceZero, setConfirmForceZero] = useState(false);
+  const [baseUnitChangeReason, setBaseUnitChangeReason] = useState("");
 
   const loadItems = useCallback(async () => {
     const token = getStoredToken();
@@ -98,6 +124,39 @@ export default function StockItemsManagementPage() {
   useEffect(() => {
     void loadItems();
   }, [loadItems]);
+
+  const fetchBaseUnitImpact = useCallback(async (itemId: string) => {
+    const token = getStoredToken();
+    if (!token) return null;
+    setImpactLoading(true);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/masters/items/${itemId}/base-unit-impact`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as BaseUnitImpact;
+      setBaseUnitImpact(data);
+      return data;
+    } catch {
+      return null;
+    } finally {
+      setImpactLoading(false);
+    }
+  }, []);
+
+  const selectedBaseUnit = getMeasurementUnit(measurementUnit).baseUnit;
+  const isBaseUnitChanging = Boolean(editingItem && selectedBaseUnit !== editingItem.baseUnit);
+
+  useEffect(() => {
+    if (!showForm || !editingItem || !isBaseUnitChanging) {
+      setBaseUnitImpact(null);
+      setShowBaseUnitConfirm(false);
+      setConfirmForceZero(false);
+      setBaseUnitChangeReason("");
+      return;
+    }
+    void fetchBaseUnitImpact(editingItem.id);
+  }, [editingItem, fetchBaseUnitImpact, isBaseUnitChanging, showForm]);
 
   const categoryOptions = useMemo(() => {
     const set = new Set([...CATEGORIES, ...items.map((i) => i.category)]);
@@ -163,6 +222,10 @@ export default function StockItemsManagementPage() {
     setBaseUnitsPerPack("");
     setUnitCostPerBase("");
     setIsCritical(false);
+    setBaseUnitImpact(null);
+    setShowBaseUnitConfirm(false);
+    setConfirmForceZero(false);
+    setBaseUnitChangeReason("");
     setErr(null);
     setMsg(null);
     setShowForm(true);
@@ -188,13 +251,24 @@ export default function StockItemsManagementPage() {
     );
     setUnitCostPerBase("");
     setIsCritical(item.isCritical);
+    setBaseUnitImpact(null);
+    setShowBaseUnitConfirm(false);
+    setConfirmForceZero(false);
+    setBaseUnitChangeReason("");
     setErr(null);
     setMsg(null);
     setShowForm(true);
   }
 
-  async function handleSave(e: FormEvent) {
-    e.preventDefault();
+  function closeFormModal() {
+    setShowForm(false);
+    setShowBaseUnitConfirm(false);
+    setBaseUnitImpact(null);
+    setConfirmForceZero(false);
+    setBaseUnitChangeReason("");
+  }
+
+  async function executeSave(options?: { forceZeroBalances?: boolean; reason?: string }) {
     setErr(null);
     setMsg(null);
     const token = getStoredToken();
@@ -235,14 +309,35 @@ export default function StockItemsManagementPage() {
             isCritical,
             ...(packs.length > 0 ? { packs } : {}),
             ...(costPerBase ? { newUnitCostPerBase: costPerBase } : {}),
+            ...(options?.forceZeroBalances
+              ? {
+                  forceZeroBalancesForBaseUnitChange: true,
+                  ...(options.reason?.trim() ? { baseUnitChangeReason: options.reason.trim() } : {}),
+                }
+              : {}),
           }),
         });
-        const body = (await res.json()) as { error?: { message: string } };
+        const body = (await res.json()) as {
+          error?: { message: string; details?: { code?: string } };
+        };
         if (!res.ok) {
+          if (body.error?.details?.code === "NON_ZERO_BALANCES") {
+            await fetchBaseUnitImpact(editingItem.id);
+            setConfirmForceZero(false);
+            setShowBaseUnitConfirm(true);
+            return;
+          }
           setErr(body.error?.message ?? "Failed to update item");
+          setShowBaseUnitConfirm(false);
           return;
         }
-        setMsg(`Updated stock item ${name.trim()} (${editingItem.code}).`);
+        setMsg(
+          options?.forceZeroBalances
+            ? `Force-zeroed balances, changed base unit to ${unitDef.baseUnit}, and updated ${name.trim()} (${editingItem.code}).`
+            : isBaseUnitChanging
+              ? `Changed base unit from ${editingItem.baseUnit} to ${unitDef.baseUnit} and updated ${name.trim()} (${editingItem.code}).`
+              : `Updated stock item ${name.trim()} (${editingItem.code}).`,
+        );
       } else {
         const res = await fetch(`${getApiUrl()}/api/v1/masters/items`, {
           method: "POST",
@@ -265,11 +360,35 @@ export default function StockItemsManagementPage() {
         }
         setMsg(`Created stock item ${name.trim()} (${body.item?.code ?? nextCode}).`);
       }
-      setShowForm(false);
+      closeFormModal();
       await loadItems();
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleSave(e: FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    setMsg(null);
+
+    if (editingItem && isBaseUnitChanging) {
+      if (editingItem.latestCostPerBase && (!unitCostPerBase.trim() || Number(unitCostPerBase) <= 0)) {
+        setErr(
+          `Please enter a New Cost per Unit in ${selectedBaseUnit} before changing Measurement Unit from ${editingItem.baseUnit} to ${selectedBaseUnit}.`,
+        );
+        return;
+      }
+      if (!baseUnitImpact) {
+        await fetchBaseUnitImpact(editingItem.id);
+      }
+      setConfirmForceZero(false);
+      setBaseUnitChangeReason("");
+      setShowBaseUnitConfirm(true);
+      return;
+    }
+
+    await executeSave();
   }
 
   async function handleToggleActive(item: ItemRow) {
@@ -333,7 +452,7 @@ export default function StockItemsManagementPage() {
 
         <Modal
           open={showForm}
-          onClose={() => setShowForm(false)}
+          onClose={closeFormModal}
           disableClose={saving}
           maxWidth="840px"
           ariaLabel={editingItem ? `Edit ${editingItem.name}` : "Create New Stock Item"}
@@ -355,7 +474,7 @@ export default function StockItemsManagementPage() {
               </h2>
               <button
                 type="button"
-                onClick={() => setShowForm(false)}
+                onClick={closeFormModal}
                 disabled={saving}
                 style={{ background: "#F8FAFC", border: "1px solid #CBD5E1", borderRadius: "0.4rem", padding: "0.35rem 0.7rem", fontWeight: 700, cursor: "pointer" }}
               >
@@ -520,6 +639,74 @@ export default function StockItemsManagementPage() {
               </label>
             </div>
 
+            {editingItem && isBaseUnitChanging && (
+              <div
+                style={{
+                  backgroundColor:
+                    baseUnitImpact && !baseUnitImpact.canChangeDirectly ? "#FFFBEB" : "#F0FDF4",
+                  border: `1px solid ${
+                    baseUnitImpact && !baseUnitImpact.canChangeDirectly ? "#F59E0B" : "#86EFAC"
+                  }`,
+                  borderRadius: "0.6rem",
+                  padding: "0.85rem 1rem",
+                  display: "grid",
+                  gap: "0.45rem",
+                  fontSize: "0.82rem",
+                  color: "#1E293B",
+                }}
+              >
+                <div style={{ fontWeight: 800, color: baseUnitImpact && !baseUnitImpact.canChangeDirectly ? "#92400E" : "#166534" }}>
+                  Base Unit Change Warning: {editingItem.baseUnit} → {selectedBaseUnit}
+                </div>
+                {impactLoading ? (
+                  <div style={{ color: "#475569" }}>Checking current stock balances, lots &amp; reservations…</div>
+                ) : baseUnitImpact ? (
+                  baseUnitImpact.canChangeDirectly ? (
+                    <div style={{ color: "#166534", fontWeight: 600 }}>
+                      Safe to switch: Book, Usable, Reserved &amp; Lot balances are all 0 across all locations.
+                    </div>
+                  ) : (
+                    <div style={{ display: "grid", gap: "0.3rem", color: "#92400E" }}>
+                      <div style={{ fontWeight: 600 }}>
+                        Non-zero stock or reservations exist across {baseUnitImpact.nonZeroBalances.length} location(s)
+                        {baseUnitImpact.nonZeroLotCount > 0 ? `, ${baseUnitImpact.nonZeroLotCount} lot(s)` : ""}
+                        {baseUnitImpact.activeReservationCount > 0
+                          ? `, ${baseUnitImpact.activeReservationCount} active reservation(s)`
+                          : ""}
+                        . When you save, you will be prompted to confirm forcing them all to 0.
+                      </div>
+                      <ul style={{ margin: "0.15rem 0 0", paddingLeft: "1.2rem" }}>
+                        {baseUnitImpact.nonZeroBalances.map((loc) => (
+                          <li key={loc.locationId}>
+                            <strong>{loc.locationName}:</strong> Book {fmtQtyCompact(loc.bookQty)}, Usable{" "}
+                            {fmtQtyCompact(loc.usableQty)}, Reserved {fmtQtyCompact(loc.reservedQty)} {editingItem.baseUnit}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )
+                ) : null}
+                <ul style={{ margin: "0.15rem 0 0", paddingLeft: "1.2rem", color: "#334155", display: "grid", gap: "0.2rem" }}>
+                  {editingItem.latestCostPerBase && (
+                    <li>
+                      <strong>Required:</strong> Enter the <strong>New Cost per Unit</strong> in {selectedBaseUnit} so unit costing stays accurate.
+                    </li>
+                  )}
+                  <li>
+                    Verify <strong>Default Pack Size</strong> matches {selectedBaseUnit} (e.g. <code>750</code> for a 750ml bottle).
+                  </li>
+                  {baseUnitImpact && baseUnitImpact.linkedRecipeCount > 0 && (
+                    <li>
+                      <strong>{baseUnitImpact.linkedRecipeCount} linked recipe(s)</strong> use this item — review recipe quantities after switching.
+                    </li>
+                  )}
+                  {baseUnitImpact?.hasLedgerHistory && (
+                    <li>Past ledger events remain immutable in GHS value; only future entries use {selectedBaseUnit}.</li>
+                  )}
+                </ul>
+              </div>
+            )}
+
             <PackCostCalculator
               key={editingItem?.id ?? "new"}
               baseUnit={getMeasurementUnit(measurementUnit).baseUnit}
@@ -572,6 +759,197 @@ export default function StockItemsManagementPage() {
               </button>
             </div>
           </form>
+        </Modal>
+
+        <Modal
+          open={showBaseUnitConfirm}
+          onClose={() => {
+            if (!saving) setShowBaseUnitConfirm(false);
+          }}
+          disableClose={saving}
+          maxWidth="540px"
+          ariaLabel="Confirm Base Unit Change"
+        >
+          <div style={{ padding: "1.4rem", display: "grid", gap: "0.95rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem" }}>
+              <h2 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
+                Confirm Base Unit Change
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowBaseUnitConfirm(false)}
+                disabled={saving}
+                style={{
+                  background: "#F8FAFC",
+                  border: "1px solid #CBD5E1",
+                  borderRadius: "0.4rem",
+                  padding: "0.3rem 0.65rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+
+            {editingItem && (
+              <div style={{ fontSize: "0.86rem", color: "#334155", lineHeight: 1.5 }}>
+                You are changing <strong>{editingItem.name} ({editingItem.code})</strong> from{" "}
+                <strong>{editingItem.baseUnit}</strong> to <strong>{selectedBaseUnit}</strong>.
+                {unitCostPerBase.trim() && Number(unitCostPerBase) > 0 && (
+                  <>
+                    {" "}
+                    New unit cost will be set based on <strong>GHS {unitCostPerBase.trim()}</strong>.
+                  </>
+                )}
+              </div>
+            )}
+
+            {impactLoading ? (
+              <div style={{ fontSize: "0.84rem", color: "#475569" }}>Checking current balances across all locations…</div>
+            ) : baseUnitImpact && !baseUnitImpact.canChangeDirectly ? (
+              <>
+                <div
+                  style={{
+                    backgroundColor: "#FEF2F2",
+                    border: "1px solid #FCA5A5",
+                    borderRadius: "0.55rem",
+                    padding: "0.8rem 0.95rem",
+                    display: "grid",
+                    gap: "0.4rem",
+                    fontSize: "0.82rem",
+                    color: "#991B1B",
+                  }}
+                >
+                  <div style={{ fontWeight: 800 }}>
+                    Active balances must be 0 before switching units:
+                  </div>
+                  <ul style={{ margin: 0, paddingLeft: "1.2rem", display: "grid", gap: "0.2rem" }}>
+                    {baseUnitImpact.nonZeroBalances.map((loc) => (
+                      <li key={loc.locationId}>
+                        <strong>{loc.locationName}:</strong> Book {fmtQtyCompact(loc.bookQty)}, Usable{" "}
+                        {fmtQtyCompact(loc.usableQty)}, Reserved {fmtQtyCompact(loc.reservedQty)}{" "}
+                        {editingItem?.baseUnit}
+                      </li>
+                    ))}
+                    {baseUnitImpact.nonZeroLotCount > 0 && (
+                      <li>{baseUnitImpact.nonZeroLotCount} non-zero stock lot(s) will be set to 0</li>
+                    )}
+                    {baseUnitImpact.activeReservationCount > 0 && (
+                      <li>{baseUnitImpact.activeReservationCount} active reservation(s) will be cancelled</li>
+                    )}
+                  </ul>
+                  <div style={{ fontSize: "0.78rem", color: "#7F1D1D" }}>
+                    Forcing to 0 posts immutable <code>COUNT_ADJUSTMENT</code> ledger events and writes a critical audit record.
+                  </div>
+                </div>
+
+                <label
+                  style={{
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: "0.55rem",
+                    fontSize: "0.84rem",
+                    fontWeight: 700,
+                    color: "#1E293B",
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={confirmForceZero}
+                    onChange={(e) => setConfirmForceZero(e.target.checked)}
+                    style={{ marginTop: "0.18rem" }}
+                  />
+                  <span>
+                    Force all Book, Usable, Reserved &amp; Lot balances for this item to 0 across all locations before changing the base unit
+                  </span>
+                </label>
+
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.8rem", fontWeight: 600 }}>
+                  <span>Reason (optional, saved to Audit Trail)</span>
+                  <input
+                    value={baseUnitChangeReason}
+                    onChange={(e) => setBaseUnitChangeReason(e.target.value)}
+                    placeholder="e.g. Converting whisky from bottles to ml for bar tracking"
+                    style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
+                  />
+                </label>
+              </>
+            ) : (
+              <div
+                style={{
+                  backgroundColor: "#F0FDF4",
+                  border: "1px solid #86EFAC",
+                  borderRadius: "0.55rem",
+                  padding: "0.75rem 0.9rem",
+                  fontSize: "0.83rem",
+                  color: "#166534",
+                  fontWeight: 600,
+                }}
+              >
+                All Book, Usable, Reserved &amp; Lot balances are already 0 across all locations. Historical ledger rows remain immutable in GHS; future transactions will use {selectedBaseUnit}.
+              </div>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                onClick={() => setShowBaseUnitConfirm(false)}
+                disabled={saving}
+                style={{
+                  padding: "0.6rem 1rem",
+                  borderRadius: "0.45rem",
+                  border: "1px solid #CBD5E1",
+                  backgroundColor: "#F8FAFC",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+              {baseUnitImpact && !baseUnitImpact.canChangeDirectly ? (
+                <button
+                  type="button"
+                  disabled={!confirmForceZero || saving || impactLoading}
+                  onClick={() =>
+                    void executeSave({
+                      forceZeroBalances: true,
+                      reason: baseUnitChangeReason,
+                    })
+                  }
+                  style={{
+                    padding: "0.6rem 1.15rem",
+                    borderRadius: "0.45rem",
+                    border: "none",
+                    backgroundColor: !confirmForceZero || saving ? "#94A3B8" : "#B91C1C",
+                    color: "#FFFFFF",
+                    fontWeight: 700,
+                    cursor: !confirmForceZero || saving ? "not-allowed" : "pointer",
+                  }}
+                >
+                  {saving ? "Zeroing & Saving..." : "Force Zero & Change Base Unit"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={saving || impactLoading}
+                  onClick={() => void executeSave()}
+                  style={{
+                    padding: "0.6rem 1.15rem",
+                    borderRadius: "0.45rem",
+                    border: "none",
+                    backgroundColor: oystaTheme.colors.navy[900],
+                    color: "#FFFFFF",
+                    fontWeight: 700,
+                    cursor: saving || impactLoading ? "wait" : "pointer",
+                  }}
+                >
+                  {saving ? "Saving..." : "Confirm Base Unit Change"}
+                </button>
+              )}
+            </div>
+          </div>
         </Modal>
 
         <div className="oysta-filter-bar">
