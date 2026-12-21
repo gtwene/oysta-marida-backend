@@ -459,3 +459,71 @@ button:active:not(:disabled) {
     text-align: center;
   }
 }
+
+@keyframes oystaIdleToastIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-24px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes oystaIdleToastOut {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.96);
+  }
+}
+
+@keyframes oystaClockPulse {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+@keyframes oystaIdleProgress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.oysta-idle-toast {
+  animation: oystaIdleToastIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.oysta-idle-toast.closing {
+  animation: oystaIdleToastOut 0.26s ease forwards;
+}
+
+.oysta-idle-pulse-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 2px solid #F59E0B;
+  animation: oystaClockPulse 2.2s ease-out infinite;
+  pointer-events: none;
+}
+
+.oysta-idle-progress {
+  transform-origin: left center;
+  animation: oystaIdleProgress 8s linear forwards;
+}

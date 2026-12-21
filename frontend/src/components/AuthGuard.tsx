@@ -246,26 +246,58 @@ export function AuthGuard({
     warningSecondsLeft !== null ? (
       <div
         role="alert"
+        className="oysta-idle-toast"
         style={{
           position: "fixed",
           bottom: "1.25rem",
           right: "1.25rem",
           zIndex: 1100,
-          backgroundColor: "#FFFBEB",
-          border: "1px solid #F59E0B",
-          borderRadius: "0.65rem",
-          padding: "0.85rem 1rem",
-          boxShadow: "0 12px 28px rgba(15, 23, 42, 0.18)",
+          backgroundColor: oystaTheme.colors.navy[900],
+          border: "1px solid rgba(212, 175, 55, 0.45)",
+          borderRadius: "0.85rem",
+          padding: "0.9rem 1rem 1.05rem",
+          boxShadow: "0 18px 36px rgba(15, 23, 42, 0.32)",
           display: "flex",
           alignItems: "center",
           gap: "0.85rem",
-          maxWidth: "380px",
+          maxWidth: "400px",
           fontFamily: "system-ui, sans-serif",
+          overflow: "hidden",
         }}
       >
-        <div style={{ fontSize: "0.82rem", color: "#92400E", lineHeight: 1.35 }}>
-          <strong>Still working?</strong>
-          <div>Signing out due to inactivity in <strong>{warningSecondsLeft}s</strong>.</div>
+        <div
+          style={{
+            position: "relative",
+            width: "36px",
+            height: "36px",
+            borderRadius: "999px",
+            backgroundColor: "rgba(216, 144, 64, 0.18)",
+            display: "grid",
+            placeItems: "center",
+            flexShrink: 0,
+          }}
+        >
+          <span className="oysta-idle-pulse-ring" />
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#FBBF24"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3 2" />
+          </svg>
+        </div>
+        <div style={{ fontSize: "0.82rem", color: "#E2E8F0", lineHeight: 1.35, flex: 1 }}>
+          <strong style={{ color: "#FFFFFF", fontSize: "0.86rem" }}>Still working?</strong>
+          <div>
+            Signing out in <strong style={{ color: "#FBBF24" }}>{warningSecondsLeft}s</strong> due to inactivity.
+          </div>
         </div>
         <button
           type="button"
@@ -281,19 +313,38 @@ export function AuthGuard({
             }
           }}
           style={{
-            padding: "0.45rem 0.75rem",
-            borderRadius: "0.4rem",
+            padding: "0.48rem 0.85rem",
+            borderRadius: "0.45rem",
             border: "none",
-            backgroundColor: oystaTheme.colors.navy[900],
-            color: "#FFFFFF",
+            backgroundColor: oystaTheme.colors.gold[400],
+            color: oystaTheme.colors.navy[900],
             fontSize: "0.78rem",
-            fontWeight: 700,
+            fontWeight: 800,
             cursor: "pointer",
             whiteSpace: "nowrap",
           }}
         >
           Stay Signed In
         </button>
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: "3px",
+            backgroundColor: "rgba(255,255,255,0.12)",
+          }}
+        >
+          <div
+            style={{
+              height: "100%",
+              width: `${Math.max(0, Math.min(100, (warningSecondsLeft / 60) * 100))}%`,
+              background: "linear-gradient(90deg, #D4AF37 0%, #D89040 100%)",
+              transition: "width 1s linear",
+            }}
+          />
+        </div>
       </div>
     ) : null;
 

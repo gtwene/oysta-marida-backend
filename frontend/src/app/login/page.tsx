@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { oystaTheme } from "@oysta/ui";
 import { getApiUrl, saveAuthSession, type ClientAuthUser } from "../../lib/auth-client";
@@ -11,14 +11,38 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [idleNotice, setIdleNotice] = useState(false);
+  const [idleClosing, setIdleClosing] = useState(false);
   const [loading, setLoading] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const dismissIdleNotice = useCallback(() => {
+    setIdleClosing(true);
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      setIdleNotice(false);
+      setIdleClosing(false);
+      closeTimerRef.current = null;
+    }, 260);
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    let autoDismissTimer: number | null = null;
     if (params.get("reason") === "idle") {
       setIdleNotice(true);
+      setIdleClosing(false);
+      window.history.replaceState({}, "", "/login");
+      autoDismissTimer = window.setTimeout(() => {
+        dismissIdleNotice();
+      }, 8000);
     }
-  }, []);
+    return () => {
+      if (autoDismissTimer !== null) window.clearTimeout(autoDismissTimer);
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    };
+  }, [dismissIdleNotice]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -65,6 +89,117 @@ export default function LoginPage() {
 
   return (
     <main style={{ minHeight: "100dvh", display: "grid", placeItems: "center", backgroundColor: "#F8FAFC", fontFamily: "system-ui, sans-serif", padding: "1rem" }}>
+      {idleNotice && (
+        <div
+          style={{
+            position: "fixed",
+            top: "1.25rem",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 1100,
+            width: "calc(100% - 2rem)",
+            maxWidth: "430px",
+            pointerEvents: "none",
+          }}
+        >
+          <div
+            role="status"
+            aria-live="polite"
+            className={`oysta-idle-toast${idleClosing ? " closing" : ""}`}
+            style={{
+              pointerEvents: "auto",
+              position: "relative",
+              backgroundColor: oystaTheme.colors.navy[900],
+              border: "1px solid rgba(212, 175, 55, 0.45)",
+              borderRadius: "0.9rem",
+              padding: "0.95rem 1rem 1.1rem",
+              boxShadow: "0 20px 44px rgba(15, 23, 42, 0.28)",
+              display: "flex",
+              alignItems: "center",
+              gap: "0.85rem",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                position: "relative",
+                width: "38px",
+                height: "38px",
+                borderRadius: "999px",
+                backgroundColor: "rgba(216, 144, 64, 0.18)",
+                display: "grid",
+                placeItems: "center",
+                flexShrink: 0,
+              }}
+            >
+              <span className="oysta-idle-pulse-ring" />
+              <svg
+                width="19"
+                height="19"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#FBBF24"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ color: "#FFFFFF", fontSize: "0.9rem", fontWeight: 700, letterSpacing: "-0.01em" }}>
+                Session Timed Out
+              </div>
+              <div style={{ color: "#CBD5E1", fontSize: "0.8rem", marginTop: "0.15rem", lineHeight: 1.35 }}>
+                Signed out after 10 minutes of inactivity. Sign in to continue.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dismissIdleNotice}
+              aria-label="Dismiss notification"
+              style={{
+                width: "28px",
+                height: "28px",
+                borderRadius: "999px",
+                border: "none",
+                backgroundColor: "rgba(255, 255, 255, 0.08)",
+                color: "#CBD5E1",
+                fontSize: "1.1rem",
+                lineHeight: 1,
+                display: "grid",
+                placeItems: "center",
+                cursor: "pointer",
+                flexShrink: 0,
+              }}
+            >
+              ×
+            </button>
+            <div
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: "3px",
+                backgroundColor: "rgba(255, 255, 255, 0.12)",
+              }}
+            >
+              <div
+                className="oysta-idle-progress"
+                style={{
+                  height: "100%",
+                  width: "100%",
+                  background: "linear-gradient(90deg, #D4AF37 0%, #D89040 100%)",
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       <form
         onSubmit={handleSubmit}
         style={{
@@ -92,23 +227,6 @@ export default function LoginPage() {
           </p>
         </div>
 
-        {idleNotice && (
-          <div
-            role="status"
-            style={{
-              backgroundColor: "#FFFBEB",
-              border: "1px solid #FCD34D",
-              color: "#92400E",
-              borderRadius: "0.5rem",
-              padding: "0.65rem 0.85rem",
-              fontSize: "0.84rem",
-              fontWeight: 600,
-            }}
-          >
-            You were signed out after 10 minutes of inactivity. Please sign in to continue.
-          </div>
-        )}
-
         <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.875rem" }}>
           <span>Username or Email</span>
           <input
@@ -119,23 +237,6 @@ export default function LoginPage() {
             style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
           />
         </label>
-
-        {idleNotice && (
-          <div
-            role="status"
-            style={{
-              backgroundColor: "#FFFBEB",
-              border: "1px solid #FCD34D",
-              color: "#92400E",
-              borderRadius: "0.5rem",
-              padding: "0.65rem 0.85rem",
-              fontSize: "0.84rem",
-              fontWeight: 600,
-            }}
-          >
-            You were signed out after 10 minutes of inactivity. Please sign in to continue.
-          </div>
-        )}
 
         <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.875rem" }}>
           <span>Password</span>
