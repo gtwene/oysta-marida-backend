@@ -167,7 +167,7 @@ export default function ReceivePage() {
   }
 
   return (
-    <AuthGuard loginPath="/tablet/pin" requiredPermission="receipts:create">
+    <AuthGuard requiredPermission="receipts:create">
       <form onSubmit={handleSubmit} style={{ backgroundColor: "#fff", padding: "1.25rem", borderRadius: "0.75rem", display: "grid", gap: "0.9rem" }}>
       <h2 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 700 }}>Receive Goods (GRN)</h2>
       <label style={{ display: "grid", gap: "0.25rem" }}>

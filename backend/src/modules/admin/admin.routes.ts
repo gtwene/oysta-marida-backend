@@ -12,6 +12,11 @@ import {
   listUsersWithScopes,
   updateManagedUser,
 } from "./admin.service.js";
+import {
+  getSidebarConfig,
+  resetSidebarConfig,
+  saveSidebarConfig,
+} from "./sidebar-config.service.js";
 
 export const adminRouter: Router = Router();
 
@@ -161,6 +166,56 @@ adminRouter.delete("/locations/:id", async (req: AuthenticatedRequest, res: Resp
   try {
     const location = await deleteManagedLocation(String(req.params.id), req.auth!.userId);
     res.json({ location });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.get("/sidebar-config", async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const [config, roles] = await Promise.all([
+      getSidebarConfig(),
+      listRolesWithPermissions(),
+    ]);
+    res.json({
+      ...config,
+      roles: roles.map((r) => ({ id: r.id, code: r.code, name: r.name })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put("/sidebar-config", async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const body = z
+      .object({
+        items: z
+          .array(
+            z.object({
+              href: z.string().min(1),
+              label: z.string().min(1).max(60),
+              section: z.enum(["MANAGEMENT", "OPERATIONS"]),
+              order: z.number().int().min(0),
+              visible: z.boolean(),
+              allowedRoles: z.array(z.string().min(1)),
+            }),
+          )
+          .min(1),
+        reason: z.string().max(300).optional(),
+      })
+      .parse(req.body);
+    const saved = await saveSidebarConfig(body.items, req.auth!.userId, body.reason);
+    res.json(saved);
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post("/sidebar-config/reset", async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const reset = await resetSidebarConfig(req.auth!.userId);
+    res.json(reset);
   } catch (err) {
     next(err);
   }

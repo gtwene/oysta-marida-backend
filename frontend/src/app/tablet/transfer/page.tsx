@@ -160,7 +160,7 @@ export default function TransferPage() {
   }
 
   return (
-    <AuthGuard loginPath="/tablet/pin" requiredPermission="transfers:create">
+    <AuthGuard requiredPermission="transfers:create">
       <form onSubmit={handleSubmit} style={{ backgroundColor: "#fff", padding: "1.25rem", borderRadius: "0.75rem", display: "grid", gap: "0.9rem" }}>
       <h2 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 700 }}>Transfer / Store Issue</h2>
       <label style={{ display: "grid", gap: "0.25rem" }}>

@@ -240,7 +240,7 @@ export default function TabletStockPage() {
   }
 
   return (
-    <AuthGuard loginPath="/tablet/pin">
+    <AuthGuard>
       <div style={{ backgroundColor: "#fff", padding: "1.25rem", borderRadius: "0.75rem", display: "grid", gap: "1rem" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
           <div>

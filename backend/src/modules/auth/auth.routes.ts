@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import { loadEnv } from "../../config/env.js";
+import { getSidebarConfig } from "../admin/sidebar-config.service.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
 import { authenticate, type AuthenticatedRequest } from "./auth.middleware.js";
 import {
@@ -128,6 +129,15 @@ authRouter.post("/logout", authenticate, async (req: AuthenticatedRequest, res: 
 
 authRouter.get("/me", authenticate, (req: AuthenticatedRequest, res: Response) => {
   res.json({ user: req.auth });
+});
+
+authRouter.get("/sidebar-config", authenticate, async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const config = await getSidebarConfig();
+    res.json(config);
+  } catch (err) {
+    next(err);
+  }
 });
 
 authRouter.post("/change-password", authenticate, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {

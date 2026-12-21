@@ -6,41 +6,17 @@ import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { oystaTheme } from "@oysta/ui";
 import { clearAuthSession, getApiUrl, getStoredToken, type ClientAuthUser } from "../lib/auth-client";
+import {
+  DEFAULT_SIDEBAR_ITEMS,
+  fetchSidebarConfig,
+  getCachedSidebarConfig,
+  SIDEBAR_UPDATED_EVENT,
+  type SidebarIconName,
+  type SidebarMenuItem,
+} from "../lib/sidebar-config";
 
-interface NavItem {
-  href: string;
-  label: string;
-  icon: "home" | "chart" | "calendar" | "wallet" | "scissors" | "alert" | "shield" | "users" | "grid" | "box" | "receive" | "cut" | "clipboard" | "transfer" | "check" | "cash" | "trash";
-  permission?: string;
-}
-
-const MANAGEMENT_NAV: NavItem[] = [
-  { href: "/dashboard", label: "CEO Command Center", icon: "chart", permission: "reports:read" },
-  { href: "/reports/historical", label: "Historical Reports", icon: "calendar", permission: "reports:read" },
-  { href: "/finance", label: "Finance & Payables", icon: "wallet", permission: "finance:clear" },
-  { href: "/costing/butchery", label: "Bulk Yield & Margin", icon: "scissors", permission: "reports:read" },
-  { href: "/exceptions", label: "Exceptions & Approvals", icon: "alert", permission: "approvals:read" },
-  { href: "/audit", label: "Audit Trail", icon: "shield", permission: "audit:read" },
-  { href: "/admin/users", label: "Users & Locations", icon: "users", permission: "admin:users" },
-];
-
-const OPERATIONS_NAV: NavItem[] = [
-  { href: "/tablet", label: "Operations Home", icon: "grid" },
-  { href: "/tablet/availability", label: "Check Food Availability", icon: "check" },
-  { href: "/tablet/stock", label: "Stock Chain & Daily", icon: "box" },
-  { href: "/inventory/items", label: "Stock Items (Add/Edit)", icon: "clipboard", permission: "masters:write" },
-  { href: "/tablet/receive", label: "Receive Goods (GRN)", icon: "receive", permission: "receipts:create" },
-  { href: "/tablet/portioning", label: "Portion / Break Down", icon: "cut", permission: "transfers:create" },
-  { href: "/tablet/requisitions", label: "Request Items", icon: "clipboard", permission: "stockouts:create" },
-  { href: "/tablet/transfer", label: "Transfer / Store Issue", icon: "transfer", permission: "transfers:create" },
-  { href: "/tablet/count", label: "Blinded Stock Count", icon: "check", permission: "counts:create" },
-  { href: "/tablet/sales", label: "Daily Sales Close", icon: "cash", permission: "sales:create" },
-  { href: "/tablet/waste", label: "Record Wastage", icon: "trash", permission: "waste:create" },
-  { href: "/tablet/stockouts", label: "Daily Check & Stockouts", icon: "alert", permission: "stockouts:create" },
-];
-
-function NavIcon({ name }: { name: NavItem["icon"] }) {
-  const paths: Record<NavItem["icon"], string> = {
+function NavIcon({ name }: { name: SidebarIconName }) {
+  const paths: Record<SidebarIconName, string> = {
     home: "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z",
     chart: "M4 19h16M7 16V9m5 7V5m5 11v-4",
     calendar: "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
@@ -85,6 +61,7 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [sidebarItems, setSidebarItems] = useState<SidebarMenuItem[]>(DEFAULT_SIDEBAR_ITEMS);
 
   useEffect(() => {
     setMounted(true);
@@ -93,6 +70,23 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
     } catch {
       // ignore storage errors
     }
+    const cached = getCachedSidebarConfig();
+    if (cached) {
+      setSidebarItems(cached);
+    }
+    const token = getStoredToken();
+    if (token) {
+      void fetchSidebarConfig(token).then((fresh) => {
+        if (fresh) setSidebarItems(fresh);
+      });
+    }
+
+    const onUpdated = () => {
+      const next = getCachedSidebarConfig();
+      if (next) setSidebarItems(next);
+    };
+    window.addEventListener(SIDEBAR_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(SIDEBAR_UPDATED_EVENT, onUpdated);
   }, []);
 
   function toggleDesktopSidebar() {
@@ -107,12 +101,25 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
     });
   }
 
-  const mgmtLinks = MANAGEMENT_NAV.filter((item) => hasAccess(user, item.permission));
-  const opsLinks = OPERATIONS_NAV.filter((item) => hasAccess(user, item.permission));
+  const orderedItems = [...sidebarItems].sort((a, b) => a.order - b.order);
+  const canSeeMenuItem = (item: SidebarMenuItem): boolean => {
+    if (!user) return false;
+    if (item.href === "/admin/users" && user.roles.includes("ADMIN")) return true;
+    if (!item.visible) return false;
+    if (item.allowedRoles && item.allowedRoles.length > 0) {
+      return user.roles.some((r) => item.allowedRoles.includes(r));
+    }
+    return hasAccess(user, item.requiredPermission ?? undefined);
+  };
+
+  const mgmtLinks = orderedItems.filter((item) => item.section === "MANAGEMENT" && canSeeMenuItem(item));
+  const opsLinks = orderedItems.filter((item) => item.section === "OPERATIONS" && canSeeMenuItem(item));
 
   const allLinks = [...mgmtLinks, ...opsLinks];
   const currentTitle =
-    allLinks.find((item) => item.href === pathname)?.label ?? "OYSTA-Marida Platform";
+    allLinks.find((item) => item.href === pathname)?.label ??
+    orderedItems.find((item) => item.href === pathname)?.label ??
+    "OYSTA-Marida Platform";
 
   const initials = (user?.fullName ?? "OY")
     .split(" ")
@@ -264,23 +271,6 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
           </div>
         )}
         <div style={{ display: "flex", gap: "0.45rem" }}>
-          <Link
-            href="/tablet/pin"
-            onClick={() => setMobileOpen(false)}
-            style={{
-              flex: 1,
-              textAlign: "center",
-              padding: "0.45rem 0.5rem",
-              borderRadius: "0.4rem",
-              backgroundColor: "rgba(255,255,255,0.1)",
-              color: "#E2E8F0",
-              fontSize: "0.75rem",
-              fontWeight: 600,
-              textDecoration: "none",
-            }}
-          >
-            PIN Switch
-          </Link>
           <button
             type="button"
             onClick={() => void handleSignOut()}

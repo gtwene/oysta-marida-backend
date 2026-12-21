@@ -90,6 +90,7 @@ const ACTION_TAXONOMY: Record<string, { category: AuditCategory; severity: Audit
   USER_PASSWORD_RESET: { category: "USER_ACCESS", severity: "HIGH", label: "User Password Reset" },
   USER_ROLES_UPDATED: { category: "USER_ACCESS", severity: "CRITICAL", label: "User Roles Updated" },
   USER_SCOPES_UPDATED: { category: "USER_ACCESS", severity: "HIGH", label: "User Scopes Updated" },
+  SIDEBAR_CONFIG_UPDATED: { category: "USER_ACCESS", severity: "HIGH", label: "Sidebar & Role Menus Updated" },
   LOCATION_CREATED: { category: "USER_ACCESS", severity: "MEDIUM", label: "Location Created" },
   LOCATION_UPDATED: { category: "USER_ACCESS", severity: "MEDIUM", label: "Location Updated" },
 

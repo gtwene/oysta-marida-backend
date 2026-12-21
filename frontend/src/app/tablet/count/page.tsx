@@ -247,7 +247,7 @@ export default function BlindedCountPage() {
   const isBlinded = activeSession?.status === "OPEN" || activeSession?.status === "RECOUNT";
 
   return (
-    <AuthGuard loginPath="/tablet/pin" requiredPermission="counts:create">
+    <AuthGuard requiredPermission="counts:create">
       <div style={{ display: "grid", gap: "1.25rem" }}>
         <form
           onSubmit={openSession}

@@ -235,7 +235,7 @@ export default function RequisitionsPage() {
   }
 
   return (
-    <AuthGuard loginPath="/tablet/pin">
+    <AuthGuard>
       <div style={{ display: "grid", gap: "1.25rem" }}>
         <form
           onSubmit={handleSubmit}

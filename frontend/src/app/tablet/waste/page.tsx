@@ -130,7 +130,7 @@ export default function TabletWastePage() {
   }
 
   return (
-    <AuthGuard loginPath="/tablet/pin" requiredPermission="waste:create">
+    <AuthGuard requiredPermission="waste:create">
       <form onSubmit={handleSubmit} style={{ backgroundColor: "#fff", padding: "1.25rem", borderRadius: "0.75rem", display: "grid", gap: "0.9rem" }}>
         <h2 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 700, margin: 0 }}>
           Record Wastage

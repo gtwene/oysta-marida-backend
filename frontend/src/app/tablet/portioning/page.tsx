@@ -203,7 +203,7 @@ export default function PortioningPage() {
   }
 
   return (
-    <AuthGuard loginPath="/tablet/pin" requiredPermission="transfers:create">
+    <AuthGuard requiredPermission="transfers:create">
       <form
         onSubmit={handleSubmit}
         style={{ backgroundColor: "#fff", padding: "1.25rem", borderRadius: "0.75rem", display: "grid", gap: "0.95rem" }}

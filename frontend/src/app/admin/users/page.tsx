@@ -6,6 +6,7 @@ import { AuthGuard } from "../../../components/AuthGuard";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
+import { SidebarConfigManager } from "../../../components/SidebarConfigManager";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
 
 interface RoleDto {
@@ -79,7 +80,7 @@ export default function AdminUsersPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"users" | "locations">("users");
+  const [activeTab, setActiveTab] = useState<"users" | "locations" | "sidebar">("users");
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editFullName, setEditFullName] = useState("");
   const [editPhone, setEditPhone] = useState("");
@@ -422,6 +423,21 @@ export default function AdminUsersPage() {
             >
               Locations ({locations.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("sidebar")}
+              style={{
+                padding: "0.55rem 1rem",
+                borderRadius: "0.5rem",
+                border: "none",
+                fontWeight: 700,
+                cursor: "pointer",
+                backgroundColor: activeTab === "sidebar" ? oystaTheme.colors.navy[900] : "#E2E8F0",
+                color: activeTab === "sidebar" ? "#FFFFFF" : oystaTheme.colors.navy[900],
+              }}
+            >
+              Sidebar &amp; Menus
+            </button>
           </div>
         </header>
 
@@ -436,7 +452,9 @@ export default function AdminUsersPage() {
           </div>
         )}
 
-        {activeTab === "users" ? (
+        {activeTab === "sidebar" ? (
+          <SidebarConfigManager />
+        ) : activeTab === "users" ? (
           <>
             <form
               onSubmit={handleCreateUser}

@@ -221,7 +221,7 @@ export default function TabletSalesClosePage() {
   }
 
   return (
-    <AuthGuard loginPath="/tablet/pin" requiredPermission="sales:create">
+    <AuthGuard requiredPermission="sales:create">
       <div style={{ display: "grid", gap: "1.25rem" }}>
         <form
           onSubmit={handleSubmit}

@@ -1,6 +1,5 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AppShell } from "../../components/AppShell";
@@ -9,7 +8,6 @@ import { getStoredUser, type ClientAuthUser } from "../../lib/auth-client";
 import { tabletDb } from "../../lib/offline/db";
 
 export default function TabletLayout({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
   const [online, setOnline] = useState(true);
   const [pendingCount, setPendingCount] = useState(0);
   const [lastSync, setLastSync] = useState<string | null>(null);
@@ -38,14 +36,6 @@ export default function TabletLayout({ children }: { children: ReactNode }) {
       clearInterval(timer);
     };
   }, []);
-
-  if (pathname === "/tablet/pin") {
-    return (
-      <div style={{ minHeight: "100dvh", display: "grid", placeItems: "center", backgroundColor: "#F8FAFC", fontFamily: "system-ui, sans-serif", padding: "1rem" }}>
-        {children}
-      </div>
-    );
-  }
 
   const syncBadges = (
     <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", fontSize: "0.8rem" }}>
@@ -78,7 +68,7 @@ export default function TabletLayout({ children }: { children: ReactNode }) {
   );
 
   return (
-    <AuthGuard loginPath="/tablet/pin">
+    <AuthGuard>
       <AppShell user={user} headerRight={syncBadges}>
         <div style={{ width: "100%" }}>{children}</div>
       </AppShell>
