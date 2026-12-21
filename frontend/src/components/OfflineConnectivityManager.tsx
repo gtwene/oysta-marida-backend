@@ -7,6 +7,7 @@ import {
   getApiUrl,
   getStoredToken,
   getTokenExpMs,
+  isOfflineSessionToken,
   TOKEN_REFRESH_LEAD_MS,
 } from "../lib/auth-client";
 import {
@@ -15,6 +16,7 @@ import {
   getOfflineQueueSummary,
   installOfflineWriteInterceptor,
   NETWORK_OFFLINE_EVENT,
+  NETWORK_ONLINE_EVENT,
   OFFLINE_QUEUE_UPDATED_EVENT,
   retryRejectedOfflineItem,
   type OfflineQueueSummary,
@@ -100,8 +102,25 @@ export function OfflineConnectivityManager() {
   const syncBackupsNow = useCallback(
     async (announceWhenEmpty: boolean) => {
       let token = getStoredToken();
-      if (!token) {
-        if (announceWhenEmpty) {
+      const tokenIsOffline = isOfflineSessionToken(token);
+      const expMs = token && !tokenIsOffline ? getTokenExpMs(token) : null;
+
+      if (!token || tokenIsOffline || (expMs !== null && expMs - Date.now() <= TOKEN_REFRESH_LEAD_MS)) {
+        const refreshed = await extendOrRefreshSession();
+        if (refreshed?.accessToken) {
+          token = refreshed.accessToken;
+        }
+      }
+
+      if (!token || isOfflineSessionToken(token)) {
+        const before = await refreshSummary();
+        if (before && before.pendingCount > 0) {
+          showToast({
+            kind: "warning",
+            title: "Back Online — Sign In to Sync",
+            message: `Internet restored. Sign in to upload ${before.pendingCount} saved record${before.pendingCount === 1 ? "" : "s"}.`,
+          });
+        } else if (announceWhenEmpty) {
           showToast({
             kind: "online",
             title: "Back Online",
@@ -109,14 +128,6 @@ export function OfflineConnectivityManager() {
           });
         }
         return;
-      }
-
-      const expMs = getTokenExpMs(token);
-      if (expMs !== null && expMs - Date.now() <= TOKEN_REFRESH_LEAD_MS) {
-        const refreshed = await extendOrRefreshSession();
-        if (refreshed?.accessToken) {
-          token = refreshed.accessToken;
-        }
       }
 
       const before = await refreshSummary();
@@ -198,6 +209,13 @@ export function OfflineConnectivityManager() {
       void handleReturnOnline();
     };
     const onNetworkOffline = () => handleEnterOffline();
+    const onNetworkOnline = () => {
+      wasOfflineRef.current = false;
+      promptDismissedForEpisodeRef.current = false;
+      setIsOffline(false);
+      setShowOfflinePrompt(false);
+      void syncBackupsNow(false);
+    };
     const onQueueChanged = () => {
       void refreshSummary();
     };
@@ -205,27 +223,32 @@ export function OfflineConnectivityManager() {
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
     window.addEventListener(NETWORK_OFFLINE_EVENT, onNetworkOffline);
+    window.addEventListener(NETWORK_ONLINE_EVENT, onNetworkOnline);
     window.addEventListener(OFFLINE_QUEUE_UPDATED_EVENT, onQueueChanged);
 
-    // Periodic background check: if offline, detect recovery; if online with pending backups, auto-sync
+    // Periodic background check: every 10s when offline to detect recovery, every 30s when online to auto-sync pending backups
+    let tickCount = 0;
     const timer = window.setInterval(() => {
+      tickCount += 1;
       void (async () => {
         if (wasOfflineRef.current) {
           await handleReturnOnline();
           return;
         }
+        if (tickCount % 3 !== 0) return;
         const current = await refreshSummary();
         if (current && current.pendingCount > 0 && navigator.onLine) {
           await syncBackupsNow(false);
         }
       })();
-    }, 30_000);
+    }, 10_000);
 
     return () => {
       uninstall();
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("online", onOnline);
       window.removeEventListener(NETWORK_OFFLINE_EVENT, onNetworkOffline);
+      window.removeEventListener(NETWORK_ONLINE_EVENT, onNetworkOnline);
       window.removeEventListener(OFFLINE_QUEUE_UPDATED_EVENT, onQueueChanged);
       window.clearInterval(timer);
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -324,6 +347,24 @@ export function OfflineConnectivityManager() {
                 }}
               >
                 View Queue
+              </button>
+            )}
+            {isOffline && (
+              <button
+                type="button"
+                onClick={() => void handleReturnOnline()}
+                style={{
+                  padding: "0.28rem 0.7rem",
+                  borderRadius: "0.38rem",
+                  border: "1px solid rgba(255,255,255,0.45)",
+                  backgroundColor: "rgba(255,255,255,0.16)",
+                  color: "#FFFFFF",
+                  fontSize: "0.75rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Retry Connection
               </button>
             )}
             {!isOffline && !isSyncing && summary.pendingCount > 0 && (

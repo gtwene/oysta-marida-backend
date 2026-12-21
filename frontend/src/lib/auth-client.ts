@@ -13,10 +13,161 @@ export interface ClientAuthUser {
 export const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 export const IDLE_WARNING_MS = 9 * 60 * 1000;
 export const TOKEN_REFRESH_LEAD_MS = 5 * 60 * 1000;
+export const OFFLINE_CRED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const TOKEN_KEY = "oysta_access_token";
 export const USER_KEY = "oysta_auth_user";
 export const LAST_ACTIVITY_KEY = "oysta_last_activity_at";
+export const OFFLINE_SESSION_TOKEN = "__OYSTA_OFFLINE_SESSION__";
+export const OFFLINE_CRED_CACHE_KEY = "oysta_offline_creds_v1";
+
+interface CachedOfflineCredential {
+  userId: string;
+  identifiers: string[];
+  saltHex: string;
+  hashHex: string;
+  user: ClientAuthUser;
+  savedAt: number;
+}
+
+export type OfflineCredentialResult =
+  | { status: "matched"; user: ClientAuthUser }
+  | { status: "wrong_password" }
+  | { status: "expired" }
+  | { status: "not_found" };
+
+export function isOfflineSessionToken(token: string | null): boolean {
+  return token === OFFLINE_SESSION_TOKEN;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
+  const buffer = new ArrayBuffer(Math.floor(hex.length / 2));
+  const out = new Uint8Array(buffer);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function constantTimeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function derivePasswordHashHex(password: string, saltBytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error("Web Crypto API unavailable");
+  }
+  const keyMaterial = await subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const derived = await subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: saltBytes,
+      iterations: 100_000,
+      hash: "SHA-256",
+    },
+    keyMaterial,
+    256,
+  );
+  return bytesToHex(new Uint8Array(derived));
+}
+
+function readOfflineCredentialMap(): Record<string, CachedOfflineCredential> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(OFFLINE_CRED_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as Record<string, CachedOfflineCredential>;
+  } catch {
+    return {};
+  }
+}
+
+export async function cacheOfflineCredentials(
+  identifier: string,
+  password: string,
+  user: ClientAuthUser,
+): Promise<void> {
+  if (typeof window === "undefined" || !globalThis.crypto?.subtle) return;
+  try {
+    const saltBuffer = new ArrayBuffer(16);
+    const saltBytes = new Uint8Array(saltBuffer);
+    globalThis.crypto.getRandomValues(saltBytes);
+    const saltHex = bytesToHex(saltBytes);
+    const hashHex = await derivePasswordHashHex(password, saltBytes);
+
+    const map = readOfflineCredentialMap();
+    const existing = map[user.userId];
+    const idSet = new Set<string>(existing?.identifiers ?? []);
+    const trimmedIdentifier = identifier.trim().toLowerCase();
+    const trimmedUsername = user.username.trim().toLowerCase();
+    if (trimmedIdentifier) idSet.add(trimmedIdentifier);
+    if (trimmedUsername) idSet.add(trimmedUsername);
+
+    map[user.userId] = {
+      userId: user.userId,
+      identifiers: Array.from(idSet),
+      saltHex,
+      hashHex,
+      user,
+      savedAt: Date.now(),
+    };
+    localStorage.setItem(OFFLINE_CRED_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage or crypto errors
+  }
+}
+
+export async function verifyOfflineCredentials(
+  identifier: string,
+  password: string,
+): Promise<OfflineCredentialResult> {
+  if (typeof window === "undefined" || !globalThis.crypto?.subtle) {
+    return { status: "not_found" };
+  }
+  const normalized = identifier.trim().toLowerCase();
+  if (!normalized) return { status: "not_found" };
+
+  const map = readOfflineCredentialMap();
+  const entry = Object.values(map).find((item) => item.identifiers.includes(normalized));
+  if (!entry) return { status: "not_found" };
+
+  if (Date.now() - entry.savedAt > OFFLINE_CRED_TTL_MS) {
+    return { status: "expired" };
+  }
+
+  try {
+    const saltBytes = hexToBytes(entry.saltHex);
+    const derivedHex = await derivePasswordHashHex(password, saltBytes);
+    if (constantTimeEqualHex(derivedHex, entry.hashHex)) {
+      return { status: "matched", user: entry.user };
+    }
+    return { status: "wrong_password" };
+  } catch {
+    return { status: "not_found" };
+  }
+}
+
+export function startOfflineSession(user: ClientAuthUser): void {
+  saveAuthSession(OFFLINE_SESSION_TOKEN, user);
+}
 
 export function getApiUrl(): string {
   return process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
@@ -100,8 +251,9 @@ export async function extendOrRefreshSession(): Promise<{
   inFlightExtend = (async () => {
     try {
       const token = getStoredToken();
-      const expMs = token ? getTokenExpMs(token) : null;
-      const tokenStillValid = Boolean(token && (expMs === null || expMs > Date.now()));
+      const tokenIsOffline = isOfflineSessionToken(token);
+      const expMs = token && !tokenIsOffline ? getTokenExpMs(token) : null;
+      const tokenStillValid = Boolean(token && !tokenIsOffline && (expMs === null || expMs > Date.now()));
 
       if (tokenStillValid && token) {
         const res = await fetch(`${getApiUrl()}/api/v1/auth/extend`, {

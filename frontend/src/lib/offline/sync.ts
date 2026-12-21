@@ -2,6 +2,7 @@ import { tabletDb, type OutboxEntry, type OutboxMutationType } from "./db";
 
 export const OFFLINE_QUEUE_UPDATED_EVENT = "oysta:offline-queue-updated";
 export const NETWORK_OFFLINE_EVENT = "oysta:network-offline";
+export const NETWORK_ONLINE_EVENT = "oysta:network-online";
 
 let originalFetch: typeof window.fetch | null = null;
 let interceptorInstalled = false;

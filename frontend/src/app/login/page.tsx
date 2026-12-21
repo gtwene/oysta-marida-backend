@@ -3,7 +3,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { oystaTheme } from "@oysta/ui";
-import { getApiUrl, saveAuthSession, type ClientAuthUser } from "../../lib/auth-client";
+import {
+  cacheOfflineCredentials,
+  getApiUrl,
+  saveAuthSession,
+  startOfflineSession,
+  verifyOfflineCredentials,
+  type ClientAuthUser,
+} from "../../lib/auth-client";
+import { NETWORK_OFFLINE_EVENT, NETWORK_ONLINE_EVENT } from "../../lib/offline/sync";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -67,7 +75,9 @@ export default function LoginPage() {
         setError(data.error?.message ?? "Login failed");
         return;
       }
+      await cacheOfflineCredentials(identifier, password, data.user).catch(() => undefined);
       saveAuthSession(data.accessToken, data.user);
+      window.dispatchEvent(new Event(NETWORK_ONLINE_EVENT));
       if (data.user.mustChangePassword) {
         router.push("/change-password");
       } else if (data.user.roles.includes("ADMIN")) {
@@ -81,7 +91,37 @@ export default function LoginPage() {
         router.push("/tablet");
       }
     } catch {
-      setError("Cannot reach API server. Check that backend is running.");
+      const offline = await verifyOfflineCredentials(identifier, password);
+      if (offline.status === "matched") {
+        startOfflineSession(offline.user);
+        window.dispatchEvent(new Event(NETWORK_OFFLINE_EVENT));
+        if (offline.user.roles.includes("ADMIN")) {
+          router.push("/admin/users");
+        } else if (
+          offline.user.permissions.includes("*") ||
+          offline.user.permissions.includes("reports:read")
+        ) {
+          router.push("/dashboard");
+        } else {
+          router.push("/tablet");
+        }
+        return;
+      }
+      if (offline.status === "wrong_password") {
+        setError("Offline sign-in failed: incorrect password for this cached account.");
+        return;
+      }
+      if (offline.status === "expired") {
+        setError("Your cached offline sign-in has expired. Connect to the internet to sign in again.");
+        return;
+      }
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setError(
+          "You are currently offline. Connect to the internet once to sign in on this device — after that, offline sign-in will work automatically.",
+        );
+        return;
+      }
+      setError("Cannot reach API server. Check your internet connection or wait a moment for the server to come online.");
     } finally {
       setLoading(false);
     }

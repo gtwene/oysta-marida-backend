@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { oystaTheme } from "@oysta/ui";
 import {
+  cacheOfflineCredentials,
   clearAuthSession,
   getApiUrl,
   getStoredToken,
@@ -65,6 +66,7 @@ export default function ChangePasswordPage() {
         return;
       }
 
+      await cacheOfflineCredentials(data.user.username, newPassword, data.user).catch(() => undefined);
       saveAuthSession(data.accessToken, data.user);
       if (data.user.roles.includes("ADMIN")) {
         router.replace("/admin/users");

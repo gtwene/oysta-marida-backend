@@ -14,6 +14,7 @@ import {
   getTokenExpMs,
   IDLE_TIMEOUT_MS,
   IDLE_WARNING_MS,
+  isOfflineSessionToken,
   LAST_ACTIVITY_KEY,
   TOKEN_KEY,
   TOKEN_REFRESH_LEAD_MS,
@@ -47,7 +48,11 @@ export function AuthGuard({
     loggingOutRef.current = true;
     const token = getStoredToken();
     try {
-      if (token) {
+      const canCallLogout =
+        Boolean(token) &&
+        !isOfflineSessionToken(token) &&
+        (typeof navigator === "undefined" || navigator.onLine);
+      if (canCallLogout && token) {
         await fetch(`${getApiUrl()}/api/v1/auth/logout`, {
           method: "POST",
           headers: {
@@ -129,6 +134,41 @@ export function AuthGuard({
         }
       }
 
+      if (isOfflineSessionToken(token)) {
+        if (!cachedUser) {
+          clearAuthSession();
+          router.replace(loginPath);
+          return;
+        }
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+          return;
+        }
+        const extended = await extendOrRefreshSession();
+        if (!active) return;
+        if (extended) {
+          touchActivity();
+          applyUser(extended.user);
+          return;
+        }
+        if (typeof navigator !== "undefined" && navigator.onLine) {
+          try {
+            const healthRes = await fetch(`${getApiUrl()}/health`, {
+              method: "GET",
+              cache: "no-store",
+            });
+            if (!active) return;
+            if (healthRes.ok) {
+              clearAuthSession();
+              router.replace(loginPath);
+              return;
+            }
+          } catch {
+            // server unreachable — keep offline session alive
+          }
+        }
+        return;
+      }
+
       try {
         const res = await fetch(`${getApiUrl()}/api/v1/auth/me`, {
           headers: { Authorization: `Bearer ${token}` },
@@ -162,11 +202,9 @@ export function AuthGuard({
         localStorage.setItem("oysta_auth_user", JSON.stringify(data.user));
         applyUser(data.user);
       } catch {
-        // Keep session alive on transient network errors if token hasn't expired and user isn't idle
-        const expMs = getTokenExpMs(token);
-        const notExpired = expMs === null || expMs > Date.now();
+        // Keep session alive while offline/unreachable as long as user isn't idle
         const notIdle = Date.now() - getLastActivityAt() < IDLE_TIMEOUT_MS;
-        if (cachedUser && notExpired && notIdle) {
+        if (cachedUser && notIdle) {
           return;
         }
         clearAuthSession();
@@ -214,8 +252,8 @@ export function AuthGuard({
       setWarningSecondsLeft(null);
 
       const token = getStoredToken();
-      if (token) {
-        const expMs = getTokenExpMs(token);
+      if (token && (typeof navigator === "undefined" || navigator.onLine)) {
+        const expMs = isOfflineSessionToken(token) ? 0 : getTokenExpMs(token);
         if (expMs !== null && expMs - Date.now() <= TOKEN_REFRESH_LEAD_MS) {
           void extendOrRefreshSession();
         }
