@@ -5,7 +5,7 @@ import { oystaTheme } from "@oysta/ui";
 import { AppShell } from "../../components/AppShell";
 import { AuthGuard } from "../../components/AuthGuard";
 import { getStoredUser, type ClientAuthUser } from "../../lib/auth-client";
-import { tabletDb } from "../../lib/offline/db";
+import { getOfflineQueueSummary } from "../../lib/offline/sync";
 
 export default function TabletLayout({ children }: { children: ReactNode }) {
   const [online, setOnline] = useState(true);
@@ -22,10 +22,9 @@ export default function TabletLayout({ children }: { children: ReactNode }) {
     window.addEventListener("offline", onOffline);
 
     const refreshMeta = async () => {
-      const count = await tabletDb.outbox.where("status").anyOf(["QUEUED_OFFLINE", "SYNCING"]).count();
-      const meta = await tabletDb.meta.get("lastSyncAt");
-      setPendingCount(count);
-      setLastSync(meta?.value ?? null);
+      const summary = await getOfflineQueueSummary();
+      setPendingCount(summary.pendingCount);
+      setLastSync(summary.lastSyncAt);
     };
     void refreshMeta();
     const timer = setInterval(() => void refreshMeta(), 3000);
