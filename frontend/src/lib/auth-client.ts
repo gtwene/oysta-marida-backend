@@ -169,6 +169,23 @@ export function startOfflineSession(user: ClientAuthUser): void {
   saveAuthSession(OFFLINE_SESSION_TOKEN, user);
 }
 
+export function getHomeRouteForUser(
+  user: ClientAuthUser,
+  options?: { ignorePasswordChange?: boolean },
+): string {
+  if (!options?.ignorePasswordChange && user.mustChangePassword) {
+    return "/change-password";
+  }
+  if (
+    user.roles.includes("ADMIN") ||
+    user.permissions.includes("*") ||
+    user.permissions.includes("reports:read")
+  ) {
+    return "/dashboard";
+  }
+  return "/tablet";
+}
+
 export function getApiUrl(): string {
   return process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
 }

@@ -7,6 +7,7 @@ import {
   cacheOfflineCredentials,
   clearAuthSession,
   getApiUrl,
+  getHomeRouteForUser,
   getStoredToken,
   saveAuthSession,
   type ClientAuthUser,
@@ -68,16 +69,7 @@ export default function ChangePasswordPage() {
 
       await cacheOfflineCredentials(data.user.username, newPassword, data.user).catch(() => undefined);
       saveAuthSession(data.accessToken, data.user);
-      if (data.user.roles.includes("ADMIN")) {
-        router.replace("/admin/users");
-      } else if (
-        data.user.permissions.includes("*") ||
-        data.user.permissions.includes("reports:read")
-      ) {
-        router.replace("/dashboard");
-      } else {
-        router.replace("/tablet");
-      }
+      router.replace(getHomeRouteForUser(data.user, { ignorePasswordChange: true }));
     } catch {
       setError("Cannot reach API server.");
     } finally {

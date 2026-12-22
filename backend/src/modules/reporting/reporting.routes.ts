@@ -5,10 +5,30 @@ import { z } from "zod";
 import { prisma } from "../../lib/prisma.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
 import { assertOutletScope, authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
+import { getMyAnalytics } from "./analytics.service.js";
 import { getCurrentAccraMonth, getMonthlyHistoricalReport } from "./historical.service.js";
 import { loadExecutiveMargins } from "./margin.service.js";
 
 export const reportingRouter: Router = Router();
+
+reportingRouter.get(
+  "/my-analytics",
+  authenticate,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const query = z
+        .object({
+          days: z.coerce.number().int().min(7).max(90).optional(),
+          outletId: z.string().uuid().optional(),
+        })
+        .parse(req.query);
+      const analytics = await getMyAnalytics(req.auth!, query);
+      res.json(analytics);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 reportingRouter.get(
   "/monthly-snapshot",

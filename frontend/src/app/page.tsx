@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { AuthGuard } from "../components/AuthGuard";
 import { PageLoader } from "../components/PageLoader";
-import { getStoredUser } from "../lib/auth-client";
+import { getHomeRouteForUser, getStoredUser } from "../lib/auth-client";
 
 export default function HomePage() {
   const router = useRouter();
@@ -12,11 +12,7 @@ export default function HomePage() {
   useEffect(() => {
     const user = getStoredUser();
     if (!user) return;
-    const isManagement =
-      user.roles.includes("ADMIN") ||
-      user.permissions.includes("*") ||
-      user.permissions.includes("reports:read");
-    router.replace(isManagement ? "/dashboard" : "/tablet");
+    router.replace(getHomeRouteForUser(user, { ignorePasswordChange: true }));
   }, [router]);
 
   return (

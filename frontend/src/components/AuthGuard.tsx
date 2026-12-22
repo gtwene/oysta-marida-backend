@@ -8,6 +8,7 @@ import {
   clearAuthSession,
   extendOrRefreshSession,
   getApiUrl,
+  getHomeRouteForUser,
   getLastActivityAt,
   getStoredToken,
   getStoredUser,
@@ -407,7 +408,7 @@ export function AuthGuard({
           <div style={{ display: "flex", gap: "0.75rem", marginTop: "1rem" }}>
             <button
               type="button"
-              onClick={() => router.push(user?.permissions.includes("reports:read") ? "/dashboard" : "/tablet")}
+              onClick={() => router.push(user ? getHomeRouteForUser(user, { ignorePasswordChange: true }) : "/login")}
               style={{ padding: "0.55rem 0.9rem", borderRadius: "0.4rem", backgroundColor: oystaTheme.colors.navy[900], color: "#fff", fontWeight: 600, border: "none", cursor: "pointer" }}
             >
               Go to My Home

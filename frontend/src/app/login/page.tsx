@@ -6,6 +6,7 @@ import { oystaTheme } from "@oysta/ui";
 import {
   cacheOfflineCredentials,
   getApiUrl,
+  getHomeRouteForUser,
   saveAuthSession,
   startOfflineSession,
   verifyOfflineCredentials,
@@ -79,33 +80,13 @@ export default function LoginPage() {
       await cacheOfflineCredentials(identifier, password, data.user).catch(() => undefined);
       saveAuthSession(data.accessToken, data.user);
       window.dispatchEvent(new Event(NETWORK_ONLINE_EVENT));
-      if (data.user.mustChangePassword) {
-        router.push("/change-password");
-      } else if (data.user.roles.includes("ADMIN")) {
-        router.push("/admin/users");
-      } else if (
-        data.user.permissions.includes("*") ||
-        data.user.permissions.includes("reports:read")
-      ) {
-        router.push("/dashboard");
-      } else {
-        router.push("/tablet");
-      }
+      router.push(getHomeRouteForUser(data.user));
     } catch {
       const offline = await verifyOfflineCredentials(identifier, password);
       if (offline.status === "matched") {
         startOfflineSession(offline.user);
         window.dispatchEvent(new Event(NETWORK_OFFLINE_EVENT));
-        if (offline.user.roles.includes("ADMIN")) {
-          router.push("/admin/users");
-        } else if (
-          offline.user.permissions.includes("*") ||
-          offline.user.permissions.includes("reports:read")
-        ) {
-          router.push("/dashboard");
-        } else {
-          router.push("/tablet");
-        }
+        router.push(getHomeRouteForUser(offline.user, { ignorePasswordChange: true }));
         return;
       }
       if (offline.status === "wrong_password") {

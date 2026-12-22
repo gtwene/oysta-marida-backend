@@ -4,6 +4,12 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Decimal } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
+import {
+  DonutBreakdownChart,
+  DualBarTrendChart,
+  HorizontalRankChart,
+  StackedActivityChart,
+} from "../../components/AnalyticsCharts";
 import { AuthGuard } from "../../components/AuthGuard";
 import { Modal } from "../../components/Modal";
 import { AddVariantModal, CopyToOutletModal, CreateMenuProductModal } from "../../components/OutletVariantModal";
@@ -12,6 +18,7 @@ import { PageLoader } from "../../components/PageLoader";
 import { Pagination } from "../../components/Pagination";
 import { RecipeMarginModal, type MarginDetailRow } from "../../components/RecipeMarginModal";
 import { SearchableSelect } from "../../components/SearchableSelect";
+import type { MyAnalyticsResponse } from "../../lib/analytics-types";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../lib/auth-client";
 import { fmtGhs, fmtInt, fmtMoney, fmtQty } from "../../lib/format";
 
@@ -74,6 +81,8 @@ function StatusBadge({ label }: { label: string }) {
 
 export default function DashboardPage() {
   const [exec, setExec] = useState<ExecutiveDetailResponse | null>(null);
+  const [analytics, setAnalytics] = useState<MyAnalyticsResponse | null>(null);
+  const [analyticsDays, setAnalyticsDays] = useState<14 | 30 | 90>(30);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"inventory" | "margins">("inventory");
   const [search, setSearch] = useState("");
@@ -283,27 +292,34 @@ export default function DashboardPage() {
     }
   }
 
-  const loadExecutiveDetail = useCallback(async () => {
+  const loadExecutiveDetail = useCallback(async (daysOverride?: 14 | 30 | 90) => {
     const token = getStoredToken();
     if (!token) {
       setLoading(false);
       return;
     }
+    const days = daysOverride ?? analyticsDays;
     setLoading(true);
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/reports/executive-detail`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        const d = (await res.json()) as ExecutiveDetailResponse;
+      const headers = { Authorization: `Bearer ${token}` };
+      const [execRes, analyticsRes] = await Promise.all([
+        fetch(`${getApiUrl()}/api/v1/reports/executive-detail`, { headers }),
+        fetch(`${getApiUrl()}/api/v1/reports/my-analytics?days=${days}`, { headers }),
+      ]);
+      if (execRes.ok) {
+        const d = (await execRes.json()) as ExecutiveDetailResponse;
         setExec(d);
+      }
+      if (analyticsRes.ok) {
+        const a = (await analyticsRes.json()) as MyAnalyticsResponse;
+        setAnalytics(a);
       }
     } catch {
       // handled by empty state
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [analyticsDays]);
 
   useEffect(() => {
     const u = getStoredUser();
@@ -502,19 +518,75 @@ export default function DashboardPage() {
   const circumference = 2 * Math.PI * radius;
   let cumulativeOffset = 0;
 
+  // Menu & Bar Margin Health counts for Donut chart
+  const marginStatusCounts = (exec?.marginRows ?? []).reduce(
+    (acc, r) => {
+      if (r.status === "OK" || r.status === "APPROVED") acc.ok += 1;
+      else if (r.status === "WATCH") acc.watch += 1;
+      else if (r.status === "CHECK") acc.check += 1;
+      else if (r.status === "REPRICE" || r.status === "RE_ENGINEER_PORTION") acc.reprice += 1;
+      else acc.uncosted += 1;
+      return acc;
+    },
+    { ok: 0, watch: 0, check: 0, reprice: 0, uncosted: 0 },
+  );
+
+  const stageTotalVal = (analytics?.stockHealth.stageBreakdown ?? []).reduce(
+    (sum, s) => sum + (Number(s.totalValueGhs) || 0),
+    0,
+  );
+  const execData = analytics?.executive ?? null;
+  const totalGovernanceQueue = execData
+    ? execData.governance.pendingApprovals +
+      execData.governance.pendingPos +
+      (analytics?.operations.openStockouts ?? 0)
+    : 0;
+
   return (
     <AuthGuard requiredPermission="reports:read">
       <main style={{ width: "100%", display: "grid", gap: "1.25rem" }}>
         <header style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "1rem" }}>
           <div>
             <h1 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.6rem", fontWeight: 800, margin: 0 }}>
-              CEO &amp; Director Command Center
+              {analytics?.persona.dashboardTitle ?? "CEO & Director Command Center"}
             </h1>
             <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.9rem", marginTop: "0.25rem" }}>
-              Live store &amp; bar inventory valuation, unit costs, and gross profit margins
+              {analytics?.persona.dashboardSubtitle ??
+                "Live store & bar inventory valuation, unit costs, and gross profit margins"}
             </p>
           </div>
-          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            <div
+              role="group"
+              aria-label="Analytics time window"
+              style={{
+                display: "inline-flex",
+                backgroundColor: "#E2E8F0",
+                padding: "0.2rem",
+                borderRadius: "0.5rem",
+                gap: "0.15rem",
+              }}
+            >
+              {([14, 30, 90] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setAnalyticsDays(d)}
+                  style={{
+                    padding: "0.35rem 0.65rem",
+                    borderRadius: "0.38rem",
+                    border: "none",
+                    fontSize: "0.78rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    backgroundColor: analyticsDays === d ? oystaTheme.colors.navy[900] : "transparent",
+                    color: analyticsDays === d ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                  }}
+                >
+                  {d}D
+                </button>
+              ))}
+            </div>
             <Link
               href="/reports/historical"
               style={{
@@ -712,6 +784,196 @@ export default function DashboardPage() {
               </button>
             </section>
 
+            {/* Company-Wide Financial & Operations KPI Row */}
+            {execData && (
+              <section className="oysta-kpi-grid">
+                <Link
+                  href="/reports/historical"
+                  style={{
+                    textDecoration: "none",
+                    textAlign: "left",
+                    backgroundColor: "#FFFFFF",
+                    padding: "1.1rem",
+                    borderRadius: "0.85rem",
+                    border: "1px solid #E2E8F0",
+                    borderTop: "4px solid #302870",
+                    boxShadow: "0 1px 3px rgba(15,23,42,0.05)",
+                    display: "block",
+                  }}
+                >
+                  <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>
+                    Net Sales ({analyticsDays}d)
+                  </div>
+                  <div style={{ fontSize: "1.5rem", fontWeight: 800, color: oystaTheme.colors.navy[900], marginTop: "0.25rem", fontVariantNumeric: "tabular-nums" }}>
+                    {fmtGhs(execData.netSalesGhs)}
+                  </div>
+                  <div style={{ fontSize: "0.76rem", color: "#059669", marginTop: "0.25rem", fontWeight: 600 }}>
+                    Std GP: {execData.standardGpPct !== null ? `${execData.standardGpPct}%` : "N/A"} · {fmtInt(execData.salesReportCount)} report(s)
+                  </div>
+                </Link>
+
+                <Link
+                  href="/reports/historical"
+                  style={{
+                    textDecoration: "none",
+                    textAlign: "left",
+                    backgroundColor: "#FFFFFF",
+                    padding: "1.1rem",
+                    borderRadius: "0.85rem",
+                    border: "1px solid #E2E8F0",
+                    borderTop: "4px solid #D89040",
+                    boxShadow: "0 1px 3px rgba(15,23,42,0.05)",
+                    display: "block",
+                  }}
+                >
+                  <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>
+                    Wastage Losses ({analyticsDays}d)
+                  </div>
+                  <div style={{ fontSize: "1.5rem", fontWeight: 800, color: Number(analytics?.operations.wasteValue30dGhs ?? 0) > 0 ? "#B45309" : oystaTheme.colors.navy[900], marginTop: "0.25rem", fontVariantNumeric: "tabular-nums" }}>
+                    {fmtGhs(analytics?.operations.wasteValue30dGhs ?? "0.00")}
+                  </div>
+                  <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
+                    {fmtInt(analytics?.operations.wasteEvents30d ?? 0)} waste event(s) logged
+                  </div>
+                </Link>
+
+                <Link
+                  href="/finance"
+                  style={{
+                    textDecoration: "none",
+                    textAlign: "left",
+                    backgroundColor: "#FFFFFF",
+                    padding: "1.1rem",
+                    borderRadius: "0.85rem",
+                    border: "1px solid #E2E8F0",
+                    borderTop: "4px solid #DC2626",
+                    boxShadow: "0 1px 3px rgba(15,23,42,0.05)",
+                    display: "block",
+                  }}
+                >
+                  <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>
+                    Payables Outstanding
+                  </div>
+                  <div style={{ fontSize: "1.5rem", fontWeight: 800, color: oystaTheme.colors.navy[900], marginTop: "0.25rem", fontVariantNumeric: "tabular-nums" }}>
+                    {fmtGhs(execData.payables.totalOutstandingGhs)}
+                  </div>
+                  <div style={{ fontSize: "0.76rem", color: execData.payables.overdueInvoiceCount > 0 ? "#DC2626" : oystaTheme.colors.status.neutral, marginTop: "0.25rem", fontWeight: execData.payables.overdueInvoiceCount > 0 ? 700 : 500 }}>
+                    {fmtInt(execData.payables.overdueInvoiceCount)} overdue ({fmtGhs(execData.payables.overdueOutstandingGhs)})
+                  </div>
+                </Link>
+
+                <Link
+                  href="/exceptions"
+                  style={{
+                    textDecoration: "none",
+                    textAlign: "left",
+                    backgroundColor: "#FFFFFF",
+                    padding: "1.1rem",
+                    borderRadius: "0.85rem",
+                    border: "1px solid #E2E8F0",
+                    borderTop: `4px solid ${oystaTheme.colors.gold[500]}`,
+                    boxShadow: "0 1px 3px rgba(15,23,42,0.05)",
+                    display: "block",
+                  }}
+                >
+                  <div style={{ fontSize: "0.78rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>
+                    Exceptions &amp; Approvals
+                  </div>
+                  <div style={{ fontSize: "1.5rem", fontWeight: 800, color: totalGovernanceQueue > 0 ? "#B45309" : oystaTheme.colors.navy[900], marginTop: "0.25rem" }}>
+                    {fmtInt(totalGovernanceQueue)}
+                  </div>
+                  <div style={{ fontSize: "0.76rem", color: oystaTheme.colors.status.neutral, marginTop: "0.25rem" }}>
+                    {fmtInt(execData.governance.pendingApprovals)} approvals · {fmtInt(analytics?.operations.openStockouts ?? 0)} stockouts · {fmtInt(execData.governance.pendingPos)} POs
+                  </div>
+                </Link>
+              </section>
+            )}
+
+            {/* Executive Analytics Charts Grid */}
+            {execData && (
+              <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))", gap: "1rem" }}>
+                <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+                  <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem", marginBottom: "0.85rem" }}>
+                    Sales &amp; Gross Profit Trend (14 Days)
+                  </div>
+                  <DualBarTrendChart
+                    data={execData.salesTrend.map((d) => ({
+                      date: d.date,
+                      primaryValue: Number(d.netSalesGhs) || 0,
+                      secondaryValue: Math.max(0, Number(d.standardGpGhs) || 0),
+                      meta: `${d.reportCount} sales report(s)`,
+                    }))}
+                    primaryLabel="Net Sales"
+                    secondaryLabel="Standard GP"
+                    emptyText="No posted POS sales reports in the last 14 days yet."
+                  />
+                </div>
+
+                <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+                  <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem", marginBottom: "0.85rem" }}>
+                    Outlet Revenue &amp; Margin Performance ({analyticsDays}d)
+                  </div>
+                  <HorizontalRankChart
+                    items={execData.outletPerformance.map((o) => ({
+                      key: o.outletId,
+                      label: `${o.outletName} (${o.outletCode})`,
+                      value: Number(o.netSalesGhs) || 0,
+                      valueLabel: fmtGhs(o.netSalesGhs),
+                      subtitle: `GP: ${o.standardGpPct !== null ? `${o.standardGpPct}%` : "N/A"} (${fmtGhs(o.standardGpGhs)}) · ${o.reportCount} report(s)`,
+                      badge:
+                        o.openStockouts > 0
+                          ? { text: `${o.openStockouts} stockout${o.openStockouts === 1 ? "" : "s"}`, bg: "#FEE2E2", fg: "#991B1B" }
+                          : undefined,
+                      onClick: () => {
+                        setMarginOutletFilter(o.outletCode);
+                        drillDown("margins", "ALL", "");
+                      },
+                    }))}
+                    emptyText="No outlet sales data yet."
+                  />
+                </div>
+
+                <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+                  <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem", marginBottom: "0.85rem" }}>
+                    3-Stage Stock Chain Valuation (GHS)
+                  </div>
+                  <HorizontalRankChart
+                    items={(analytics?.stockHealth.stageBreakdown ?? []).map((s, idx) => {
+                      const val = Number(s.totalValueGhs) || 0;
+                      const share = stageTotalVal > 0 ? ((val / stageTotalVal) * 100).toFixed(1) : "0.0";
+                      return {
+                        key: s.stage,
+                        label: s.label,
+                        value: val,
+                        valueLabel: `${fmtGhs(val)}`,
+                        subtitle: `${fmtInt(s.itemCount)} balance line(s) · ${share}% of stock value (zero double counting)`,
+                        color: ["#282050", "#D89040", "#10B981"][idx % 3],
+                      };
+                    })}
+                    emptyText="No stock balances recorded yet."
+                  />
+                </div>
+
+                <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+                  <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem", marginBottom: "0.85rem" }}>
+                    Menu &amp; Bar Margin Health
+                  </div>
+                  <DonutBreakdownChart
+                    centerLabel="Items"
+                    centerValue={fmtInt(exec?.summary.totalMenuMarginItems ?? 0)}
+                    emptyText="No menu or bar items loaded yet."
+                    slices={[
+                      { key: "OK", label: "OK", value: marginStatusCounts.ok, color: "#10B981", onClick: () => drillDown("margins", "OK", "") },
+                      { key: "WATCH", label: "Watch", value: marginStatusCounts.watch, color: "#DFC16B", onClick: () => drillDown("margins", "WATCH", "") },
+                      { key: "CHECK", label: "Check", value: marginStatusCounts.check, color: "#D89040", onClick: () => drillDown("margins", "CHECK", "") },
+                      { key: "REPRICE", label: "Reprice", value: marginStatusCounts.reprice, color: "#DC2626", onClick: () => drillDown("margins", "REPRICE", "") },
+                      { key: "UNCOSTED", label: "Uncosted", value: marginStatusCounts.uncosted, color: "#94A3B8", onClick: () => drillDown("margins", "UNCOSTED", "") },
+                    ]}
+                  />
+                </div>
+              </section>
+            )}
+
             {/* Analytics Graphs */}
             <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem" }}>
               <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
@@ -819,6 +1081,130 @@ export default function DashboardPage() {
                 )}
               </div>
             </section>
+
+            {/* Activity Pulse, Waste, Payables Ageing & Live Company Governance */}
+            {execData && (
+              <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))", gap: "1rem" }}>
+                <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
+                  <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem", marginBottom: "0.85rem" }}>
+                    14-Day Company Stock Activity Pulse
+                  </div>
+                  <StackedActivityChart data={analytics?.activityTrend ?? []} />
+                </div>
+
+                <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)", display: "grid", gap: "1.1rem", alignContent: "start" }}>
+                  <div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.65rem" }}>
+                      <span style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "0.98rem" }}>
+                        Supplier Payables Ageing
+                      </span>
+                      <Link href="/finance" style={{ fontSize: "0.78rem", fontWeight: 700, color: oystaTheme.colors.orange[600], textDecoration: "none" }}>
+                        Open Finance →
+                      </Link>
+                    </div>
+                    <HorizontalRankChart
+                      items={execData.payables.ageingBuckets.map((b, idx) => ({
+                        key: b.bucket,
+                        label: `${b.bucket} (${b.count})`,
+                        value: Number(b.amountGhs) || 0,
+                        valueLabel: fmtGhs(b.amountGhs),
+                        color: ["#10B981", "#DFC16B", "#D89040", "#EA580C", "#DC2626"][idx % 5],
+                      }))}
+                    />
+                  </div>
+
+                  <div>
+                    <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "0.95rem", marginBottom: "0.55rem" }}>
+                      Wastage Breakdown ({analyticsDays}d)
+                    </div>
+                    <HorizontalRankChart
+                      items={(analytics?.operations.wasteByType ?? []).map((w) => ({
+                        key: w.wasteType,
+                        label: w.wasteType.replace(/_/g, " "),
+                        value: Number(w.valueGhs) || w.eventCount,
+                        valueLabel: w.valueGhs !== null ? fmtGhs(w.valueGhs) : `${fmtInt(w.eventCount)} event(s)`,
+                        subtitle: `${fmtInt(w.eventCount)} event(s) · Qty: ${w.totalQty}`,
+                        color: "#D97706",
+                      }))}
+                      emptyText="No wastage events logged in this period."
+                    />
+                  </div>
+                </div>
+
+                {analytics?.persona.hasAuditAccess && (
+                  <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)", display: "grid", gap: "0.85rem", alignContent: "start" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem" }}>
+                        Company Governance &amp; Live Activity
+                      </span>
+                      <Link href="/audit" style={{ fontSize: "0.78rem", fontWeight: 700, color: oystaTheme.colors.orange[600], textDecoration: "none" }}>
+                        Full Audit Trail →
+                      </Link>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "0.55rem" }}>
+                      <div style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "0.55rem", padding: "0.55rem 0.7rem" }}>
+                        <div style={{ fontSize: "0.72rem", color: "#64748B", fontWeight: 600 }}>Active Users</div>
+                        <div style={{ fontSize: "1.15rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>{fmtInt(execData.governance.activeUsers)}</div>
+                      </div>
+                      <div style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "0.55rem", padding: "0.55rem 0.7rem" }}>
+                        <div style={{ fontSize: "0.72rem", color: "#64748B", fontWeight: 600 }}>Outlets / Locations</div>
+                        <div style={{ fontSize: "1.15rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
+                          {fmtInt(execData.governance.activeOutlets)} / {fmtInt(execData.governance.activeLocations)}
+                        </div>
+                      </div>
+                      <div style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "0.55rem", padding: "0.55rem 0.7rem" }}>
+                        <div style={{ fontSize: "0.72rem", color: "#64748B", fontWeight: 600 }}>Active Stock Items</div>
+                        <div style={{ fontSize: "1.15rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>{fmtInt(execData.governance.activeItems)}</div>
+                      </div>
+                      <div style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "0.55rem", padding: "0.55rem 0.7rem" }}>
+                        <div style={{ fontSize: "0.72rem", color: "#64748B", fontWeight: 600 }}>Counts to Review</div>
+                        <div style={{ fontSize: "1.15rem", fontWeight: 800, color: execData.governance.submittedCounts > 0 ? "#B45309" : oystaTheme.colors.navy[900] }}>
+                          {fmtInt(execData.governance.submittedCounts)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: "grid", gap: "0.45rem" }}>
+                      {execData.recentActivity.length === 0 ? (
+                        <p style={{ margin: 0, fontSize: "0.84rem", color: oystaTheme.colors.status.neutral }}>
+                          No recent audit activity yet.
+                        </p>
+                      ) : (
+                        execData.recentActivity.slice(0, 6).map((act) => (
+                          <div
+                            key={act.id}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: "0.5rem",
+                              padding: "0.48rem 0.65rem",
+                              borderRadius: "0.45rem",
+                              backgroundColor: "#F8FAFC",
+                              border: "1px solid #E2E8F0",
+                              fontSize: "0.78rem",
+                            }}
+                          >
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {act.action.replace(/_/g, " ")}
+                              </div>
+                              <div style={{ color: "#64748B", fontSize: "0.72rem" }}>
+                                {act.actorName} · {act.entityType}
+                              </div>
+                            </div>
+                            <span style={{ color: "#64748B", fontSize: "0.7rem", whiteSpace: "nowrap" }}>
+                              {new Date(act.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
 
             <div ref={tableSectionRef} style={{ scrollMarginTop: "80px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
               <div style={{ display: "flex", gap: "0.5rem" }}>
