@@ -6,6 +6,7 @@ import { AuthGuard } from "../../../components/AuthGuard";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
+import { useRealtimeRefresh } from "../../../hooks/useRealtimeRefresh";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../../lib/auth-client";
 import { fmtGhs, fmtInt, fmtQty } from "../../../lib/format";
 
@@ -118,14 +119,16 @@ export default function TabletStockPage() {
   const [error, setError] = useState<string | null>(null);
   const [canDelete, setCanDelete] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (silent = false) => {
     const token = getStoredToken();
     if (!token) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     const headers = { Authorization: `Bearer ${token}` };
     try {
       const [balRes, chainRes, locRes, dailyRes] = await Promise.all([
@@ -164,9 +167,9 @@ export default function TabletStockPage() {
         setDailyRows(data.rows ?? []);
       }
     } catch {
-      setError("Offline or API unreachable.");
+      if (!silent) setError("Offline or API unreachable.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [dailyDate, dailyLocationId]);
 
@@ -179,6 +182,8 @@ export default function TabletStockPage() {
     );
     void loadAll();
   }, [loadAll]);
+
+  useRealtimeRefresh(["inventory", "stock"], () => loadAll(true));
 
   const filteredChain = useMemo(() => {
     const q = search.trim().toLowerCase();

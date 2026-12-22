@@ -8,6 +8,7 @@ import { Modal } from "../../components/Modal";
 import { PageLoader } from "../../components/PageLoader";
 import { Pagination } from "../../components/Pagination";
 import { SearchableSelect } from "../../components/SearchableSelect";
+import { useRealtimeRefresh } from "../../hooks/useRealtimeRefresh";
 import { getApiUrl, getStoredToken } from "../../lib/auth-client";
 import { fmtGhs, fmtMoney, fmtQtyCompact } from "../../lib/format";
 
@@ -114,13 +115,13 @@ export default function FinancePage() {
   const [netSales, setNetSales] = useState("0");
   const [standardCogs, setStandardCogs] = useState("0");
 
-  async function loadAll() {
+  async function loadAll(silent = false) {
     const token = getStoredToken();
     if (!token) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     const headers = { Authorization: `Bearer ${token}` };
     try {
       const [invRes, poRes, perRes, supRes] = await Promise.all([
@@ -146,13 +147,15 @@ export default function FinancePage() {
         setSuppliers(d.suppliers ?? []);
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
     void loadAll();
   }, []);
+
+  useRealtimeRefresh(["finance", "exceptions", "reports"], () => loadAll(true));
 
   const filteredInvoices = useMemo(() => {
     const q = search.trim().toLowerCase();

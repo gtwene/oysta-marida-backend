@@ -9,6 +9,7 @@ import {
   StackedActivityChart,
 } from "../../components/AnalyticsCharts";
 import { PageLoader } from "../../components/PageLoader";
+import { useRealtimeRefresh } from "../../hooks/useRealtimeRefresh";
 import type { MyAnalyticsResponse } from "../../lib/analytics-types";
 import { getApiUrl, getStoredToken, getStoredUser, type ClientAuthUser } from "../../lib/auth-client";
 import { fmtInt, fmtQtyCompact } from "../../lib/format";
@@ -40,10 +41,12 @@ export default function TabletHomePage() {
   const [syncResult, setSyncResult] = useState<string | null>(null);
   const [pendingOutbox, setPendingOutbox] = useState(0);
 
-  const loadDashboard = useCallback(async (daysOverride?: 14 | 30) => {
+  const loadDashboard = useCallback(async (daysOverride?: 14 | 30, silent = false) => {
     const days = daysOverride ?? windowDays;
-    setLoading(true);
-    setOfflineFallback(false);
+    if (!silent) {
+      setLoading(true);
+      setOfflineFallback(false);
+    }
     try {
       const summary = await getOfflineQueueSummary();
       setPendingOutbox(summary.pendingCount);
@@ -54,17 +57,23 @@ export default function TabletHomePage() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
-        setOfflineFallback(true);
+        if (!silent) setOfflineFallback(true);
         return;
       }
       const data = (await res.json()) as MyAnalyticsResponse;
       setAnalytics(data);
+      setOfflineFallback(false);
     } catch {
-      setOfflineFallback(true);
+      if (!silent) setOfflineFallback(true);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [windowDays]);
+
+  useRealtimeRefresh(
+    ["dashboard", "inventory", "stock", "availability", "sales"],
+    () => loadDashboard(undefined, true),
+  );
 
   useEffect(() => {
     setUser(getStoredUser());

@@ -7,6 +7,7 @@ import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { SidebarConfigManager } from "../../../components/SidebarConfigManager";
+import { useRealtimeRefresh } from "../../../hooks/useRealtimeRefresh";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
 
 interface RoleDto {
@@ -96,13 +97,13 @@ export default function AdminUsersPage() {
   const [locPage, setLocPage] = useState(1);
   const [locPageSize, setLocPageSize] = useState(12);
 
-  async function loadData() {
+  async function loadData(silent = false) {
     const token = getStoredToken();
     if (!token) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     const headers = { Authorization: `Bearer ${token}` };
     try {
       const [rolesRes, usersRes, locsRes] = await Promise.all([
@@ -127,15 +128,19 @@ export default function AdminUsersPage() {
         setOutlets(lData.outlets);
       }
     } catch {
-      setError("Cannot reach API server on port 4000. Ensure backend is running (npm run dev in backend/).");
+      if (!silent) {
+        setError("Cannot reach API server on port 4000. Ensure backend is running (npm run dev in backend/).");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
     void loadData();
   }, []);
+
+  useRealtimeRefresh(["admin", "sidebar"], () => loadData(true));
 
   async function handleCreateUser(e: FormEvent) {
     e.preventDefault();

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../components/AuthGuard";
 import { PageLoader } from "../../components/PageLoader";
+import { useRealtimeRefresh } from "../../hooks/useRealtimeRefresh";
 import { getApiUrl, getStoredToken } from "../../lib/auth-client";
 
 interface ExceptionsResponse {
@@ -23,13 +24,13 @@ export default function ExceptionsQueuePage() {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
 
-  async function loadExceptions() {
+  async function loadExceptions(silent = false) {
     const token = getStoredToken();
     if (!token) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const res = await fetch(`${getApiUrl()}/api/v1/reports/exceptions`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -38,13 +39,15 @@ export default function ExceptionsQueuePage() {
         setData((await res.json()) as ExceptionsResponse);
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
     void loadExceptions();
   }, []);
+
+  useRealtimeRefresh(["exceptions", "inventory", "finance"], () => loadExceptions(true));
 
   async function decide(id: string, decision: "APPROVED" | "REJECTED") {
     const token = getStoredToken();

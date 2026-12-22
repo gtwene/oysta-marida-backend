@@ -6,6 +6,7 @@ import { AuthGuard } from "../../../components/AuthGuard";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
+import { useRealtimeRefresh } from "../../../hooks/useRealtimeRefresh";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../../lib/auth-client";
 import { fmtGhs, fmtInt, fmtMoney, fmtQty } from "../../../lib/format";
 
@@ -173,14 +174,16 @@ export default function HistoricalReportsPage() {
     );
   }, []);
 
-  const loadSnapshot = useCallback(async (selectedMonth: string, selectedOutlet: string) => {
+  const loadSnapshot = useCallback(async (selectedMonth: string, selectedOutlet: string, silent = false) => {
     const token = getStoredToken();
     if (!token) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const params = new URLSearchParams({ month: selectedMonth });
       if (selectedOutlet) params.set("outletId", selectedOutlet);
@@ -189,20 +192,23 @@ export default function HistoricalReportsPage() {
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-        throw new Error(body?.error?.message ?? `Failed to load report (${res.status})`);
+        if (!silent) throw new Error(body?.error?.message ?? `Failed to load report (${res.status})`);
+        return;
       }
       const data = (await res.json()) as MonthlySnapshotResponse;
       setReport(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load historical report.");
+      if (!silent) setError(err instanceof Error ? err.message : "Could not load historical report.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadSnapshot(month, outletId);
   }, [loadSnapshot, month, outletId]);
+
+  useRealtimeRefresh(["reports", "inventory", "sales", "finance"], () => loadSnapshot(month, outletId, true));
 
   useEffect(() => {
     setPage(1);

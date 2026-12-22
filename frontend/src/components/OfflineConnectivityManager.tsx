@@ -21,6 +21,7 @@ import {
   retryRejectedOfflineItem,
   type OfflineQueueSummary,
 } from "../lib/offline/sync";
+import { emitLocalRealtimeEvent } from "../lib/realtime";
 import { Modal } from "./Modal";
 
 interface ToastState {
@@ -146,6 +147,9 @@ export function OfflineConnectivityManager() {
       try {
         const result = await flushAllOfflineBackups(getApiUrl(), token);
         await refreshSummary();
+        if (result.posted > 0) {
+          emitLocalRealtimeEvent(["all"]);
+        }
 
         if (result.posted > 0 && result.rejected === 0 && result.remaining === 0) {
           showToast({

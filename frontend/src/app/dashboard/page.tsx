@@ -19,6 +19,7 @@ import { Pagination } from "../../components/Pagination";
 import { RecipeMarginModal, type MarginDetailRow } from "../../components/RecipeMarginModal";
 import { SearchableSelect } from "../../components/SearchableSelect";
 import type { MyAnalyticsResponse } from "../../lib/analytics-types";
+import { useRealtimeRefresh } from "../../hooks/useRealtimeRefresh";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../lib/auth-client";
 import { fmtGhs, fmtInt, fmtMoney, fmtQty } from "../../lib/format";
 
@@ -292,14 +293,14 @@ export default function DashboardPage() {
     }
   }
 
-  const loadExecutiveDetail = useCallback(async (daysOverride?: 14 | 30 | 90) => {
+  const loadExecutiveDetail = useCallback(async (daysOverride?: 14 | 30 | 90, silent = false) => {
     const token = getStoredToken();
     if (!token) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
     const days = daysOverride ?? analyticsDays;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const headers = { Authorization: `Bearer ${token}` };
       const [execRes, analyticsRes] = await Promise.all([
@@ -317,9 +318,14 @@ export default function DashboardPage() {
     } catch {
       // handled by empty state
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [analyticsDays]);
+
+  useRealtimeRefresh(
+    ["dashboard", "inventory", "sales", "recipes", "margins", "finance", "exceptions", "audit"],
+    () => loadExecutiveDetail(undefined, true),
+  );
 
   useEffect(() => {
     const u = getStoredUser();

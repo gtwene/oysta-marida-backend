@@ -7,6 +7,7 @@ import { Modal } from "../../components/Modal";
 import { PageLoader } from "../../components/PageLoader";
 import { Pagination } from "../../components/Pagination";
 import { SearchableSelect } from "../../components/SearchableSelect";
+import { useRealtimeRefresh } from "../../hooks/useRealtimeRefresh";
 import { getApiUrl, getStoredToken } from "../../lib/auth-client";
 import { fmtInt } from "../../lib/format";
 
@@ -136,14 +137,16 @@ export default function AuditTrailPage() {
     [search, category, severity, actorId, entityType, entityId, dateFrom, dateTo, page, pageSize],
   );
 
-  const loadAudit = useCallback(async () => {
+  const loadAudit = useCallback(async (silent = false) => {
     const token = getStoredToken();
     if (!token) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
-    setLoading(true);
-    setErr(null);
+    if (!silent) {
+      setLoading(true);
+      setErr(null);
+    }
     try {
       const qs = buildQueryString();
       const res = await fetch(`${getApiUrl()}/api/v1/audit?${qs}`, {
@@ -153,20 +156,22 @@ export default function AuditTrailPage() {
         error?: { message?: string };
       } | null;
       if (!res.ok) {
-        setErr(body?.error?.message ?? `Failed to load audit trail (${res.status})`);
+        if (!silent) setErr(body?.error?.message ?? `Failed to load audit trail (${res.status})`);
         return;
       }
       setData(body);
     } catch {
-      setErr("Network error while loading audit trail.");
+      if (!silent) setErr("Network error while loading audit trail.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [buildQueryString]);
 
   useEffect(() => {
     void loadAudit();
   }, [loadAudit]);
+
+  useRealtimeRefresh(["audit"], () => loadAudit(true));
 
   function clearFilters() {
     setSearch("");

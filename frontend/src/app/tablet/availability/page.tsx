@@ -6,6 +6,7 @@ import { Modal } from "../../../components/Modal";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
+import { useRealtimeRefresh } from "../../../hooks/useRealtimeRefresh";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../../lib/auth-client";
 import { fmtInt, fmtQty } from "../../../lib/format";
 
@@ -172,15 +173,19 @@ export default function CashierAvailabilityPage() {
     );
   }, []);
 
-  const loadAvailability = useCallback(async (selectedOutlet: string) => {
+  const loadAvailability = useCallback(async (selectedOutlet: string, silent = false) => {
     const token = getStoredToken();
     if (!token) {
-      setError("Please sign in to check live food and drink availability.");
-      setLoading(false);
+      if (!silent) {
+        setError("Please sign in to check live food and drink availability.");
+        setLoading(false);
+      }
       return;
     }
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const params = new URLSearchParams();
       if (selectedOutlet) params.set("outletId", selectedOutlet);
@@ -191,20 +196,23 @@ export default function CashierAvailabilityPage() {
       );
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: { message?: string }; message?: string } | null;
-        throw new Error(body?.error?.message ?? body?.message ?? `Request failed (${res.status})`);
+        if (!silent) throw new Error(body?.error?.message ?? body?.message ?? `Request failed (${res.status})`);
+        return;
       }
       const json = (await res.json()) as AvailabilityResponse;
       setData(json);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load availability data");
+      if (!silent) setError(err instanceof Error ? err.message : "Failed to load availability data");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadAvailability(outletId);
   }, [loadAvailability, outletId]);
+
+  useRealtimeRefresh(["inventory", "stock", "availability", "recipes"], () => loadAvailability(outletId, true));
 
   useEffect(() => {
     setPage(1);

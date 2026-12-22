@@ -6,6 +6,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { oystaTheme } from "@oysta/ui";
 import { clearAuthSession, getApiUrl, getStoredToken, type ClientAuthUser } from "../lib/auth-client";
+import { useRealtimeRefresh } from "../hooks/useRealtimeRefresh";
+import {
+  getRealtimeState,
+  REALTIME_STATUS_EVENT,
+  startRealtimeStream,
+  type RealtimeConnectionStatus,
+} from "../lib/realtime";
 import {
   DEFAULT_SIDEBAR_ITEMS,
   fetchSidebarConfig,
@@ -62,6 +69,35 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [sidebarItems, setSidebarItems] = useState<SidebarMenuItem[]>(DEFAULT_SIDEBAR_ITEMS);
+  const [rtStatus, setRtStatus] = useState<RealtimeConnectionStatus>("connecting");
+  const [rtLastUpdate, setRtLastUpdate] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    const stop = startRealtimeStream();
+    const initial = getRealtimeState();
+    setRtStatus(initial.status);
+    setRtLastUpdate(initial.lastUpdatedAt);
+    const onStatus = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ status: RealtimeConnectionStatus; lastUpdatedAt: string | null }>).detail;
+      if (!detail) return;
+      setRtStatus(detail.status);
+      setRtLastUpdate(detail.lastUpdatedAt);
+    };
+    window.addEventListener(REALTIME_STATUS_EVENT, onStatus);
+    return () => {
+      stop();
+      window.removeEventListener(REALTIME_STATUS_EVENT, onStatus);
+    };
+  }, [user]);
+
+  useRealtimeRefresh(["sidebar"], () => {
+    const token = getStoredToken();
+    if (!token) return;
+    void fetchSidebarConfig(token).then((fresh) => {
+      if (fresh) setSidebarItems(fresh);
+    });
+  }, { enabled: Boolean(user), fallbackPollMs: 0 });
 
   useEffect(() => {
     setMounted(true);
@@ -452,7 +488,67 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
               {currentTitle}
             </span>
           </div>
-          {headerRight && <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>{headerRight}</div>}
+          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+            {user && (
+              <span
+                title={
+                  rtLastUpdate
+                    ? `Real-time sync: ${rtStatus} · Last update ${new Date(rtLastUpdate).toLocaleTimeString()}`
+                    : `Real-time sync: ${rtStatus}`
+                }
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.4rem",
+                  padding: "0.22rem 0.62rem",
+                  borderRadius: "999px",
+                  fontSize: "0.74rem",
+                  fontWeight: 700,
+                  backgroundColor:
+                    rtStatus === "live"
+                      ? "#ECFDF5"
+                      : rtStatus === "offline"
+                        ? "#F1F5F9"
+                        : "#FFFBEB",
+                  color:
+                    rtStatus === "live"
+                      ? "#065F46"
+                      : rtStatus === "offline"
+                        ? "#64748B"
+                        : "#92400E",
+                  border: `1px solid ${
+                    rtStatus === "live"
+                      ? "#A7F3D0"
+                      : rtStatus === "offline"
+                        ? "#CBD5E1"
+                        : "#FCD34D"
+                  }`,
+                }}
+              >
+                <span
+                  style={{
+                    width: "7px",
+                    height: "7px",
+                    borderRadius: "999px",
+                    backgroundColor:
+                      rtStatus === "live"
+                        ? "#10B981"
+                        : rtStatus === "offline"
+                          ? "#94A3B8"
+                          : "#F59E0B",
+                    boxShadow: rtStatus === "live" ? "0 0 0 3px rgba(16, 185, 129, 0.22)" : "none",
+                    display: "inline-block",
+                  }}
+                />
+                {rtStatus === "live"
+                  ? "Live"
+                  : rtStatus === "offline"
+                    ? "Offline"
+                    : "Connecting…"}
+              </span>
+            )}
+            {headerRight}
+          </div>
         </header>
 
         <div className="oysta-main-pad" style={{ flex: 1, width: "100%" }}>{children}</div>

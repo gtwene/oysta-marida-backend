@@ -12,6 +12,7 @@ import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { QuickAddItemForm, type CreatedItemOption } from "../../../components/QuickAddItemForm";
 import { SearchableSelect } from "../../../components/SearchableSelect";
+import { useRealtimeRefresh } from "../../../hooks/useRealtimeRefresh";
 import { getApiUrl, getStoredToken, getStoredUser } from "../../../lib/auth-client";
 
 interface LocationOption {
@@ -68,13 +69,13 @@ export default function RequisitionsPage() {
   const [reqPage, setReqPage] = useState(1);
   const [reqPageSize, setReqPageSize] = useState(10);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (silent = false) => {
     const token = getStoredToken();
     if (!token) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     const headers = { Authorization: `Bearer ${token}` };
 
     try {
@@ -110,9 +111,11 @@ export default function RequisitionsPage() {
         setRequisitions(d.requisitions ?? []);
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
+
+  useRealtimeRefresh(["inventory", "stock", "exceptions"], () => loadData(true));
 
   useEffect(() => {
     const user = getStoredUser();

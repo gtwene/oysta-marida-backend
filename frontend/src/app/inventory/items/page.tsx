@@ -18,6 +18,7 @@ import { PackCostCalculator } from "../../../components/PackCostCalculator";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
+import { useRealtimeRefresh } from "../../../hooks/useRealtimeRefresh";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
 import { fmtGhs, fmtQtyCompact } from "../../../lib/format";
 
@@ -101,13 +102,13 @@ export default function StockItemsManagementPage() {
   const [confirmForceZero, setConfirmForceZero] = useState(false);
   const [baseUnitChangeReason, setBaseUnitChangeReason] = useState("");
 
-  const loadItems = useCallback(async () => {
+  const loadItems = useCallback(async (silent = false) => {
     const token = getStoredToken();
     if (!token) {
-      setLoading(false);
+      if (!silent) setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const res = await fetch(`${getApiUrl()}/api/v1/masters/items?includeInactive=true`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -117,13 +118,15 @@ export default function StockItemsManagementPage() {
         setItems(d.items ?? []);
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadItems();
   }, [loadItems]);
+
+  useRealtimeRefresh(["inventory", "stock"], () => loadItems(true));
 
   const fetchBaseUnitImpact = useCallback(async (itemId: string) => {
     const token = getStoredToken();

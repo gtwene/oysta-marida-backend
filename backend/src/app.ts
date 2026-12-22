@@ -20,6 +20,8 @@ import { magajiaRouter } from "./modules/magajia/magajia.routes.js";
 import { mastersRouter } from "./modules/masters/masters.routes.js";
 import { periodsRouter } from "./modules/periods/periods.routes.js";
 import { purchasingRouter } from "./modules/purchasing/purchasing.routes.js";
+import { realtimeRouter } from "./modules/realtime/realtime.routes.js";
+import { realtimeMutationBroadcastMiddleware } from "./modules/realtime/realtime.service.js";
 import { receivingRouter } from "./modules/receiving/receiving.routes.js";
 import { recipesRouter } from "./modules/recipes/recipes.routes.js";
 import { reportingRouter } from "./modules/reporting/reporting.routes.js";
@@ -42,6 +44,7 @@ export function createApp(env: AppEnv = loadEnv()): Express {
   app.use(cookieParser() as unknown as RequestHandler);
   app.use(requestIdMiddleware);
   app.use(auditContextMiddleware);
+  app.use(realtimeMutationBroadcastMiddleware);
 
   app.get("/health", (_req: Request, res: Response) => {
     res.status(200).json({
@@ -53,6 +56,7 @@ export function createApp(env: AppEnv = loadEnv()): Express {
   });
 
   app.use("/api/v1/auth", authRouter);
+  app.use("/api/v1/events", realtimeRouter);
   app.use("/api/v1/admin", adminRouter);
   app.use("/api/v1/approvals", approvalsRouter);
   app.use("/api/v1/audit", auditRouter);
