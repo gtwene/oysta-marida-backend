@@ -82,13 +82,46 @@ export async function searchItems(
     }
   }
 
+  const inactiveIds = items.filter((i) => !i.isActive).map((i) => i.id);
+  const deactivationByItem = new Map<
+    string,
+    { deactivatedAt: string; deactivatedBy: string; deactivationReason: string | null }
+  >();
+  if (
+    inactiveIds.length > 0 &&
+    typeof (db as { auditEvent?: { findMany?: unknown } }).auditEvent?.findMany === "function"
+  ) {
+    const auditEvents = await db.auditEvent.findMany({
+      where: {
+        entityType: "Item",
+        action: "ITEM_DEACTIVATED",
+        entityId: { in: inactiveIds },
+      },
+      include: { actor: { select: { fullName: true, username: true } } },
+      orderBy: { createdAt: "desc" },
+    });
+    for (const ev of auditEvents) {
+      if (ev.entityId && !deactivationByItem.has(ev.entityId)) {
+        deactivationByItem.set(ev.entityId, {
+          deactivatedAt: ev.createdAt.toISOString(),
+          deactivatedBy: ev.actor?.fullName ?? ev.actor?.username ?? "System",
+          deactivationReason: ev.reason ?? null,
+        });
+      }
+    }
+  }
+
   return items.map((item) => {
     const lc = latestCostByItem.get(item.id);
+    const deact = !item.isActive ? deactivationByItem.get(item.id) : undefined;
     return {
       ...item,
       latestCostPerBase: lc?.unitCostPerBase ?? null,
       latestCostStatus: lc?.status ?? null,
       latestCostDate: lc?.effectiveFrom ?? null,
+      deactivatedAt: !item.isActive ? (deact?.deactivatedAt ?? item.updatedAt.toISOString()) : null,
+      deactivatedBy: !item.isActive ? (deact?.deactivatedBy ?? "System") : null,
+      deactivationReason: !item.isActive ? (deact?.deactivationReason ?? null) : null,
     };
   });
 }

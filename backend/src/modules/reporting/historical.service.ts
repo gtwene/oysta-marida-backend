@@ -678,7 +678,6 @@ export async function getMonthlyHistoricalReport(
       orderBy: { code: "asc" },
     }),
     db.item.findMany({
-      where: { isActive: true },
       select: { id: true, code: true, name: true, category: true, baseUnit: true },
     }),
   ]);

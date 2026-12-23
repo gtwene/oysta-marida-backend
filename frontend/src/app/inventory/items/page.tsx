@@ -45,6 +45,9 @@ interface ItemRow {
   latestCostPerBase: string | null;
   latestCostStatus: string | null;
   latestCostDate: string | null;
+  deactivatedAt?: string | null;
+  deactivatedBy?: string | null;
+  deactivationReason?: string | null;
 }
 
 interface BaseUnitImpact {
@@ -72,6 +75,7 @@ const CATEGORIES: readonly string[] = ALL_ITEM_CATEGORIES;
 
 export default function StockItemsManagementPage() {
   const [items, setItems] = useState<ItemRow[]>([]);
+  const [viewTab, setViewTab] = useState<"ACTIVE" | "HISTORY">("ACTIVE");
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [modeFilter, setModeFilter] = useState("ALL");
@@ -80,6 +84,9 @@ export default function StockItemsManagementPage() {
   const [pageSize, setPageSize] = useState(20);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [deactivatingItem, setDeactivatingItem] = useState<ItemRow | null>(null);
+  const [deactivateReason, setDeactivateReason] = useState("Discontinued / removed from active list");
+  const [deactivating, setDeactivating] = useState(false);
 
   // Create / Edit modal state
   const [showForm, setShowForm] = useState(false);
@@ -168,21 +175,32 @@ export default function StockItemsManagementPage() {
       .map((c) => ({ value: c, label: c }));
   }, [items]);
 
+  const activeCount = useMemo(() => items.filter((i) => i.isActive).length, [items]);
+  const deactivatedCount = useMemo(() => items.filter((i) => !i.isActive).length, [items]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return items.filter((item) => {
+    const list = items.filter((item) => {
+      if (viewTab === "ACTIVE" && !item.isActive) return false;
+      if (viewTab === "HISTORY" && item.isActive) return false;
       if (modeFilter !== "ALL" && item.handlingMode !== modeFilter) return false;
       if (catFilter !== "ALL" && item.category !== catFilter) return false;
       if (q) {
         return (
           item.code.toLowerCase().includes(q) ||
           item.name.toLowerCase().includes(q) ||
-          item.category.toLowerCase().includes(q)
+          item.category.toLowerCase().includes(q) ||
+          (viewTab === "HISTORY" && (item.deactivationReason ?? "").toLowerCase().includes(q)) ||
+          (viewTab === "HISTORY" && (item.deactivatedBy ?? "").toLowerCase().includes(q))
         );
       }
       return true;
     });
-  }, [items, search, modeFilter, catFilter]);
+    if (viewTab === "HISTORY") {
+      return [...list].sort((a, b) => (b.deactivatedAt ?? "").localeCompare(a.deactivatedAt ?? ""));
+    }
+    return list;
+  }, [items, viewTab, search, modeFilter, catFilter]);
 
   const computeFallbackNextCode = useCallback(() => {
     let maxSeq = 0;
@@ -394,27 +412,59 @@ export default function StockItemsManagementPage() {
     await executeSave();
   }
 
-  async function handleToggleActive(item: ItemRow) {
+  function promptDeactivate(item: ItemRow) {
+    setErr(null);
+    setMsg(null);
+    setDeactivatingItem(item);
+    setDeactivateReason("Discontinued / removed from active list");
+  }
+
+  async function confirmDeactivate(e: FormEvent) {
+    e.preventDefault();
+    if (!deactivatingItem) return;
+    const token = getStoredToken();
+    if (!token) return;
+    setDeactivating(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const reason =
+        deactivateReason.trim().length >= 3
+          ? deactivateReason.trim()
+          : "Deactivated from Stock Items management";
+      const res = await fetch(`${getApiUrl()}/api/v1/masters/items/${deactivatingItem.id}/deactivate`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ reason }),
+      });
+      if (res.ok) {
+        setMsg(`Moved ${deactivatingItem.name} (${deactivatingItem.code}) to Deactivated History.`);
+        setDeactivatingItem(null);
+        await loadItems(true);
+      } else {
+        const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+        setErr(body?.error?.message ?? "Failed to move item to history.");
+      }
+    } finally {
+      setDeactivating(false);
+    }
+  }
+
+  async function handleRestore(item: ItemRow) {
     const token = getStoredToken();
     if (!token) return;
     setErr(null);
     setMsg(null);
-    const res = item.isActive
-      ? await fetch(`${getApiUrl()}/api/v1/masters/items/${item.id}/deactivate`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ reason: "Deactivated from Stock Items management" }),
-        })
-      : await fetch(`${getApiUrl()}/api/v1/masters/items/${item.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ isActive: true }),
-        });
+    const res = await fetch(`${getApiUrl()}/api/v1/masters/items/${item.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ isActive: true }),
+    });
     if (res.ok) {
-      setMsg(`${item.name} ${item.isActive ? "deactivated" : "reactivated"}.`);
-      await loadItems();
+      setMsg(`Restored ${item.name} (${item.code}) to Active Stock Items.`);
+      await loadItems(true);
     } else {
-      setErr("Failed to update item status.");
+      setErr("Failed to restore item.");
     }
   }
 
@@ -955,6 +1005,129 @@ export default function StockItemsManagementPage() {
           </div>
         </Modal>
 
+        <Modal
+          open={Boolean(deactivatingItem)}
+          onClose={() => {
+            if (!deactivating) setDeactivatingItem(null);
+          }}
+          disableClose={deactivating}
+          maxWidth="460px"
+          ariaLabel="Move Item to Deactivated History"
+        >
+          <form onSubmit={confirmDeactivate} style={{ padding: "1.4rem", display: "grid", gap: "0.95rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem" }}>
+              <h2 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
+                Move Item to History
+              </h2>
+              <button
+                type="button"
+                onClick={() => setDeactivatingItem(null)}
+                disabled={deactivating}
+                style={{
+                  background: "#F8FAFC",
+                  border: "1px solid #CBD5E1",
+                  borderRadius: "0.4rem",
+                  padding: "0.3rem 0.65rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+            {deactivatingItem && (
+              <p style={{ margin: 0, fontSize: "0.86rem", color: "#334155", lineHeight: 1.5 }}>
+                Move <strong>{deactivatingItem.name} ({deactivatingItem.code})</strong> to{" "}
+                <strong>Deactivated History</strong>? It will be removed from the active list, dashboards, and new transactions, while all past stock movements and reports stay intact. You can restore it anytime from the History tab.
+              </p>
+            )}
+            <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.82rem", fontWeight: 600 }}>
+              <span>Reason</span>
+              <input
+                value={deactivateReason}
+                onChange={(e) => setDeactivateReason(e.target.value)}
+                required
+                minLength={3}
+                placeholder="e.g. Discontinued by supplier"
+                style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
+              />
+            </label>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem" }}>
+              <button
+                type="button"
+                onClick={() => setDeactivatingItem(null)}
+                disabled={deactivating}
+                style={{
+                  padding: "0.55rem 1rem",
+                  borderRadius: "0.45rem",
+                  border: "1px solid #CBD5E1",
+                  backgroundColor: "#F8FAFC",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={deactivating}
+                style={{
+                  padding: "0.55rem 1.1rem",
+                  borderRadius: "0.45rem",
+                  border: "none",
+                  backgroundColor: "#B91C1C",
+                  color: "#FFFFFF",
+                  fontWeight: 700,
+                  cursor: deactivating ? "wait" : "pointer",
+                }}
+              >
+                {deactivating ? "Moving..." : "Move to History"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+
+        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+          <button
+            type="button"
+            onClick={() => {
+              setViewTab("ACTIVE");
+              setPage(1);
+            }}
+            style={{
+              padding: "0.55rem 1rem",
+              borderRadius: "0.5rem",
+              border: viewTab === "ACTIVE" ? "none" : "1px solid #CBD5E1",
+              backgroundColor: viewTab === "ACTIVE" ? oystaTheme.colors.navy[900] : "#FFFFFF",
+              color: viewTab === "ACTIVE" ? "#FFFFFF" : oystaTheme.colors.navy[900],
+              fontWeight: 700,
+              fontSize: "0.86rem",
+              cursor: "pointer",
+            }}
+          >
+            Active Stock Items ({activeCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setViewTab("HISTORY");
+              setPage(1);
+            }}
+            style={{
+              padding: "0.55rem 1rem",
+              borderRadius: "0.5rem",
+              border: viewTab === "HISTORY" ? "none" : "1px solid #CBD5E1",
+              backgroundColor: viewTab === "HISTORY" ? "#475569" : "#FFFFFF",
+              color: viewTab === "HISTORY" ? "#FFFFFF" : "#334155",
+              fontWeight: 700,
+              fontSize: "0.86rem",
+              cursor: "pointer",
+            }}
+          >
+            Deactivated History ({deactivatedCount})
+          </button>
+        </div>
+
         <div className="oysta-filter-bar">
           <input
             value={search}
@@ -992,108 +1165,172 @@ export default function StockItemsManagementPage() {
         ) : (
           <div style={{ backgroundColor: "#fff", border: "1px solid #E2E8F0", borderRadius: "0.75rem", overflow: "hidden" }}>
             <div className="oysta-table-wrap">
-            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
-              <thead>
-                <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#fff", textAlign: "left" }}>
-                  <th style={{ padding: "0.75rem" }}>Code</th>
-                  <th style={{ padding: "0.75rem" }}>Item Name</th>
-                  <th style={{ padding: "0.75rem" }}>Category</th>
-                  <th style={{ padding: "0.75rem" }}>Base Unit</th>
-                  <th style={{ padding: "0.75rem" }}>Flow Path</th>
-                  <th style={{ padding: "0.75rem" }}>Default Pack</th>
-                  <th style={{ padding: "0.75rem" }}>Latest Cost / Base</th>
-                  <th style={{ padding: "0.75rem" }}>Status</th>
-                  <th style={{ padding: "0.75rem" }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
-                      No stock items match your filter.
-                    </td>
+            {viewTab === "ACTIVE" ? (
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
+                <thead>
+                  <tr style={{ backgroundColor: oystaTheme.colors.navy[900], color: "#fff", textAlign: "left" }}>
+                    <th style={{ padding: "0.75rem" }}>Code</th>
+                    <th style={{ padding: "0.75rem" }}>Item Name</th>
+                    <th style={{ padding: "0.75rem" }}>Category</th>
+                    <th style={{ padding: "0.75rem" }}>Base Unit</th>
+                    <th style={{ padding: "0.75rem" }}>Flow Path</th>
+                    <th style={{ padding: "0.75rem" }}>Default Pack</th>
+                    <th style={{ padding: "0.75rem" }}>Latest Cost / Base</th>
+                    <th style={{ padding: "0.75rem" }}>Actions</th>
                   </tr>
-                ) : (
-                  filtered.slice((page - 1) * pageSize, page * pageSize).map((item) => {
-                    const defPack = item.packConversions.find((p) => p.isDefaultPurchase) ?? item.packConversions[0];
-                    return (
-                      <tr key={item.id} style={{ borderTop: "1px solid #E2E8F0" }}>
-                        <td style={{ padding: "0.68rem", fontFamily: "monospace", fontWeight: 600, whiteSpace: "nowrap" }}>{item.code}</td>
-                        <td style={{ padding: "0.68rem", fontWeight: 700 }}>{item.name}</td>
-                        <td style={{ padding: "0.68rem" }}>{item.category}</td>
-                        <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
+                </thead>
+                <tbody>
+                  {filtered.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
+                        No active stock items match your filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    filtered.slice((page - 1) * pageSize, page * pageSize).map((item) => {
+                      const defPack = item.packConversions.find((p) => p.isDefaultPurchase) ?? item.packConversions[0];
+                      return (
+                        <tr key={item.id} style={{ borderTop: "1px solid #E2E8F0" }}>
+                          <td style={{ padding: "0.68rem", fontFamily: "monospace", fontWeight: 600, whiteSpace: "nowrap" }}>{item.code}</td>
+                          <td style={{ padding: "0.68rem", fontWeight: 700 }}>{item.name}</td>
+                          <td style={{ padding: "0.68rem" }}>{item.category}</td>
+                          <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
+                            {item.baseUnit === "G"
+                              ? "G (kg)"
+                              : item.baseUnit === "ML"
+                                ? "ML (L / cl)"
+                                : "PIECE"}
+                          </td>
+                          <td style={{ padding: "0.68rem" }}>
+                            <span
+                              style={{
+                                padding: "0.2rem 0.55rem",
+                                borderRadius: "999px",
+                                fontSize: "0.74rem",
+                                fontWeight: 700,
+                                whiteSpace: "nowrap",
+                                display: "inline-block",
+                                backgroundColor: item.handlingMode === "PROCESSED" ? "#FEF3C7" : "#E0E7FF",
+                                color: item.handlingMode === "PROCESSED" ? "#92400E" : "#1E3A8A",
+                              }}
+                            >
+                              {item.handlingMode === "PROCESSED" ? "Processed (1→2→3)" : "Pass-Through (1→3)"}
+                            </span>
+                          </td>
+                          <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
+                            {defPack ? `${defPack.packName} (${fmtQtyCompact(defPack.baseUnitsPerPack)} ${item.baseUnit})` : "—"}
+                          </td>
+                          <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
+                            {item.latestCostPerBase ? fmtGhs(item.latestCostPerBase) : "UNCOSTED"}
+                          </td>
+                          <td style={{ padding: "0.68rem", display: "flex", gap: "0.4rem" }}>
+                            <button
+                              type="button"
+                              onClick={() => openEdit(item)}
+                              style={{ padding: "0.3rem 0.65rem", borderRadius: "0.35rem", backgroundColor: "#E2E8F0", border: "none", fontWeight: 600, cursor: "pointer" }}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => promptDeactivate(item)}
+                              style={{
+                                padding: "0.3rem 0.65rem",
+                                borderRadius: "0.35rem",
+                                backgroundColor: "#FEE2E2",
+                                color: "#991B1B",
+                                border: "none",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                              }}
+                            >
+                              Deactivate
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            ) : (
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
+                <thead>
+                  <tr style={{ backgroundColor: "#334155", color: "#fff", textAlign: "left" }}>
+                    <th style={{ padding: "0.75rem" }}>Code</th>
+                    <th style={{ padding: "0.75rem" }}>Item Name</th>
+                    <th style={{ padding: "0.75rem" }}>Category</th>
+                    <th style={{ padding: "0.75rem" }}>Base Unit</th>
+                    <th style={{ padding: "0.75rem" }}>Last Cost / Base</th>
+                    <th style={{ padding: "0.75rem" }}>Deactivated On</th>
+                    <th style={{ padding: "0.75rem" }}>Deactivated By</th>
+                    <th style={{ padding: "0.75rem" }}>Reason</th>
+                    <th style={{ padding: "0.75rem" }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} style={{ padding: "2rem", textAlign: "center", color: oystaTheme.colors.status.neutral }}>
+                        No deactivated items in history yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    filtered.slice((page - 1) * pageSize, page * pageSize).map((item) => (
+                      <tr key={item.id} style={{ borderTop: "1px solid #E2E8F0", backgroundColor: "#F8FAFC" }}>
+                        <td style={{ padding: "0.68rem", fontFamily: "monospace", fontWeight: 600, color: "#475569", whiteSpace: "nowrap" }}>{item.code}</td>
+                        <td style={{ padding: "0.68rem", fontWeight: 700, color: "#334155" }}>{item.name}</td>
+                        <td style={{ padding: "0.68rem", color: "#475569" }}>{item.category}</td>
+                        <td style={{ padding: "0.68rem", color: "#475569", whiteSpace: "nowrap" }}>
                           {item.baseUnit === "G"
                             ? "G (kg)"
                             : item.baseUnit === "ML"
                               ? "ML (L / cl)"
                               : "PIECE"}
                         </td>
-                        <td style={{ padding: "0.68rem" }}>
-                          <span
-                            style={{
-                              padding: "0.2rem 0.55rem",
-                              borderRadius: "999px",
-                              fontSize: "0.74rem",
-                              fontWeight: 700,
-                              whiteSpace: "nowrap",
-                              display: "inline-block",
-                              backgroundColor: item.handlingMode === "PROCESSED" ? "#FEF3C7" : "#E0E7FF",
-                              color: item.handlingMode === "PROCESSED" ? "#92400E" : "#1E3A8A",
-                            }}
-                          >
-                            {item.handlingMode === "PROCESSED" ? "Processed (1→2→3)" : "Pass-Through (1→3)"}
-                          </span>
-                        </td>
-                        <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
-                          {defPack ? `${defPack.packName} (${fmtQtyCompact(defPack.baseUnitsPerPack)} ${item.baseUnit})` : "—"}
-                        </td>
-                        <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
+                        <td style={{ padding: "0.68rem", color: "#475569", whiteSpace: "nowrap" }}>
                           {item.latestCostPerBase ? fmtGhs(item.latestCostPerBase) : "UNCOSTED"}
                         </td>
-                        <td style={{ padding: "0.68rem" }}>
-                          <span
-                            style={{
-                              padding: "0.18rem 0.5rem",
-                              borderRadius: "999px",
-                              fontSize: "0.72rem",
-                              fontWeight: 700,
-                              backgroundColor: item.isActive ? "#DCFCE7" : "#FEE2E2",
-                              color: item.isActive ? "#166534" : "#991B1B",
-                            }}
-                          >
-                            {item.isActive ? "Active" : "Inactive"}
-                          </span>
+                        <td style={{ padding: "0.68rem", color: "#475569", whiteSpace: "nowrap" }}>
+                          {item.deactivatedAt
+                            ? new Date(item.deactivatedAt).toLocaleString([], {
+                                year: "numeric",
+                                month: "short",
+                                day: "2-digit",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : "—"}
                         </td>
-                        <td style={{ padding: "0.68rem", display: "flex", gap: "0.4rem" }}>
+                        <td style={{ padding: "0.68rem", color: "#475569", whiteSpace: "nowrap" }}>
+                          {item.deactivatedBy ?? "System"}
+                        </td>
+                        <td style={{ padding: "0.68rem", color: "#475569", maxWidth: "260px" }}>
+                          {item.deactivationReason ?? "—"}
+                        </td>
+                        <td style={{ padding: "0.68rem", whiteSpace: "nowrap" }}>
                           <button
                             type="button"
-                            onClick={() => openEdit(item)}
-                            style={{ padding: "0.3rem 0.65rem", borderRadius: "0.35rem", backgroundColor: "#E2E8F0", border: "none", fontWeight: 600, cursor: "pointer" }}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleActive(item)}
+                            onClick={() => void handleRestore(item)}
                             style={{
-                              padding: "0.3rem 0.65rem",
+                              padding: "0.32rem 0.7rem",
                               borderRadius: "0.35rem",
-                              backgroundColor: item.isActive ? "#FEE2E2" : "#DCFCE7",
-                              color: item.isActive ? "#991B1B" : "#166534",
+                              backgroundColor: "#DCFCE7",
+                              color: "#166534",
                               border: "none",
-                              fontWeight: 600,
+                              fontWeight: 700,
                               cursor: "pointer",
                             }}
                           >
-                            {item.isActive ? "Deactivate" : "Reactivate"}
+                            Restore to Active
                           </button>
                         </td>
                       </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            )}
             </div>
             <Pagination
               totalItems={filtered.length}

@@ -11,6 +11,7 @@ import {
   extractItemSequence,
   formatItemCode,
   renumberLegacyItemCodes,
+  searchItems,
   updateItemWithPacks,
 } from "./masters.service.js";
 
@@ -583,5 +584,71 @@ describe("Slice 2: Masters & Pack Conversions", () => {
         }),
       }),
     );
+  });
+
+  it("enriches inactive items with deactivation history metadata in searchItems", async () => {
+    const deactivatedDate = new Date("2026-12-20T14:30:00.000Z");
+    const auditFindMany = vi.fn().mockResolvedValue([
+      {
+        entityId: "item-old",
+        createdAt: deactivatedDate,
+        reason: "Supplier discontinued SKU",
+        actor: { fullName: "OYSTA Super Admin", username: "superadmin" },
+      },
+      {
+        entityId: "item-old",
+        createdAt: new Date("2026-11-01T00:00:00.000Z"),
+        reason: "Earlier deactivation",
+        actor: { fullName: "Earlier User", username: "earlier" },
+      },
+    ]);
+    const mockDb = {
+      item: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "item-active",
+            code: "000001",
+            name: "Active Sugar",
+            category: "Dry Foods",
+            baseUnit: "G",
+            isActive: true,
+            updatedAt: new Date("2026-12-01T00:00:00.000Z"),
+            packConversions: [],
+          },
+          {
+            id: "item-old",
+            code: "000002",
+            name: "Old Discontinued Syrup",
+            category: "Cocktail Mixers",
+            baseUnit: "ML",
+            isActive: false,
+            updatedAt: deactivatedDate,
+            packConversions: [],
+          },
+        ]),
+      },
+      costVersion: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      auditEvent: {
+        findMany: auditFindMany,
+      },
+    } as unknown as Parameters<typeof searchItems>[1];
+
+    const res = await searchItems({ includeInactive: true }, mockDb);
+    expect(res).toHaveLength(2);
+    expect(res[0]).toMatchObject({
+      id: "item-active",
+      deactivatedAt: null,
+      deactivatedBy: null,
+      deactivationReason: null,
+    });
+    expect(res[1]).toMatchObject({
+      id: "item-old",
+      deactivatedAt: deactivatedDate.toISOString(),
+      deactivatedBy: "OYSTA Super Admin",
+      deactivationReason: "Supplier discontinued SKU",
+    });
+    expect(auditFindMany).toHaveBeenCalledTimes(1);
   });
 });
