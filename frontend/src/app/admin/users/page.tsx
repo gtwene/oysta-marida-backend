@@ -43,6 +43,20 @@ interface OutletDto {
   name: string;
 }
 
+interface PasswordResetRequestDto {
+  id: string;
+  userId: string;
+  username: string;
+  fullName: string;
+  email: string | null;
+  phone: string | null;
+  roles: string[];
+  note: string;
+  status: "OPEN" | "RESOLVED";
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
 function generateUsernameFromFullName(name: string, existingUsernames: string[]): string {
   const parts = name
     .trim()
@@ -92,6 +106,16 @@ export default function AdminUsersPage() {
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [creatingLocation, setCreatingLocation] = useState(false);
+  const [resetRequests, setResetRequests] = useState<PasswordResetRequestDto[]>([]);
+  const [resettingRequestId, setResettingRequestId] = useState<string | null>(null);
+  const [dismissingRequestId, setDismissingRequestId] = useState<string | null>(null);
+  const [resetCredential, setResetCredential] = useState<{
+    username: string;
+    fullName: string;
+    temporaryPassword: string;
+    smsStatus?: { sent: boolean; recipient?: string; error?: string };
+  } | null>(null);
+  const [copiedPassword, setCopiedPassword] = useState(false);
   const [userPage, setUserPage] = useState(1);
   const [userPageSize, setUserPageSize] = useState(10);
   const [locPage, setLocPage] = useState(1);
@@ -106,10 +130,11 @@ export default function AdminUsersPage() {
     if (!silent) setLoading(true);
     const headers = { Authorization: `Bearer ${token}` };
     try {
-      const [rolesRes, usersRes, locsRes] = await Promise.all([
+      const [rolesRes, usersRes, locsRes, resetRes] = await Promise.all([
         fetch(`${getApiUrl()}/api/v1/admin/roles`, { headers }),
         fetch(`${getApiUrl()}/api/v1/admin/users`, { headers }),
         fetch(`${getApiUrl()}/api/v1/admin/locations`, { headers }),
+        fetch(`${getApiUrl()}/api/v1/admin/password-reset-requests`, { headers }),
       ]);
       if (rolesRes.ok) {
         const rData = (await rolesRes.json()) as { roles: RoleDto[] };
@@ -126,6 +151,10 @@ export default function AdminUsersPage() {
         const lData = (await locsRes.json()) as { locations: LocationDto[]; outlets: OutletDto[] };
         setLocations(lData.locations);
         setOutlets(lData.outlets);
+      }
+      if (resetRes.ok) {
+        const rrData = (await resetRes.json()) as { requests: PasswordResetRequestDto[] };
+        setResetRequests(rrData.requests);
       }
     } catch {
       if (!silent) {
@@ -367,6 +396,93 @@ export default function AdminUsersPage() {
     }
   }
 
+  async function handleResolveResetRequest(reqItem: PasswordResetRequestDto) {
+    setError(null);
+    setMessage(null);
+    setResetCredential(null);
+    setCopiedPassword(false);
+    const token = getStoredToken();
+    if (!token) return;
+
+    setResettingRequestId(reqItem.id);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/admin/password-reset-requests/${reqItem.id}/reset`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      const data = (await res.json().catch(() => null)) as {
+        temporaryPassword?: string;
+        smsStatus?: { sent: boolean; recipient?: string; error?: string };
+        error?: { message?: string };
+      } | null;
+
+      if (!res.ok) {
+        setError(data?.error?.message ?? "Failed to reset password");
+        return;
+      }
+
+      if (data?.temporaryPassword) {
+        setResetCredential({
+          username: reqItem.username,
+          fullName: reqItem.fullName,
+          temporaryPassword: data.temporaryPassword,
+          smsStatus: data.smsStatus,
+        });
+      }
+      setMessage(`Password reset for "${reqItem.username}". User must change password on next sign-in.`);
+      await loadData(true);
+    } catch {
+      setError("Network error while resetting password.");
+    } finally {
+      setResettingRequestId(null);
+    }
+  }
+
+  async function handleDismissResetRequest(reqItem: PasswordResetRequestDto) {
+    setError(null);
+    setMessage(null);
+    const token = getStoredToken();
+    if (!token) return;
+
+    setDismissingRequestId(reqItem.id);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/admin/password-reset-requests/${reqItem.id}/dismiss`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ reason: "Dismissed by Super Admin" }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      if (!res.ok) {
+        setError(data?.error?.message ?? "Failed to dismiss request");
+        return;
+      }
+      setMessage(`Dismissed password reset request for "${reqItem.username}".`);
+      await loadData(true);
+    } catch {
+      setError("Network error while dismissing request.");
+    } finally {
+      setDismissingRequestId(null);
+    }
+  }
+
+  async function handleCopyTempPassword(pwd: string) {
+    try {
+      await navigator.clipboard.writeText(pwd);
+      setCopiedPassword(true);
+      window.setTimeout(() => setCopiedPassword(false), 2500);
+    } catch {
+      setError("Could not copy automatically — please highlight and copy the temporary password.");
+    }
+  }
+
+  const openResetRequests = resetRequests.filter((r) => r.status === "OPEN");
+
   async function handleDeleteLocation(id: string, name: string) {
     setError(null);
     setMessage(null);
@@ -411,7 +527,7 @@ export default function AdminUsersPage() {
                 color: activeTab === "users" ? "#FFFFFF" : oystaTheme.colors.navy[900],
               }}
             >
-              Staff &amp; Roles ({users.length})
+              Staff &amp; Roles ({users.length}){openResetRequests.length > 0 ? ` · ${openResetRequests.length} reset` : ""}
             </button>
             <button
               type="button"
@@ -457,10 +573,203 @@ export default function AdminUsersPage() {
           </div>
         )}
 
+        {resetCredential && (
+          <div
+            style={{
+              padding: "0.95rem 1.1rem",
+              borderRadius: "0.75rem",
+              backgroundColor: "#EFF6FF",
+              border: "1px solid #93C5FD",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: "0.75rem",
+            }}
+          >
+            <div style={{ display: "grid", gap: "0.2rem" }}>
+              <div style={{ fontWeight: 800, color: oystaTheme.colors.navy[900], fontSize: "0.92rem" }}>
+                Temporary Password for {resetCredential.fullName} (@{resetCredential.username})
+              </div>
+              <div style={{ fontSize: "0.82rem", color: "#1E3A8A" }}>
+                {resetCredential.smsStatus?.sent
+                  ? `SMS sent to ${resetCredential.smsStatus.recipient}.`
+                  : resetCredential.smsStatus?.error
+                    ? `SMS not sent (${resetCredential.smsStatus.error}). Share this password securely.`
+                    : "Share this temporary password securely with the employee. They must change it after signing in."}
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+              <code
+                style={{
+                  padding: "0.45rem 0.75rem",
+                  borderRadius: "0.45rem",
+                  backgroundColor: "#FFFFFF",
+                  border: "1px solid #BFDBFE",
+                  fontWeight: 800,
+                  fontSize: "1rem",
+                  letterSpacing: "0.08em",
+                  color: oystaTheme.colors.navy[900],
+                }}
+              >
+                {resetCredential.temporaryPassword}
+              </code>
+              <button
+                type="button"
+                onClick={() => void handleCopyTempPassword(resetCredential.temporaryPassword)}
+                style={{
+                  padding: "0.45rem 0.8rem",
+                  borderRadius: "0.45rem",
+                  border: "none",
+                  backgroundColor: oystaTheme.colors.navy[900],
+                  color: "#FFFFFF",
+                  fontSize: "0.82rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                {copiedPassword ? "Copied!" : "Copy Password"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setResetCredential(null)}
+                style={{
+                  padding: "0.45rem 0.7rem",
+                  borderRadius: "0.45rem",
+                  border: "1px solid #CBD5E1",
+                  backgroundColor: "#FFFFFF",
+                  color: "#475569",
+                  fontSize: "0.82rem",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeTab === "sidebar" ? (
           <SidebarConfigManager />
         ) : activeTab === "users" ? (
           <>
+            {openResetRequests.length > 0 && (
+              <section
+                style={{
+                  backgroundColor: "#FFFBEB",
+                  border: "1px solid #FCD34D",
+                  borderLeft: "4px solid #D97706",
+                  borderRadius: "0.85rem",
+                  padding: "1.1rem 1.2rem",
+                  display: "grid",
+                  gap: "0.8rem",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 800, color: "#92400E" }}>
+                      Pending Password Reset Requests ({openResetRequests.length})
+                    </h2>
+                    <p style={{ margin: "0.15rem 0 0", fontSize: "0.8rem", color: "#B45309" }}>
+                      Employees reported forgotten passwords from the sign-in screen. Resetting generates a one-time temporary password and forces a password change at next login.
+                    </p>
+                  </div>
+                </div>
+
+                <div style={{ display: "grid", gap: "0.6rem" }}>
+                  {openResetRequests.map((reqItem) => (
+                    <div
+                      key={reqItem.id}
+                      style={{
+                        backgroundColor: "#FFFFFF",
+                        border: "1px solid #FDE68A",
+                        borderRadius: "0.65rem",
+                        padding: "0.85rem 1rem",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "0.75rem",
+                      }}
+                    >
+                      <div style={{ display: "grid", gap: "0.2rem", minWidth: "220px", flex: 1 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                          <span style={{ fontWeight: 800, color: oystaTheme.colors.navy[900], fontSize: "0.92rem" }}>
+                            {reqItem.fullName}
+                          </span>
+                          <span style={{ fontSize: "0.8rem", color: "#64748B", fontWeight: 600 }}>
+                            @{reqItem.username}
+                          </span>
+                          {reqItem.roles.length > 0 && (
+                            <span
+                              style={{
+                                fontSize: "0.7rem",
+                                fontWeight: 700,
+                                padding: "0.12rem 0.45rem",
+                                borderRadius: "999px",
+                                backgroundColor: "#EEF2FF",
+                                color: oystaTheme.colors.navy[800],
+                              }}
+                            >
+                              {reqItem.roles.join(", ")}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: "0.78rem", color: "#64748B" }}>
+                          {reqItem.phone ? `Phone: ${reqItem.phone}` : "No phone"}
+                          {reqItem.email ? ` · Email: ${reqItem.email}` : ""}
+                          {` · Requested ${new Date(reqItem.createdAt).toLocaleString()}`}
+                        </div>
+                        <div style={{ fontSize: "0.82rem", color: "#334155", fontWeight: 500 }}>
+                          {reqItem.note}
+                        </div>
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                        <button
+                          type="button"
+                          disabled={resettingRequestId === reqItem.id || dismissingRequestId === reqItem.id}
+                          onClick={() => void handleResolveResetRequest(reqItem)}
+                          style={{
+                            padding: "0.48rem 0.85rem",
+                            borderRadius: "0.45rem",
+                            border: "none",
+                            backgroundColor: oystaTheme.colors.orange[500],
+                            color: "#FFFFFF",
+                            fontSize: "0.82rem",
+                            fontWeight: 700,
+                            cursor: resettingRequestId === reqItem.id ? "wait" : "pointer",
+                            opacity: resettingRequestId === reqItem.id ? 0.65 : 1,
+                          }}
+                        >
+                          {resettingRequestId === reqItem.id ? "Resetting..." : "Reset Password"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={resettingRequestId === reqItem.id || dismissingRequestId === reqItem.id}
+                          onClick={() => void handleDismissResetRequest(reqItem)}
+                          style={{
+                            padding: "0.48rem 0.75rem",
+                            borderRadius: "0.45rem",
+                            border: "1px solid #CBD5E1",
+                            backgroundColor: "#FFFFFF",
+                            color: "#475569",
+                            fontSize: "0.82rem",
+                            fontWeight: 700,
+                            cursor: dismissingRequestId === reqItem.id ? "wait" : "pointer",
+                            opacity: dismissingRequestId === reqItem.id ? 0.65 : 1,
+                          }}
+                        >
+                          {dismissingRequestId === reqItem.id ? "Dismissing..." : "Dismiss"}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             <form
               onSubmit={handleCreateUser}
               style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", display: "grid", gap: "0.9rem" }}

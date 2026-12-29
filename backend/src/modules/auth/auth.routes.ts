@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import { loadEnv } from "../../config/env.js";
+import { submitPasswordResetRequest } from "../admin/password-reset.service.js";
 import { getSidebarConfig } from "../admin/sidebar-config.service.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
 import { authenticate, type AuthenticatedRequest } from "./auth.middleware.js";
@@ -45,6 +46,25 @@ function setRefreshCookie(res: Response, token: string): void {
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
+
+authRouter.post("/forgot-password", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const body = z
+      .object({
+        identifier: z.string().trim().min(2).max(160),
+        note: z.string().trim().max(250).optional(),
+      })
+      .parse(req.body);
+
+    const result = await submitPasswordResetRequest(body, {
+      ipAddress: req.ip,
+      requestId: res.locals.requestId as string | undefined,
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
 
 authRouter.post("/login", async (req: Request, res: Response, next: NextFunction) => {
   try {

@@ -237,6 +237,7 @@ export interface MyAnalyticsResult {
     };
     governance: {
       pendingApprovals: number;
+      pendingPasswordResets: number;
       pendingPos: number;
       submittedCounts: number;
       activeUsers: number;
@@ -631,6 +632,7 @@ export async function getMyAnalytics(
       salesReports,
       openInvoices,
       pendingApprovals,
+      pendingPasswordResets,
       pendingPos,
       submittedCounts,
       activeUsers,
@@ -659,6 +661,11 @@ export async function getMyAnalytics(
         select: { dueDate: true, grossPayable: true, allocatedPaid: true, appliedCredit: true },
       }),
       db.approvalRequest.count({ where: { status: "PENDING" } }),
+      typeof db.alertEvent?.count === "function"
+        ? db.alertEvent.count({
+            where: { alertType: "PASSWORD_RESET_REQUEST", resolvedAt: null },
+          })
+        : Promise.resolve(0),
       db.purchaseOrder.count({
         where: { poStatus: { in: ["DRAFT", "SUBMITTED", "APPROVED_PENDING_CLEARANCE"] } },
       }),
@@ -828,6 +835,7 @@ export async function getMyAnalytics(
       },
       governance: {
         pendingApprovals,
+        pendingPasswordResets,
         pendingPos,
         submittedCounts,
         activeUsers,

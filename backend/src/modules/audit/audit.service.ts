@@ -81,6 +81,7 @@ const ACTION_TAXONOMY: Record<string, { category: AuditCategory; severity: Audit
   PIN_SWITCH_SUCCESS: { category: "AUTH_SECURITY", severity: "LOW", label: "PIN Switch Succeeded" },
   PIN_SWITCH_FAILED: { category: "AUTH_SECURITY", severity: "HIGH", label: "PIN Switch Failed" },
   PASSWORD_CHANGED: { category: "AUTH_SECURITY", severity: "HIGH", label: "Password Changed" },
+  PASSWORD_RESET_REQUESTED: { category: "AUTH_SECURITY", severity: "HIGH", label: "Password Reset Requested" },
   LOGOUT: { category: "AUTH_SECURITY", severity: "LOW", label: "Logged Out" },
 
   // USER_ACCESS
@@ -88,6 +89,7 @@ const ACTION_TAXONOMY: Record<string, { category: AuditCategory; severity: Audit
   USER_UPDATED: { category: "USER_ACCESS", severity: "HIGH", label: "User Updated" },
   USER_DELETED: { category: "USER_ACCESS", severity: "CRITICAL", label: "User Deleted" },
   USER_PASSWORD_RESET: { category: "USER_ACCESS", severity: "HIGH", label: "User Password Reset" },
+  PASSWORD_RESET_REQUEST_DISMISSED: { category: "USER_ACCESS", severity: "MEDIUM", label: "Password Reset Request Dismissed" },
   USER_ROLES_UPDATED: { category: "USER_ACCESS", severity: "CRITICAL", label: "User Roles Updated" },
   USER_SCOPES_UPDATED: { category: "USER_ACCESS", severity: "HIGH", label: "User Scopes Updated" },
   SIDEBAR_CONFIG_UPDATED: { category: "USER_ACCESS", severity: "HIGH", label: "Sidebar & Role Menus Updated" },

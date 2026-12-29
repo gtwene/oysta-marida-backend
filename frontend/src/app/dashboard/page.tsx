@@ -1148,6 +1148,32 @@ export default function DashboardPage() {
                       </Link>
                     </div>
 
+                    {execData.governance.pendingPasswordResets > 0 && (
+                      <Link
+                        href="/admin/users"
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "0.6rem",
+                          padding: "0.65rem 0.8rem",
+                          borderRadius: "0.6rem",
+                          backgroundColor: "#FFFBEB",
+                          border: "1px solid #FCD34D",
+                          borderLeft: "4px solid #D97706",
+                          color: "#92400E",
+                          fontSize: "0.82rem",
+                          fontWeight: 700,
+                          textDecoration: "none",
+                        }}
+                      >
+                        <span>
+                          {execData.governance.pendingPasswordResets} employee password reset request
+                          {execData.governance.pendingPasswordResets === 1 ? "" : "s"} waiting — Reset in Users &amp; Locations →
+                        </span>
+                      </Link>
+                    )}
+
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "0.55rem" }}>
                       <div style={{ backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "0.55rem", padding: "0.55rem 0.7rem" }}>
                         <div style={{ fontSize: "0.72rem", color: "#64748B", fontWeight: 600 }}>Active Users</div>

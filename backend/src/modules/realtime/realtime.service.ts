@@ -38,6 +38,9 @@ const clients = new Set<SseClient>();
 
 export function classifyMutationTopics(rawPath: string): RealtimeTopic[] {
   const path = rawPath.split("?")[0] ?? rawPath;
+  if (path.startsWith("/api/v1/auth/forgot-password")) {
+    return ["admin", "dashboard", "audit"];
+  }
   if (path.startsWith("/api/v1/masters")) {
     return ["inventory", "stock", "availability", "dashboard", "margins", "audit"];
   }

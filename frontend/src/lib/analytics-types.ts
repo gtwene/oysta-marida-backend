@@ -113,6 +113,7 @@ export interface MyAnalyticsResponse {
     };
     governance: {
       pendingApprovals: number;
+      pendingPasswordResets: number;
       pendingPos: number;
       submittedCounts: number;
       activeUsers: number;

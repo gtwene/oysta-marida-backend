@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { oystaTheme } from "@oysta/ui";
+import { Modal } from "../../components/Modal";
 import {
   cacheOfflineCredentials,
   getApiUrl,
@@ -23,6 +24,12 @@ export default function LoginPage() {
   const [idleNotice, setIdleNotice] = useState(false);
   const [idleClosing, setIdleClosing] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotIdentifier, setForgotIdentifier] = useState("");
+  const [forgotNote, setForgotNote] = useState("");
+  const [forgotSubmitting, setForgotSubmitting] = useState(false);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotSuccess, setForgotSuccess] = useState<string | null>(null);
   const closeTimerRef = useRef<number | null>(null);
 
   const dismissIdleNotice = useCallback(() => {
@@ -53,6 +60,66 @@ export default function LoginPage() {
       if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
     };
   }, [dismissIdleNotice]);
+
+  function openForgotModal() {
+    setForgotIdentifier(identifier.trim());
+    setForgotNote("");
+    setForgotError(null);
+    setForgotSuccess(null);
+    setForgotOpen(true);
+  }
+
+  function closeForgotModal() {
+    if (forgotSubmitting) return;
+    setForgotOpen(false);
+  }
+
+  async function handleForgotSubmit(e: FormEvent) {
+    e.preventDefault();
+    setForgotError(null);
+    setForgotSuccess(null);
+
+    const cleanedIdentifier = forgotIdentifier.trim();
+    if (cleanedIdentifier.length < 2) {
+      setForgotError("Please enter your username, email, or phone number.");
+      return;
+    }
+
+    setForgotSubmitting(true);
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/auth/forgot-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          identifier: cleanedIdentifier,
+          ...(forgotNote.trim() ? { note: forgotNote.trim() } : {}),
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: string;
+        error?: { message?: string };
+      } | null;
+
+      if (!res.ok) {
+        setForgotError(data?.error?.message ?? "Could not submit password reset request.");
+        return;
+      }
+
+      setForgotSuccess(
+        data?.message ??
+          "If an active account matches your details, your password reset request has been reported to the Super Admin.",
+      );
+    } catch {
+      setForgotError(
+        typeof navigator !== "undefined" && !navigator.onLine
+          ? "You are currently offline. Connect to the internet to report a forgotten password to the Super Admin."
+          : "Cannot reach the server right now. Please check your connection and try again.",
+      );
+    } finally {
+      setForgotSubmitting(false);
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -313,12 +380,30 @@ export default function LoginPage() {
               />
             </label>
 
-            <label style={{ display: "grid", gap: "0.4rem" }}>
-              <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "#334155" }}>
-                Password
-              </span>
+            <div style={{ display: "grid", gap: "0.4rem" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+                <label htmlFor="login-password" style={{ fontSize: "0.8rem", fontWeight: 600, color: "#334155" }}>
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={openForgotModal}
+                  style={{
+                    border: "none",
+                    background: "none",
+                    padding: 0,
+                    fontSize: "0.78rem",
+                    fontWeight: 600,
+                    color: oystaTheme.colors.orange[600],
+                    cursor: "pointer",
+                  }}
+                >
+                  Forgot password?
+                </button>
+              </div>
               <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
                 <input
+                  id="login-password"
                   type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -385,7 +470,7 @@ export default function LoginPage() {
                   )}
                 </button>
               </div>
-            </label>
+            </div>
 
             {error && (
               <div
@@ -461,6 +546,185 @@ export default function LoginPage() {
           OYSTA-Marida Operations
         </p>
       </div>
+
+      <Modal
+        open={forgotOpen}
+        onClose={closeForgotModal}
+        disableClose={forgotSubmitting}
+        maxWidth="440px"
+        ariaLabel="Request Password Reset"
+      >
+        <div
+          style={{
+            height: "3px",
+            width: "100%",
+            background: "linear-gradient(90deg, #282050 0%, #D4AF37 55%, #D89040 100%)",
+          }}
+        />
+        <div style={{ padding: "1.5rem 1.5rem 1.4rem", display: "grid", gap: "1rem" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.75rem" }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: "1.15rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
+                Report Forgotten Password
+              </h2>
+              <p style={{ margin: "0.25rem 0 0", fontSize: "0.83rem", color: "#64748B", lineHeight: 1.45 }}>
+                Your request will be sent to the Super Admin to reset your password and share a temporary one.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closeForgotModal}
+              aria-label="Close"
+              style={{
+                border: "1px solid #E2E8F0",
+                backgroundColor: "#F8FAFC",
+                color: "#475569",
+                borderRadius: "0.45rem",
+                width: "30px",
+                height: "30px",
+                fontSize: "1.05rem",
+                lineHeight: 1,
+                cursor: "pointer",
+                flexShrink: 0,
+              }}
+            >
+              ×
+            </button>
+          </div>
+
+          {forgotSuccess ? (
+            <div style={{ display: "grid", gap: "1rem" }}>
+              <div
+                role="status"
+                style={{
+                  backgroundColor: "#ECFDF5",
+                  border: "1px solid #A7F3D0",
+                  color: "#065F46",
+                  borderRadius: "0.65rem",
+                  padding: "0.9rem 1rem",
+                  fontSize: "0.86rem",
+                  fontWeight: 600,
+                  lineHeight: 1.45,
+                }}
+              >
+                {forgotSuccess}
+              </div>
+              <button
+                type="button"
+                onClick={closeForgotModal}
+                style={{
+                  padding: "0.75rem 1rem",
+                  borderRadius: "0.6rem",
+                  backgroundColor: oystaTheme.colors.navy[900],
+                  color: "#FFFFFF",
+                  fontSize: "0.9rem",
+                  fontWeight: 700,
+                  border: "none",
+                  cursor: "pointer",
+                }}
+              >
+                Back to Sign In
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleForgotSubmit} style={{ display: "grid", gap: "0.95rem" }}>
+              <label style={{ display: "grid", gap: "0.35rem" }}>
+                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "#334155" }}>
+                  Username, Email, or Phone Number
+                </span>
+                <input
+                  value={forgotIdentifier}
+                  onChange={(e) => setForgotIdentifier(e.target.value)}
+                  placeholder="e.g. g.twene or 0241234567"
+                  required
+                  style={{
+                    padding: "0.68rem 0.85rem",
+                    border: "1px solid #DCE2EC",
+                    borderRadius: "0.6rem",
+                    fontSize: "0.9rem",
+                  }}
+                />
+              </label>
+
+              <label style={{ display: "grid", gap: "0.35rem" }}>
+                <span style={{ fontSize: "0.8rem", fontWeight: 600, color: "#334155" }}>
+                  Note for Admin (optional)
+                </span>
+                <textarea
+                  value={forgotNote}
+                  onChange={(e) => setForgotNote(e.target.value)}
+                  placeholder="e.g. Locked out before morning shift at Tayiba"
+                  rows={3}
+                  maxLength={250}
+                  style={{
+                    padding: "0.65rem 0.85rem",
+                    border: "1px solid #DCE2EC",
+                    borderRadius: "0.6rem",
+                    fontSize: "0.88rem",
+                    fontFamily: "inherit",
+                    resize: "vertical",
+                  }}
+                />
+              </label>
+
+              {forgotError && (
+                <div
+                  role="alert"
+                  style={{
+                    backgroundColor: "#FEF2F2",
+                    border: "1px solid #FECACA",
+                    color: "#991B1B",
+                    borderRadius: "0.6rem",
+                    padding: "0.65rem 0.85rem",
+                    fontSize: "0.82rem",
+                    fontWeight: 600,
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {forgotError}
+                </div>
+              )}
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem", marginTop: "0.15rem" }}>
+                <button
+                  type="button"
+                  onClick={closeForgotModal}
+                  disabled={forgotSubmitting}
+                  style={{
+                    padding: "0.68rem 1rem",
+                    borderRadius: "0.6rem",
+                    border: "1px solid #CBD5E1",
+                    backgroundColor: "#FFFFFF",
+                    color: "#334155",
+                    fontSize: "0.88rem",
+                    fontWeight: 600,
+                    cursor: forgotSubmitting ? "not-allowed" : "pointer",
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={forgotSubmitting}
+                  style={{
+                    padding: "0.68rem 1.15rem",
+                    borderRadius: "0.6rem",
+                    border: "none",
+                    backgroundColor: oystaTheme.colors.orange[500],
+                    color: "#FFFFFF",
+                    fontSize: "0.88rem",
+                    fontWeight: 700,
+                    cursor: forgotSubmitting ? "wait" : "pointer",
+                    opacity: forgotSubmitting ? 0.8 : 1,
+                  }}
+                >
+                  {forgotSubmitting ? "Sending..." : "Report to Admin"}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </Modal>
     </main>
   );
 }

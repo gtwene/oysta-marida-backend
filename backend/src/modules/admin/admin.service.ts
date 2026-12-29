@@ -452,10 +452,24 @@ export async function updateManagedUser(
       },
     });
 
+    if (tempPassword) {
+      await tx.alertEvent?.updateMany({
+        where: {
+          alertType: "PASSWORD_RESET_REQUEST",
+          entityId: targetUserId,
+          resolvedAt: null,
+        },
+        data: {
+          resolvedAt: new Date(),
+          isRead: true,
+        },
+      });
+    }
+
     await recordAuditEvent(
       {
         actorId,
-        action: "USER_UPDATED",
+        action: tempPassword ? "USER_PASSWORD_RESET" : "USER_UPDATED",
         entityType: "User",
         entityId: targetUserId,
         beforeJson: { fullName: existing.fullName, email: existing.email, phone: existing.phone },
@@ -466,7 +480,9 @@ export async function updateManagedUser(
           pinUpdated: Boolean(pinHash),
           passwordReset: Boolean(tempPassword),
         },
-        reason: "User information updated by Super Admin",
+        reason: tempPassword
+          ? "Password reset by Super Admin"
+          : "User information updated by Super Admin",
       },
       tx,
     );

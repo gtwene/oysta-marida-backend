@@ -13,6 +13,11 @@ import {
   updateManagedUser,
 } from "./admin.service.js";
 import {
+  dismissPasswordResetRequest,
+  listPasswordResetRequests,
+  resolvePasswordResetRequestByReset,
+} from "./password-reset.service.js";
+import {
   getSidebarConfig,
   resetSidebarConfig,
   saveSidebarConfig,
@@ -170,6 +175,51 @@ adminRouter.delete("/locations/:id", async (req: AuthenticatedRequest, res: Resp
     next(err);
   }
 });
+
+adminRouter.get("/password-reset-requests", async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const requests = await listPasswordResetRequests();
+    res.json({ requests });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post(
+  "/password-reset-requests/:id/reset",
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const result = await resolvePasswordResetRequestByReset(
+        String(req.params.id),
+        req.auth!.userId,
+      );
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+adminRouter.post(
+  "/password-reset-requests/:id/dismiss",
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const body = z
+        .object({
+          reason: z.string().trim().max(250).optional(),
+        })
+        .parse(req.body ?? {});
+      const result = await dismissPasswordResetRequest(
+        String(req.params.id),
+        req.auth!.userId,
+        body.reason,
+      );
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 adminRouter.get("/sidebar-config", async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
