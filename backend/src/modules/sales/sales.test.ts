@@ -4,7 +4,7 @@ import type { AuthContext } from "../auth/auth.service.js";
 import { computeMagajiaPack, evaluatePotControl } from "../magajia/magajia.service.js";
 import { evaluateCostGap } from "../reconciliation/reconciliation.service.js";
 import { classifyMenuEngineering } from "../reporting/menu-engineering.service.js";
-import { computeSaleLineSnapshot, submitDailySalesReport } from "./sales.service.js";
+import { computeSaleLineSnapshot, listSalesCatalog, submitDailySalesReport } from "./sales.service.js";
 
 describe("R2: Sales Close (T05), Magajia (T06), Reconciliation & Menu Engineering", () => {
   it("T05: 10 sold at GHS 75 net with frozen cost GHS 30 -> standard GP GHS 450; uncosted flagged", () => {
@@ -191,5 +191,291 @@ describe("R2: Sales Close (T05), Magajia (T06), Reconciliation & Menu Engineerin
     expect(new Decimal(balances.get("item-beer:loc-hooch-bar")!.bookQty).toNumber()).toBe(21);
     // 750 - (2 * 50ml) = 650 ml gin
     expect(new Decimal(balances.get("item-gin:loc-hooch-bar")!.bookQty).toNumber()).toBe(650);
+  });
+
+  it("resolves default HOOCH/HOOCH-BAR scope for unscoped BAR_ATTENDANT and merges parent TAY bottled drinks without duplicates", async () => {
+    const barAuth: AuthContext = {
+      userId: "bar-user-1",
+      username: "bar.attendant",
+      fullName: "Godfrey Kwame Twene",
+      roles: ["BAR_ATTENDANT"],
+      permissions: ["sales:create", "counts:create", "availability:read"],
+      outletIds: [],
+      locationIds: [],
+      hasGlobalScope: false,
+    };
+
+    const mockDb = {
+      outlet: {
+        findFirst: vi.fn().mockResolvedValue({ id: "outlet-hooch" }),
+        findMany: vi.fn().mockResolvedValue([
+          { id: "outlet-tay", code: "TAY", name: "Tayiba", parentOutletId: null },
+          { id: "outlet-hooch", code: "HOOCH", name: "Hooch Bar & Cocktails", parentOutletId: "outlet-tay" },
+        ]),
+      },
+      location: {
+        findMany: vi.fn().mockResolvedValue([{ id: "loc-hooch-bar", outletId: "outlet-hooch" }]),
+      },
+      product: {
+        findMany: vi.fn().mockImplementation(async ({ where }: { where: { outletId?: { in?: string[] } } }) => {
+          const ids = where.outletId?.in ?? [];
+          if (ids.includes("outlet-hooch")) {
+            return [
+              {
+                id: "p-mojito",
+                code: "HOO-C01",
+                name: "Mojito",
+                category: "Cocktail",
+                outletId: "outlet-hooch",
+                saleUnit: "glass",
+                stockMode: "RAW_CONSUMPTION",
+                variants: [{ id: "v-mojito", code: "HOO-C01-STD", name: "Standard", prices: [{ netPrice: "65.00", grossPrice: "65.00" }] }],
+                recipes: [
+                  {
+                    recipeType: "BEVERAGE",
+                    versions: [{ id: "rv-mojito", lines: [{ itemId: "item-rum", quantity: "50", unit: "ml", isOptionalGarnish: false }] }],
+                  },
+                ],
+              },
+              {
+                id: "p-water-hooch",
+                code: "HOOCH-WATER",
+                name: "Bottled water 500ml",
+                category: "Drinks - Bottled",
+                outletId: "outlet-hooch",
+                saleUnit: "bottle",
+                stockMode: "STOCKED_FINISHED",
+                variants: [{ id: "v-water-hooch", code: "HOOCH-WATER-STD", name: "Bottle", prices: [{ netPrice: "15.00", grossPrice: "15.00" }] }],
+                recipes: [],
+              },
+            ];
+          }
+          if (ids.includes("outlet-tay")) {
+            return [
+              {
+                id: "p-water-tay",
+                code: "DRK-BTL-05",
+                name: "Bottled water 500ml",
+                category: "Drinks - Bottled",
+                outletId: "outlet-tay",
+                saleUnit: "bottle",
+                stockMode: "STOCKED_FINISHED",
+                variants: [{ id: "v-water-tay", code: "DRK-BTL-05-STD", name: "Bottle", prices: [{ netPrice: "10.00", grossPrice: "10.00" }] }],
+                recipes: [],
+              },
+              {
+                id: "p-club-tay",
+                code: "DRK-BTL-03",
+                name: "Club beer 625ml",
+                category: "Drinks - Bottled",
+                outletId: "outlet-tay",
+                saleUnit: "bottle",
+                stockMode: "STOCKED_FINISHED",
+                variants: [{ id: "v-club-tay", code: "DRK-BTL-03-STD", name: "Bottle", prices: [{ netPrice: "25.00", grossPrice: "25.00" }] }],
+                recipes: [],
+              },
+              {
+                id: "p-jollof-tay",
+                code: "TAY-01",
+                name: "Chicken Jollof",
+                category: "Main Dish",
+                outletId: "outlet-tay",
+                saleUnit: "plate",
+                stockMode: "RAW_CONSUMPTION",
+                variants: [{ id: "v-jollof", code: "TAY-01-STD", name: "Standard", prices: [{ netPrice: "80.00", grossPrice: "80.00" }] }],
+                recipes: [],
+              },
+            ];
+          }
+          return [];
+        }),
+      },
+      item: {
+        findMany: vi.fn().mockResolvedValue([{ id: "item-rum", name: "White Rum", baseUnit: "ML" }]),
+      },
+    } as unknown as Parameters<typeof listSalesCatalog>[2];
+
+    const catalog = await listSalesCatalog(undefined, barAuth, mockDb);
+    const names = catalog.map((p) => p.name);
+    expect(names).toContain("Mojito");
+    expect(names).toContain("Club beer 625ml");
+    expect(names).not.toContain("Chicken Jollof");
+    // No duplicate Bottled water 500ml — Hooch price (15.00) wins over Tayiba (10.00)
+    const waters = catalog.filter((p) => p.name === "Bottled water 500ml");
+    expect(waters).toHaveLength(1);
+    expect(waters[0]?.variants[0]?.netPrice).toBe("15.00");
+    expect(catalog.find((p) => p.name === "Club beer 625ml")?.inheritedFromParent).toBe(true);
+    expect(catalog.find((p) => p.name === "Mojito")?.recipeIngredients[0]?.itemName).toBe("White Rum");
+  });
+
+  it("computes and freezes server-side standard cost and scales GLS175 / SHOT30 beverage deductions", async () => {
+    const auth: AuthContext = {
+      userId: "bar-user-2",
+      username: "bar",
+      fullName: "Bar Attendant",
+      roles: ["BAR_ATTENDANT"],
+      permissions: ["sales:create"],
+      outletIds: ["outlet-hooch"],
+      locationIds: ["loc-hooch-bar"],
+      hasGlobalScope: false,
+    };
+    const balances = new Map<string, { id: string; bookQty: string; usableQty: string; avgUnitCost: string }>([
+      ["item-wine:loc-hooch-bar", { id: "bal-wine", bookQty: "10.000000", usableQty: "10.000000", avgUnitCost: "120.00000000" }],
+      ["item-vodka:loc-hooch-bar", { id: "bal-vodka", bookQty: "750.000000", usableQty: "750.000000", avgUnitCost: "0.40000000" }],
+    ]);
+
+    const mockTx = {
+      idempotencyRecord: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      salesReport: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockImplementation(async ({ data }: { data: { id: string; lines: { create: unknown[] } } }) => ({
+          ...data,
+          lines: data.lines.create,
+        })),
+      },
+      productVariant: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "v-wine-gls",
+            code: "DRK-WINE-01-GLS175",
+            product: {
+              id: "p-wine",
+              code: "DRK-WINE-01",
+              name: "House Red Wine",
+              recipes: [
+                {
+                  recipeType: "BEVERAGE",
+                  versions: [
+                    {
+                      id: "rv-wine",
+                      batchYieldQty: "1",
+                      saleableUnits: "1",
+                      lines: [{ itemId: "item-wine", subRecipeId: null, quantity: "1", unit: "piece", isOptionalGarnish: false }],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            id: "v-vodka-shot",
+            code: "DRK-SPR-01-SHOT30",
+            product: {
+              id: "p-vodka",
+              code: "DRK-SPR-01",
+              name: "Vodka",
+              recipes: [
+                {
+                  recipeType: "BEVERAGE",
+                  versions: [
+                    {
+                      id: "rv-vodka",
+                      batchYieldQty: "1",
+                      saleableUnits: "1",
+                      lines: [{ itemId: "item-vodka", subRecipeId: null, quantity: "750", unit: "ml", isOptionalGarnish: false }],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ]),
+      },
+      recipe: { findMany: vi.fn().mockResolvedValue([]) },
+      costVersion: {
+        findMany: vi.fn().mockResolvedValue([
+          { itemId: "item-wine", unitCostPerBase: "120.00000000" },
+          { itemId: "item-vodka", unitCostPerBase: "0.40000000" },
+        ]),
+      },
+      item: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "item-wine", code: "DR-WINE", name: "House Red Wine" },
+          { id: "item-vodka", code: "VODKA", name: "Vodka" },
+        ]),
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
+          id: where.id,
+          code: where.id === "item-wine" ? "DR-WINE" : "VODKA",
+          baseUnit: where.id === "item-wine" ? "PIECE" : "ML",
+          isActive: true,
+        })),
+      },
+      location: {
+        findUnique: vi.fn().mockResolvedValue({ id: "loc-hooch-bar", code: "HOOCH-BAR", isActive: true, allowNegativeStock: false }),
+      },
+      stockBalance: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { itemId_locationId: { itemId: string; locationId: string } } }) => {
+          return balances.get(`${where.itemId_locationId.itemId}:${where.itemId_locationId.locationId}`) ?? null;
+        }),
+        create: vi.fn(),
+        update: vi.fn().mockImplementation(async ({ where, data }: { where: { id: string }; data: { bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          for (const [k, v] of balances.entries()) {
+            if (v.id === where.id) {
+              balances.set(k, { ...v, ...data });
+              return balances.get(k);
+            }
+          }
+          return null;
+        }),
+      },
+      ledgerEvent: { create: vi.fn().mockImplementation(async ({ data }: { data: unknown }) => ({ ...(data as object), postedAt: new Date() })) },
+      auditEvent: { create: vi.fn() },
+    };
+
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof submitDailySalesReport>[2];
+
+    const res = await submitDailySalesReport(
+      {
+        requestId: "0194-sales-bar-cost-02",
+        outletId: "outlet-hooch",
+        locationId: "loc-hooch-bar",
+        businessDate: "2027-01-07",
+        shift: "PM",
+        channel: "BAR",
+        reportRef: "BAR-TEST-002",
+        reportedTotal: "180.00",
+        lines: [
+          { variantId: "v-wine-gls", quantitySold: "2", netRevenue: "120.00", unitStandardCost: null },
+          { variantId: "v-vodka-shot", quantitySold: "2", netRevenue: "60.00", unitStandardCost: null },
+        ],
+      },
+      auth,
+      mockDb,
+    );
+
+    expect(res.statusCode).toBe(201);
+    const body = res.body as {
+      uncostedLines: number;
+      report: {
+        lines: Array<{
+          variantId: string;
+          recipeVersionId: string | null;
+          isUncosted: boolean;
+          frozenUnitCost: string | null;
+          frozenTotalCost: string | null;
+        }>;
+      };
+    };
+    expect(body.uncostedLines).toBe(0);
+    const wineLine = body.report.lines.find((l) => l.variantId === "v-wine-gls")!;
+    // 175/750 * 120 = 28.00 per glass; 2 glasses = 56.00
+    expect(wineLine.isUncosted).toBe(false);
+    expect(wineLine.recipeVersionId).toBe("rv-wine");
+    expect(Number(wineLine.frozenUnitCost)).toBeCloseTo(28, 5);
+    expect(wineLine.frozenTotalCost).toBe("56.00");
+
+    const vodkaLine = body.report.lines.find((l) => l.variantId === "v-vodka-shot")!;
+    // 30ml * 0.40 = 12.00 per shot; 2 shots = 24.00
+    expect(vodkaLine.isUncosted).toBe(false);
+    expect(vodkaLine.recipeVersionId).toBe("rv-vodka");
+    expect(Number(vodkaLine.frozenUnitCost)).toBeCloseTo(12, 5);
+    expect(vodkaLine.frozenTotalCost).toBe("24.00");
+
+    // 10 - (2 * 175/750) = 9.533333 bottles remaining
+    expect(new Decimal(balances.get("item-wine:loc-hooch-bar")!.bookQty).toNumber()).toBeCloseTo(9.533333, 5);
+    // 750 - (2 * 30ml) = 690 ml vodka remaining
+    expect(new Decimal(balances.get("item-vodka:loc-hooch-bar")!.bookQty).toNumber()).toBe(690);
   });
 });

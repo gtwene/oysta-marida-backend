@@ -4,26 +4,31 @@ import type { BaseUnit, ItemHandlingMode, Prisma, PrismaClient, StorageType } fr
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
-import type { AuthContext } from "../auth/auth.service.js";
+import { resolveEffectiveAuthScope, type AuthContext } from "../auth/auth.service.js";
 
 export async function listOutlets(auth: AuthContext, db: PrismaClient = prisma) {
+  const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
   return db.outlet.findMany({
     where: {
       isActive: true,
-      ...(auth.hasGlobalScope ? {} : { id: { in: auth.outletIds } }),
+      ...(effectiveAuth.hasGlobalScope ? {} : { id: { in: effectiveAuth.outletIds } }),
     },
     orderBy: { code: "asc" },
   });
 }
 
 export async function listLocations(auth: AuthContext, db: PrismaClient = prisma) {
+  const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
   return db.location.findMany({
     where: {
       isActive: true,
-      ...(auth.hasGlobalScope
+      ...(effectiveAuth.hasGlobalScope
         ? {}
         : {
-            OR: [{ id: { in: auth.locationIds } }, { outletId: { in: auth.outletIds } }],
+            OR: [
+              { id: { in: effectiveAuth.locationIds } },
+              { outletId: { in: effectiveAuth.outletIds } },
+            ],
           }),
     },
     orderBy: { code: "asc" },

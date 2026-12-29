@@ -73,6 +73,79 @@ export function verifyRefreshToken(token: string, env: AppEnv = loadEnv()): { us
   }
 }
 
+export async function resolveEffectiveAuthScope(
+  auth: AuthContext,
+  db: PrismaClient = prisma,
+): Promise<AuthContext> {
+  if (
+    auth.hasGlobalScope ||
+    !auth.roles.includes("BAR_ATTENDANT") ||
+    (auth.outletIds.length > 0 && auth.locationIds.length > 0)
+  ) {
+    return auth;
+  }
+
+  let outletIds = [...auth.outletIds];
+  let locationIds = [...auth.locationIds];
+
+  const canQueryOutlet = typeof db.outlet?.findFirst === "function";
+  const canQueryLocation = typeof db.location?.findMany === "function";
+
+  // If locationIds are set but outletIds are missing, infer outletIds from those locations
+  if (locationIds.length > 0 && outletIds.length === 0 && canQueryLocation) {
+    const locs = await db.location.findMany({
+      where: { id: { in: locationIds }, isActive: true },
+      select: { id: true, outletId: true },
+    });
+    outletIds = Array.from(
+      new Set(locs.map((l) => l.outletId).filter((v): v is string => Boolean(v))),
+    );
+  }
+
+  // Default unscoped BAR_ATTENDANT to Hooch Bar
+  if (outletIds.length === 0 && locationIds.length === 0) {
+    const hoochOutlet = canQueryOutlet
+      ? await db.outlet.findFirst({
+          where: { code: "HOOCH", isActive: true },
+          select: { id: true },
+        })
+      : null;
+
+    const barLocations = canQueryLocation
+      ? await db.location.findMany({
+          where: {
+            isActive: true,
+            OR: [
+              { code: "HOOCH-BAR" },
+              { locationType: "BAR" },
+              ...(hoochOutlet ? [{ outletId: hoochOutlet.id }] : []),
+            ],
+          },
+          select: { id: true, outletId: true },
+        })
+      : [];
+
+    const inferredOutletIds = new Set<string>();
+    if (hoochOutlet) inferredOutletIds.add(hoochOutlet.id);
+    for (const loc of barLocations) {
+      if (loc.outletId) inferredOutletIds.add(loc.outletId);
+    }
+
+    outletIds = Array.from(inferredOutletIds);
+    locationIds = Array.from(new Set(barLocations.map((l) => l.id)));
+  }
+
+  if (outletIds.length === auth.outletIds.length && locationIds.length === auth.locationIds.length) {
+    return auth;
+  }
+
+  return {
+    ...auth,
+    outletIds,
+    locationIds,
+  };
+}
+
 export async function buildAuthContext(
   userId: string,
   deviceId?: string,
@@ -90,7 +163,11 @@ export async function buildAuthContext(
           },
         },
       },
-      outletScopes: true,
+      outletScopes: {
+        include: {
+          location: { select: { outletId: true } },
+        },
+      },
     },
   });
 
@@ -102,26 +179,30 @@ export async function buildAuthContext(
   const permissions = Array.from(
     new Set(user.roles.flatMap((r) => r.role.permissions.map((p) => p.permission.code))),
   );
-  const outletIds = Array.from(
-    new Set(user.outletScopes.map((s) => s.outletId).filter((v): v is string => Boolean(v))),
-  );
-  const locationIds = Array.from(
-    new Set(user.outletScopes.map((s) => s.locationId).filter((v): v is string => Boolean(v))),
-  );
+  const outletIdSet = new Set<string>();
+  const locationIdSet = new Set<string>();
+  for (const s of user.outletScopes) {
+    if (s.outletId) outletIdSet.add(s.outletId);
+    if (s.locationId) locationIdSet.add(s.locationId);
+    const locOutletId = (s as { location?: { outletId?: string | null } | null }).location?.outletId;
+    if (locOutletId) outletIdSet.add(locOutletId);
+  }
   const hasGlobalScope = roles.some((r) => GLOBAL_SCOPE_ROLES.has(r));
 
-  return {
+  const baseCtx: AuthContext = {
     userId: user.id,
     username: user.username,
     fullName: user.fullName,
     roles,
     permissions,
-    outletIds,
-    locationIds,
+    outletIds: Array.from(outletIdSet),
+    locationIds: Array.from(locationIdSet),
     hasGlobalScope,
     mustChangePassword: user.mustChangePassword,
     deviceId,
   };
+
+  return resolveEffectiveAuthScope(baseCtx, db);
 }
 
 export async function loginWithPassword(

@@ -92,13 +92,31 @@ export default function TabletHomePage() {
     }
   }
 
+  const isBarAttendant = Boolean(user?.roles.includes("BAR_ATTENDANT"));
+
   const permittedActions = QUICK_ACTIONS.filter(
     (action) =>
       !action.permission ||
       Boolean(user?.roles.includes("ADMIN")) ||
       Boolean(user?.permissions.includes("*")) ||
       Boolean(user?.permissions.includes(action.permission)),
-  );
+  ).map((action) => {
+    if (isBarAttendant) {
+      if (action.href === "/tablet/sales") {
+        return { ...action, label: "+ Punch In Bar Sales", primary: true };
+      }
+      return { ...action, primary: false };
+    }
+    return action;
+  });
+
+  if (isBarAttendant) {
+    permittedActions.sort((a, b) => {
+      if (a.href === "/tablet/sales") return -1;
+      if (b.href === "/tablet/sales") return 1;
+      return 0;
+    });
+  }
 
   const sh = analytics?.stockHealth;
   const ops = analytics?.operations;
@@ -171,6 +189,48 @@ export default function TabletHomePage() {
         <p style={{ margin: 0, fontWeight: 600, fontSize: "0.86rem", color: oystaTheme.colors.navy[800] }}>
           {syncResult}
         </p>
+      )}
+
+      {/* High-visibility Bar Sales Punch-In Card for Bar Attendants */}
+      {isBarAttendant && (
+        <section
+          style={{
+            background: "linear-gradient(135deg, #282050 0%, #3A2E6F 100%)",
+            color: "#FFFFFF",
+            borderRadius: "0.9rem",
+            padding: "1.15rem 1.3rem",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "0.9rem",
+            boxShadow: "0 10px 24px -10px rgba(40, 32, 80, 0.45)",
+          }}
+        >
+          <div style={{ display: "grid", gap: "0.2rem" }}>
+            <div style={{ fontSize: "1.12rem", fontWeight: 800 }}>
+              Ready to punch in drinks sold?
+            </div>
+            <div style={{ fontSize: "0.86rem", color: "#E2E8F0" }}>
+              Tap cocktails, mocktails, bottled drinks, wines, and spirits — prices load automatically from approved menu pricing.
+            </div>
+          </div>
+          <Link
+            href="/tablet/sales"
+            style={{
+              padding: "0.7rem 1.2rem",
+              borderRadius: "0.55rem",
+              backgroundColor: oystaTheme.colors.orange[500],
+              color: "#FFFFFF",
+              fontWeight: 800,
+              fontSize: "0.9rem",
+              textDecoration: "none",
+              whiteSpace: "nowrap",
+            }}
+          >
+            Open Bar Sales Punch-In →
+          </Link>
+        </section>
       )}
 
       {/* Permission-Filtered Quick Actions Bar */}

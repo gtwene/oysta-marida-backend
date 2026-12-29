@@ -139,7 +139,7 @@ interface BeverageScaleResult {
   displayUnit?: string;
 }
 
-function getBeverageScaleFactor(
+export function getBeverageScaleFactor(
   recipeType: MarginRecipeInput["recipeType"],
   variantCode: string,
   lineUnit: string,

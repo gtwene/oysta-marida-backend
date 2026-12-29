@@ -2,7 +2,7 @@ import { Decimal, roundCurrency } from "@oysta/shared";
 import type { PrismaClient } from "@prisma/client";
 import { prisma } from "../../lib/prisma.js";
 import { assertOutletScope } from "../auth/auth.middleware.js";
-import type { AuthContext } from "../auth/auth.service.js";
+import { resolveEffectiveAuthScope, type AuthContext } from "../auth/auth.service.js";
 
 const ROLE_PRIORITY = [
   "ADMIN",
@@ -260,15 +260,16 @@ export async function getMyAnalytics(
   options: MyAnalyticsOptions = {},
   db: PrismaClient = prisma,
 ): Promise<MyAnalyticsResult> {
+  const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
   const windowDays = Math.min(Math.max(options.days ?? 30, 7), 90);
   if (options.outletId) {
-    assertOutletScope(auth, options.outletId);
+    assertOutletScope(effectiveAuth, options.outletId);
   }
 
-  const isAdmin = auth.roles.includes("ADMIN") || auth.permissions.includes("*");
-  const hasFinancialAccess = isAdmin || auth.permissions.includes("reports:read");
-  const hasAuditAccess = isAdmin || auth.permissions.includes("audit:read");
-  const primaryRole = resolvePrimaryRole(auth.roles);
+  const isAdmin = effectiveAuth.roles.includes("ADMIN") || effectiveAuth.permissions.includes("*");
+  const hasFinancialAccess = isAdmin || effectiveAuth.permissions.includes("reports:read");
+  const hasAuditAccess = isAdmin || effectiveAuth.permissions.includes("audit:read");
+  const primaryRole = resolvePrimaryRole(effectiveAuth.roles);
   const personaMeta = getPersona(primaryRole);
 
   const todayIso = getAccraDateIso();
@@ -279,31 +280,31 @@ export async function getMyAnalytics(
   const todayDate = new Date(`${todayIso}T00:00:00.000Z`);
 
   const isUnscopedCashier =
-    auth.roles.includes("CASHIER") &&
-    auth.outletIds.length === 0 &&
-    auth.locationIds.length === 0 &&
-    !auth.hasGlobalScope;
+    effectiveAuth.roles.includes("CASHIER") &&
+    effectiveAuth.outletIds.length === 0 &&
+    effectiveAuth.locationIds.length === 0 &&
+    !effectiveAuth.hasGlobalScope;
 
   const locationWhere = options.outletId
     ? { isActive: true, outletId: options.outletId }
-    : auth.hasGlobalScope
+    : effectiveAuth.hasGlobalScope
       ? { isActive: true }
       : isUnscopedCashier
         ? { isActive: true, stockStage: "SUB_STORE_3_OPERATING" as const }
         : {
             isActive: true,
             OR: [
-              ...(auth.locationIds.length > 0 ? [{ id: { in: auth.locationIds } }] : []),
-              ...(auth.outletIds.length > 0 ? [{ outletId: { in: auth.outletIds } }] : []),
+              ...(effectiveAuth.locationIds.length > 0 ? [{ id: { in: effectiveAuth.locationIds } }] : []),
+              ...(effectiveAuth.outletIds.length > 0 ? [{ outletId: { in: effectiveAuth.outletIds } }] : []),
             ],
           };
 
   const hasEmptyScope =
     !options.outletId &&
-    !auth.hasGlobalScope &&
+    !effectiveAuth.hasGlobalScope &&
     !isUnscopedCashier &&
-    auth.locationIds.length === 0 &&
-    auth.outletIds.length === 0;
+    effectiveAuth.locationIds.length === 0 &&
+    effectiveAuth.outletIds.length === 0;
 
   const scopedLocations = hasEmptyScope
     ? []
@@ -318,9 +319,9 @@ export async function getMyAnalytics(
 
   const outletWhere = options.outletId
     ? { outletId: options.outletId }
-    : auth.hasGlobalScope || isUnscopedCashier
+    : effectiveAuth.hasGlobalScope || isUnscopedCashier
       ? {}
-      : { outletId: { in: auth.outletIds } };
+      : { outletId: { in: effectiveAuth.outletIds } };
 
   const [
     balances,
