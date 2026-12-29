@@ -50,6 +50,8 @@ interface DefaultMenuDefinition {
 
 export const DEFAULT_SIDEBAR_MENU_ITEMS: DefaultMenuDefinition[] = [
   { href: "/dashboard", label: "CEO Command Center", icon: "chart", section: "MANAGEMENT", requiredPermission: "reports:read" },
+  { href: "/dashboard/inventory", label: "Every Item in Store & Bar", icon: "box", section: "MANAGEMENT", requiredPermission: "reports:read" },
+  { href: "/dashboard/margins", label: "Every Dish & Drink Profit Margin", icon: "cash", section: "MANAGEMENT", requiredPermission: "reports:read" },
   { href: "/reports/historical", label: "Historical Reports", icon: "calendar", section: "MANAGEMENT", requiredPermission: "reports:read" },
   { href: "/finance", label: "Finance & Payables", icon: "wallet", section: "MANAGEMENT", requiredPermission: "finance:clear" },
   { href: "/costing/butchery", label: "Bulk Yield & Margin", icon: "scissors", section: "MANAGEMENT", requiredPermission: "reports:read" },
