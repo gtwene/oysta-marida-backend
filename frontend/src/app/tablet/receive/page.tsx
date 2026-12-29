@@ -10,6 +10,7 @@ import {
 } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
+import { LocationPicker, pickDefaultLocation } from "../../../components/LocationPicker";
 import { QuickAddItemForm, type CreatedItemOption } from "../../../components/QuickAddItemForm";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
@@ -19,6 +20,8 @@ interface LocationOption {
   id: string;
   code: string;
   name: string;
+  stockStage?: string;
+  locationType?: string;
 }
 
 interface PackOption {
@@ -65,7 +68,8 @@ export default function ReceivePage() {
           const d = (await locRes.json()) as { locations?: LocationOption[] };
           if (d?.locations && d.locations.length > 0) {
             setLocations(d.locations);
-            setLocationId(d.locations[0]!.id);
+            const defaultLoc = pickDefaultLocation(d.locations, "SUB_STORE_1_BULK", "CENTRAL-STORE");
+            if (defaultLoc) setLocationId(defaultLoc.id);
           }
         }
         if (itemRes.ok) {
@@ -170,26 +174,15 @@ export default function ReceivePage() {
     <AuthGuard requiredPermission="receipts:create">
       <form onSubmit={handleSubmit} style={{ backgroundColor: "#fff", padding: "1.25rem", borderRadius: "0.75rem", display: "grid", gap: "0.9rem" }}>
       <h2 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 700 }}>Receive Goods (GRN)</h2>
-      <label style={{ display: "grid", gap: "0.25rem" }}>
-        <span>Location</span>
-        <SearchableSelect
-          value={locationId}
-          onChange={setLocationId}
-          required
-          placeholder={!locationsLoaded ? "Loading locations..." : locations.length === 0 ? "No locations assigned" : "Select location..."}
-          searchPlaceholder="Search location..."
-          options={locations.map((loc) => ({
-            value: loc.id,
-            label: `${loc.name} (${loc.code})`,
-            keywords: `${loc.code} ${loc.name}`,
-          }))}
-        />
-        {locationsLoaded && locations.length === 0 && (
-          <span style={{ color: oystaTheme.colors.status.danger, fontSize: "0.82rem", fontWeight: 600 }}>
-            No locations are assigned to your account yet. Ask Super Admin to assign your Location Scope on /admin/users, then sign out and sign back in.
-          </span>
-        )}
-      </label>
+      <LocationPicker
+        label="Location"
+        locations={locations}
+        value={locationId}
+        onChange={setLocationId}
+        required
+        loading={!locationsLoaded}
+        emptyHint="No locations are assigned to your account yet. Ask Super Admin to assign your Location Scope on /admin/users, then sign out and sign back in."
+      />
       <div className="oysta-grid-2">
         <label style={{ display: "grid", gap: "0.25rem" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>

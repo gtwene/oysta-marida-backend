@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
+import { LocationPicker } from "../../../components/LocationPicker";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
@@ -23,6 +24,7 @@ interface LocationOption {
   name: string;
   outletId?: string | null;
   stockStage?: string;
+  locationType?: string;
 }
 
 interface RecipeIngredientPreview {
@@ -928,19 +930,13 @@ export default function TabletSalesClosePage() {
                     </div>
                   </div>
                 ) : (
-                  <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.8rem", fontWeight: 600 }}>
-                    <span>Deduct From (Sub-store 3)</span>
-                    <SearchableSelect
-                      value={locationId}
-                      onChange={setLocationId}
-                      disabled={!deductStock}
-                      options={locations.map((l) => ({
-                        value: l.id,
-                        label: `${l.name} (${l.code})`,
-                        keywords: `${l.code} ${l.name}`,
-                      }))}
-                    />
-                  </label>
+                  <LocationPicker
+                    label="Deduct From (Sub-store 3)"
+                    locations={locations}
+                    value={locationId}
+                    onChange={setLocationId}
+                    disabled={!deductStock}
+                  />
                 )}
 
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.8rem", fontWeight: 600 }}>
@@ -1640,15 +1636,13 @@ export default function TabletSalesClosePage() {
                   options={outlets.map((o) => ({ value: o.id, label: `${o.name} (${o.code})`, keywords: `${o.code} ${o.name}` }))}
                 />
               </label>
-              <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>Deduct From (Sub-store 3)</span>
-                <SearchableSelect
-                  value={locationId}
-                  onChange={setLocationId}
-                  disabled={!deductStock}
-                  options={locations.map((l) => ({ value: l.id, label: `${l.name} (${l.code})`, keywords: `${l.code} ${l.name}` }))}
-                />
-              </label>
+              <LocationPicker
+                label="Deduct From (Sub-store 3)"
+                locations={locations}
+                value={locationId}
+                onChange={setLocationId}
+                disabled={!deductStock}
+              />
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                 <span>Business Date</span>
                 <input type="date" value={businessDate} onChange={(e) => setBusinessDate(e.target.value)} required style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }} />

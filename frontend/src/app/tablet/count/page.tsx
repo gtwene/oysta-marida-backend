@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
+import { LocationPicker, pickDefaultLocation } from "../../../components/LocationPicker";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
@@ -13,6 +14,7 @@ interface LocationOption {
   code: string;
   name: string;
   stockStage?: string;
+  locationType?: string;
 }
 
 interface CountSummary {
@@ -83,7 +85,10 @@ export default function BlindedCountPage() {
         const d = (await locRes.json()) as { locations?: LocationOption[] };
         const list = d.locations ?? [];
         setLocations(list);
-        if (list.length > 0 && !locationId) setLocationId(list[0]!.id);
+        if (list.length > 0 && !locationId) {
+          const defaultLoc = pickDefaultLocation(list, "SUB_STORE_1_BULK", "CENTRAL-STORE");
+          if (defaultLoc) setLocationId(defaultLoc.id);
+        }
       }
       if (cntRes.ok) {
         const d = (await cntRes.json()) as { counts?: CountSummary[] };
@@ -261,15 +266,14 @@ export default function BlindedCountPage() {
               Expected quantities stay hidden during entry. Once submitted &amp; approved, any variance is recorded in the audit trail and the verified count becomes the new opening balance.
             </p>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "0.75rem", alignItems: "end" }}>
-            <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-              <span>Location</span>
-              <SearchableSelect
-                value={locationId}
-                onChange={setLocationId}
-                options={locations.map((l) => ({ value: l.id, label: `${l.name} (${l.code})`, keywords: `${l.code} ${l.name}` }))}
-              />
-            </label>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.75rem", alignItems: "end" }}>
+            <LocationPicker
+              label="Location"
+              locations={locations}
+              value={locationId}
+              onChange={setLocationId}
+              required
+            />
             <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
               <span>Count Type</span>
               <SearchableSelect

@@ -8,6 +8,7 @@ import {
 } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
+import { LocationPicker, pickDefaultLocation } from "../../../components/LocationPicker";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
 
@@ -15,6 +16,8 @@ interface LocationOption {
   id: string;
   code: string;
   name: string;
+  stockStage?: string;
+  locationType?: string;
 }
 
 interface ItemOption {
@@ -50,7 +53,8 @@ export default function TabletWastePage() {
           const d = (await locRes.json()) as { locations?: LocationOption[] };
           const locs = d.locations ?? [];
           setLocations(locs);
-          if (locs.length > 0) setLocationId(locs[0]!.id);
+          const defaultLoc = pickDefaultLocation(locs, "SUB_STORE_3_OPERATING");
+          if (defaultLoc) setLocationId(defaultLoc.id);
         }
         if (itemRes.ok) {
           const d = (await itemRes.json()) as { items?: ItemOption[] };
@@ -137,21 +141,13 @@ export default function TabletWastePage() {
         </h2>
 
         <div className="oysta-grid-2">
-          <label style={{ display: "grid", gap: "0.25rem" }}>
-            <span>Location</span>
-            <SearchableSelect
-              value={locationId}
-              onChange={setLocationId}
-              required
-              placeholder={locations.length === 0 ? "No locations assigned" : "Select location..."}
-              searchPlaceholder="Search location..."
-              options={locations.map((loc) => ({
-                value: loc.id,
-                label: `${loc.name} (${loc.code})`,
-                keywords: `${loc.code} ${loc.name}`,
-              }))}
-            />
-          </label>
+          <LocationPicker
+            label="Location"
+            locations={locations}
+            value={locationId}
+            onChange={setLocationId}
+            required
+          />
 
           <label style={{ display: "grid", gap: "0.25rem" }}>
             <span>Item</span>

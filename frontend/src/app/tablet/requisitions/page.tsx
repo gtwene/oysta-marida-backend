@@ -8,6 +8,7 @@ import {
 } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
+import { LocationPicker, pickDefaultLocation } from "../../../components/LocationPicker";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { QuickAddItemForm, type CreatedItemOption } from "../../../components/QuickAddItemForm";
@@ -19,6 +20,8 @@ interface LocationOption {
   id: string;
   code: string;
   name: string;
+  stockStage?: string;
+  locationType?: string;
 }
 
 interface ItemOption {
@@ -90,9 +93,10 @@ export default function RequisitionsPage() {
         const locs = d.locations ?? [];
         setLocations(locs);
         if (locs.length > 0) {
-          setLocationId((prev) => prev || locs[0]!.id);
-          const central = locs.find((l) => l.code.startsWith("CENTRAL")) ?? locs[0]!;
-          setSourceLocationId((prev) => prev || central.id);
+          const defaultReqLoc = pickDefaultLocation(locs, "SUB_STORE_3_OPERATING");
+          const defaultSrcLoc = pickDefaultLocation(locs, "SUB_STORE_1_BULK", "CENTRAL-STORE");
+          if (defaultReqLoc) setLocationId((prev) => prev || defaultReqLoc.id);
+          if (defaultSrcLoc) setSourceLocationId((prev) => prev || defaultSrcLoc.id);
         }
       }
 
@@ -248,21 +252,13 @@ export default function RequisitionsPage() {
             Request Items from Store (Kitchen / Outlet Requisition)
           </h2>
 
-          <label style={{ display: "grid", gap: "0.25rem" }}>
-            <span>Requesting Location</span>
-            <SearchableSelect
-              value={locationId}
-              onChange={setLocationId}
-              required
-              placeholder={locations.length === 0 ? "No locations assigned" : "Select location..."}
-              searchPlaceholder="Search location..."
-              options={locations.map((loc) => ({
-                value: loc.id,
-                label: `${loc.name} (${loc.code})`,
-                keywords: `${loc.code} ${loc.name}`,
-              }))}
-            />
-          </label>
+          <LocationPicker
+            label="Requesting Location"
+            locations={locations}
+            value={locationId}
+            onChange={setLocationId}
+            required
+          />
 
           <label style={{ display: "grid", gap: "0.25rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -378,18 +374,13 @@ export default function RequisitionsPage() {
               Recent Stock Requests ({requisitions.length})
             </h3>
             {canFulfill && locations.length > 0 && (
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.85rem", minWidth: "240px" }}>
-                <span style={{ whiteSpace: "nowrap" }}>Issue From:</span>
-                <SearchableSelect
+              <div style={{ minWidth: "280px", flex: "0 1 360px" }}>
+                <LocationPicker
+                  label="Issue From"
+                  locations={locations}
                   value={sourceLocationId}
                   onChange={setSourceLocationId}
-                  placeholder="Select source..."
-                  searchPlaceholder="Search location..."
-                  options={locations.map((loc) => ({
-                    value: loc.id,
-                    label: `${loc.name} (${loc.code})`,
-                    keywords: `${loc.code} ${loc.name}`,
-                  }))}
+                  layout="row"
                 />
               </div>
             )}

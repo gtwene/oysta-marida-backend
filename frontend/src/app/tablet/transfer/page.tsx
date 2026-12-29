@@ -9,6 +9,7 @@ import {
 } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
+import { LocationPicker, pickDefaultLocation } from "../../../components/LocationPicker";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
 import { enqueueAndSyncIfOnline } from "../../../lib/offline/sync";
@@ -17,6 +18,8 @@ interface LocationOption {
   id: string;
   code: string;
   name: string;
+  stockStage?: string;
+  locationType?: string;
 }
 
 interface PackOption {
@@ -62,8 +65,14 @@ export default function TransferPage() {
           const d = (await locRes.json()) as { locations?: LocationOption[] };
           if (d?.locations && d.locations.length > 0) {
             setLocations(d.locations);
-            setSourceLocationId(d.locations[0]!.id);
-            setDestinationLocationId(d.locations[1]?.id ?? d.locations[0]!.id);
+            const defaultSrc = pickDefaultLocation(d.locations, "SUB_STORE_1_BULK", "CENTRAL-STORE");
+            const defaultDst =
+              pickDefaultLocation(
+                d.locations.filter((l) => l.id !== defaultSrc?.id),
+                "SUB_STORE_3_OPERATING",
+              ) ?? defaultSrc;
+            if (defaultSrc) setSourceLocationId(defaultSrc.id);
+            if (defaultDst) setDestinationLocationId(defaultDst.id);
           }
         }
         if (itemRes.ok) {
@@ -163,41 +172,25 @@ export default function TransferPage() {
     <AuthGuard requiredPermission="transfers:create">
       <form onSubmit={handleSubmit} style={{ backgroundColor: "#fff", padding: "1.25rem", borderRadius: "0.75rem", display: "grid", gap: "0.9rem" }}>
       <h2 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.25rem", fontWeight: 700 }}>Transfer / Store Issue</h2>
-      <label style={{ display: "grid", gap: "0.25rem" }}>
-        <span>Source Location</span>
-        <SearchableSelect
+      <div className="oysta-grid-2">
+        <LocationPicker
+          label="Source Location (From)"
+          locations={locations}
           value={sourceLocationId}
           onChange={setSourceLocationId}
           required
-          placeholder={!locationsLoaded ? "Loading locations..." : locations.length === 0 ? "No locations assigned" : "Select source location..."}
-          searchPlaceholder="Search source location..."
-          options={locations.map((loc) => ({
-            value: loc.id,
-            label: `${loc.name} (${loc.code})`,
-            keywords: `${loc.code} ${loc.name}`,
-          }))}
+          loading={!locationsLoaded}
+          emptyHint="No locations are assigned to your account yet. Ask Super Admin to assign your Location Scope on /admin/users, then sign out and sign back in."
         />
-        {locationsLoaded && locations.length === 0 && (
-          <span style={{ color: oystaTheme.colors.status.danger, fontSize: "0.82rem", fontWeight: 600 }}>
-            No locations are assigned to your account yet. Ask Super Admin to assign your Location Scope on /admin/users, then sign out and sign back in.
-          </span>
-        )}
-      </label>
-      <label style={{ display: "grid", gap: "0.25rem" }}>
-        <span>Destination Location</span>
-        <SearchableSelect
+        <LocationPicker
+          label="Destination Location (To)"
+          locations={locations}
           value={destinationLocationId}
           onChange={setDestinationLocationId}
           required
-          placeholder="Select destination location..."
-          searchPlaceholder="Search destination location..."
-          options={locations.map((loc) => ({
-            value: loc.id,
-            label: `${loc.name} (${loc.code})`,
-            keywords: `${loc.code} ${loc.name}`,
-          }))}
+          loading={!locationsLoaded}
         />
-      </label>
+      </div>
       <div className="oysta-grid-2">
         <label style={{ display: "grid", gap: "0.25rem" }}>
           <span>Item</span>

@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
+import { LocationPicker } from "../../../components/LocationPicker";
 import { QuickAddItemForm, type CreatedItemOption } from "../../../components/QuickAddItemForm";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { getApiUrl, getStoredToken } from "../../../lib/auth-client";
@@ -13,6 +14,7 @@ interface LocationOption {
   code: string;
   name: string;
   stockStage?: string;
+  locationType?: string;
 }
 
 interface PackOption {
@@ -218,36 +220,20 @@ export default function PortioningPage() {
         </div>
 
         <div className="oysta-grid-2">
-          <label style={{ display: "grid", gap: "0.25rem" }}>
-            <span>From: Source Location (Sub-store 1)</span>
-            <SearchableSelect
-              value={sourceLocationId}
-              onChange={setSourceLocationId}
-              required
-              placeholder="Select Sub-store 1..."
-              searchPlaceholder="Search location..."
-              options={locations.map((loc) => ({
-                value: loc.id,
-                label: `${loc.name} (${loc.code})`,
-                keywords: `${loc.code} ${loc.name} ${loc.stockStage ?? ""}`,
-              }))}
-            />
-          </label>
-          <label style={{ display: "grid", gap: "0.25rem" }}>
-            <span>To: Destination Location (Sub-store 2)</span>
-            <SearchableSelect
-              value={destinationLocationId}
-              onChange={setDestinationLocationId}
-              required
-              placeholder="Select Sub-store 2..."
-              searchPlaceholder="Search location..."
-              options={locations.map((loc) => ({
-                value: loc.id,
-                label: `${loc.name} (${loc.code})`,
-                keywords: `${loc.code} ${loc.name} ${loc.stockStage ?? ""}`,
-              }))}
-            />
-          </label>
+          <LocationPicker
+            label="From: Source Location (Sub-store 1)"
+            locations={locations}
+            value={sourceLocationId}
+            onChange={setSourceLocationId}
+            required
+          />
+          <LocationPicker
+            label="To: Destination Location (Sub-store 2)"
+            locations={locations}
+            value={destinationLocationId}
+            onChange={setDestinationLocationId}
+            required
+          />
         </div>
 
         <div className="oysta-grid-2">
