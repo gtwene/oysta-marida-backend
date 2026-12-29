@@ -108,7 +108,7 @@ export function PackCostCalculator({
       }}
     >
       <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#166534" }}>
-        Auto-Calculate from Cost per Pack
+        Price Calculator — Enter what you paid for 1 pack or bottle
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
@@ -141,7 +141,7 @@ export function PackCostCalculator({
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.55rem" }}>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.76rem", fontWeight: 600, color: oystaTheme.colors.navy[900] }}>
-          <span>Cost per Pack (GHS)</span>
+          <span>Total Price Paid for 1 Pack / Bottle (GHS)</span>
           <input
             value={packPrice}
             onChange={(e) => {
@@ -154,7 +154,7 @@ export function PackCostCalculator({
           />
         </label>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.76rem", fontWeight: 600, color: oystaTheme.colors.navy[900] }}>
-          <span>Pack / Bottle Size ({unitLabel})</span>
+          <span>Size of that 1 Pack / Bottle ({unitLabel})</span>
           <input
             value={packSize}
             onChange={(e) => {
@@ -179,7 +179,7 @@ export function PackCostCalculator({
             borderRadius: "0.4rem",
           }}
         >
-          Auto Unit Cost: <strong>{fmtGhs(computedDisplay)}</strong> per {unitLabel} ({fmtGhs(validPrice.toString())} ÷ {fmtInt(validSize.toString())} {unitLabel})
+          Calculated Unit Cost: <strong>{fmtGhs(computedDisplay)}</strong> per {unitLabel} ({fmtGhs(validPrice.toString())} ÷ {fmtInt(validSize.toString())} {unitLabel})
         </div>
       )}
     </div>

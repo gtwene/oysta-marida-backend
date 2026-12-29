@@ -33,6 +33,8 @@ interface InventoryDetailRow {
   packName: string;
   locationId: string | null;
   locationCode: string;
+  locationName?: string;
+  stockStage?: string;
   outletCode: string;
   bookQty: string;
   freeQty: string;
@@ -110,6 +112,9 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
   const [marginOutletFilter, setMarginOutletFilter] = useState("ALL");
   const [marginCategoryFilter, setMarginCategoryFilter] = useState("ALL");
   const [marginGroupFilter, setMarginGroupFilter] = useState<"ALL" | "COCKTAILS" | "DRINKS" | "KITCHEN">("ALL");
+  const [invStageFilter, setInvStageFilter] = useState<"ALL" | "SUB_STORE_1_BULK" | "SUB_STORE_2_PROCESSED" | "SUB_STORE_3_OPERATING">("ALL");
+  const [invLocationFilter, setInvLocationFilter] = useState("ALL");
+  const [invCategoryFilter, setInvCategoryFilter] = useState("ALL");
   const [selectedMarginVariantId, setSelectedMarginVariantId] = useState<string | null>(null);
   const [marginModalEditMode, setMarginModalEditMode] = useState(false);
   const [copySourceRow, setCopySourceRow] = useState<MarginDetailRow | null>(null);
@@ -455,14 +460,64 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
     .map(([id, code]) => ({ id, code }))
     .sort((a, b) => a.code.localeCompare(b.code));
 
+  const invRowsAll = exec?.inventoryRows ?? [];
+  const invStageLabel =
+    invStageFilter === "SUB_STORE_1_BULK"
+      ? "Main Store (Sub-store 1)"
+      : invStageFilter === "SUB_STORE_2_PROCESSED"
+        ? "Sub-store 2 (Processed)"
+        : invStageFilter === "SUB_STORE_3_OPERATING"
+          ? "Sub-store 3 (Operating Units)"
+          : "All Stores";
+
+  const invStageCounts = {
+    ALL: invRowsAll.length,
+    SUB_STORE_1_BULK: invRowsAll.filter((r) => r.stockStage === "SUB_STORE_1_BULK").length,
+    SUB_STORE_2_PROCESSED: invRowsAll.filter((r) => r.stockStage === "SUB_STORE_2_PROCESSED").length,
+    SUB_STORE_3_OPERATING: invRowsAll.filter((r) => r.stockStage === "SUB_STORE_3_OPERATING").length,
+  };
+
+  const invLocationOptions = Array.from(
+    invRowsAll
+      .filter((r) => invStageFilter === "ALL" || r.stockStage === invStageFilter)
+      .reduce((map, r) => {
+        const key = r.locationCode;
+        const cur = map.get(key) ?? { code: key, name: r.locationName ?? key, count: 0 };
+        cur.count += 1;
+        map.set(key, cur);
+        return map;
+      }, new Map<string, { code: string; name: string; count: number }>())
+      .values(),
+  ).sort((a, b) => a.name.localeCompare(b.name));
+
+  const invCategoryOptions = Array.from(
+    invRowsAll
+      .filter((r) => {
+        if (invStageFilter !== "ALL" && r.stockStage !== invStageFilter) return false;
+        if (invLocationFilter !== "ALL" && r.locationCode !== invLocationFilter) return false;
+        return true;
+      })
+      .reduce((map, r) => {
+        map.set(r.category, (map.get(r.category) ?? 0) + 1);
+        return map;
+      }, new Map<string, number>())
+      .entries(),
+  )
+    .map(([category, count]) => ({ category, count }))
+    .sort((a, b) => a.category.localeCompare(b.category));
+
   const q = search.trim().toLowerCase();
-  const filteredInventory = (exec?.inventoryRows ?? []).filter((r) => {
+  const filteredInventory = invRowsAll.filter((r) => {
+    if (invStageFilter !== "ALL" && r.stockStage !== invStageFilter) return false;
+    if (invLocationFilter !== "ALL" && r.locationCode !== invLocationFilter) return false;
+    if (invCategoryFilter !== "ALL" && r.category !== invCategoryFilter) return false;
     const matchText =
       !q ||
       r.name.toLowerCase().includes(q) ||
       r.code.toLowerCase().includes(q) ||
       r.category.toLowerCase().includes(q) ||
-      r.locationCode.toLowerCase().includes(q);
+      r.locationCode.toLowerCase().includes(q) ||
+      (r.locationName ?? "").toLowerCase().includes(q);
     const matchStatus =
       statusFilter === "ALL"
         ? true
@@ -1382,7 +1437,100 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
                     Clear All Book Qty
                   </button>
                 )}
-                {tab === "margins" && (
+                {tab === "inventory" && (
+              <section
+                style={{
+                  backgroundColor: "#FFFFFF",
+                  border: "1px solid #E2E8F0",
+                  borderRadius: "0.75rem",
+                  padding: "0.85rem 1rem",
+                  display: "grid",
+                  gap: "0.7rem",
+                }}
+              >
+                <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
+                  {(
+                    [
+                      { id: "ALL", label: `All Stores (${fmtInt(invStageCounts.ALL)})` },
+                      { id: "SUB_STORE_1_BULK", label: `Main Store · Sub-store 1 (${fmtInt(invStageCounts.SUB_STORE_1_BULK)})` },
+                      { id: "SUB_STORE_2_PROCESSED", label: `Sub-store 2 · Processed (${fmtInt(invStageCounts.SUB_STORE_2_PROCESSED)})` },
+                      { id: "SUB_STORE_3_OPERATING", label: `Sub-store 3 · Operating Units (${fmtInt(invStageCounts.SUB_STORE_3_OPERATING)})` },
+                    ] as const
+                  ).map((pill) => {
+                    const active = invStageFilter === pill.id;
+                    return (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        onClick={() => {
+                          setInvStageFilter(pill.id);
+                          setInvLocationFilter("ALL");
+                          setInvCategoryFilter("ALL");
+                          setPage(1);
+                        }}
+                        style={{
+                          padding: "0.44rem 0.85rem",
+                          borderRadius: "999px",
+                          border: `1px solid ${active ? oystaTheme.colors.navy[900] : "#CBD5E1"}`,
+                          backgroundColor: active ? oystaTheme.colors.navy[900] : "#FFFFFF",
+                          color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                          fontSize: "0.8rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {pill.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.7rem" }}>
+                  <label style={{ display: "grid", gap: "0.22rem", fontSize: "0.76rem", fontWeight: 600, color: "#334155" }}>
+                    <span>Location under {invStageLabel}</span>
+                    <SearchableSelect
+                      value={invLocationFilter}
+                      onChange={(v) => {
+                        setInvLocationFilter(v);
+                        setInvCategoryFilter("ALL");
+                        setPage(1);
+                      }}
+                      placeholder={`All locations in ${invStageLabel}`}
+                      options={[
+                        { value: "ALL", label: `All Locations (${invLocationOptions.length})` },
+                        ...invLocationOptions.map((l) => ({
+                          value: l.code,
+                          label: `${l.name} (${fmtInt(l.count)})`,
+                          keywords: `${l.code} ${l.name}`,
+                        })),
+                      ]}
+                    />
+                  </label>
+                  <label style={{ display: "grid", gap: "0.22rem", fontSize: "0.76rem", fontWeight: 600, color: "#334155" }}>
+                    <span>Categories under {invStageLabel}</span>
+                    <SearchableSelect
+                      value={invCategoryFilter}
+                      onChange={(v) => {
+                        setInvCategoryFilter(v);
+                        setPage(1);
+                      }}
+                      placeholder={`All categories in ${invStageLabel}`}
+                      searchPlaceholder="Search category..."
+                      options={[
+                        { value: "ALL", label: `All Categories (${invCategoryOptions.length})` },
+                        ...invCategoryOptions.map((c) => ({
+                          value: c.category,
+                          label: `${c.category} (${fmtInt(c.count)})`,
+                          keywords: c.category,
+                        })),
+                      ]}
+                    />
+                  </label>
+                </div>
+              </section>
+            )}
+
+            {tab === "margins" && (
                   <>
                     <div style={{ minWidth: "145px" }}>
                       <SearchableSelect
@@ -1431,6 +1579,99 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
                 )}
               </div>
             </div>
+
+            {tab === "inventory" && (
+              <section
+                style={{
+                  backgroundColor: "#FFFFFF",
+                  border: "1px solid #E2E8F0",
+                  borderRadius: "0.75rem",
+                  padding: "0.85rem 1rem",
+                  display: "grid",
+                  gap: "0.7rem",
+                }}
+              >
+                <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
+                  {(
+                    [
+                      { id: "ALL", label: `All Stores (${fmtInt(invStageCounts.ALL)})` },
+                      { id: "SUB_STORE_1_BULK", label: `Main Store · Sub-store 1 (${fmtInt(invStageCounts.SUB_STORE_1_BULK)})` },
+                      { id: "SUB_STORE_2_PROCESSED", label: `Sub-store 2 · Processed (${fmtInt(invStageCounts.SUB_STORE_2_PROCESSED)})` },
+                      { id: "SUB_STORE_3_OPERATING", label: `Sub-store 3 · Operating Units (${fmtInt(invStageCounts.SUB_STORE_3_OPERATING)})` },
+                    ] as const
+                  ).map((pill) => {
+                    const active = invStageFilter === pill.id;
+                    return (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        onClick={() => {
+                          setInvStageFilter(pill.id);
+                          setInvLocationFilter("ALL");
+                          setInvCategoryFilter("ALL");
+                          setPage(1);
+                        }}
+                        style={{
+                          padding: "0.44rem 0.85rem",
+                          borderRadius: "999px",
+                          border: `1px solid ${active ? oystaTheme.colors.navy[900] : "#CBD5E1"}`,
+                          backgroundColor: active ? oystaTheme.colors.navy[900] : "#FFFFFF",
+                          color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                          fontSize: "0.8rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {pill.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.7rem" }}>
+                  <label style={{ display: "grid", gap: "0.22rem", fontSize: "0.76rem", fontWeight: 600, color: "#334155" }}>
+                    <span>Location under {invStageLabel}</span>
+                    <SearchableSelect
+                      value={invLocationFilter}
+                      onChange={(v) => {
+                        setInvLocationFilter(v);
+                        setInvCategoryFilter("ALL");
+                        setPage(1);
+                      }}
+                      placeholder={`All locations in ${invStageLabel}`}
+                      options={[
+                        { value: "ALL", label: `All Locations (${invLocationOptions.length})` },
+                        ...invLocationOptions.map((l) => ({
+                          value: l.code,
+                          label: `${l.name} (${fmtInt(l.count)})`,
+                          keywords: `${l.code} ${l.name}`,
+                        })),
+                      ]}
+                    />
+                  </label>
+                  <label style={{ display: "grid", gap: "0.22rem", fontSize: "0.76rem", fontWeight: 600, color: "#334155" }}>
+                    <span>Categories under {invStageLabel}</span>
+                    <SearchableSelect
+                      value={invCategoryFilter}
+                      onChange={(v) => {
+                        setInvCategoryFilter(v);
+                        setPage(1);
+                      }}
+                      placeholder={`All categories in ${invStageLabel}`}
+                      searchPlaceholder="Search category..."
+                      options={[
+                        { value: "ALL", label: `All Categories (${invCategoryOptions.length})` },
+                        ...invCategoryOptions.map((c) => ({
+                          value: c.category,
+                          label: `${c.category} (${fmtInt(c.count)})`,
+                          keywords: c.category,
+                        })),
+                      ]}
+                    />
+                  </label>
+                </div>
+              </section>
+            )}
 
             {tab === "margins" && (
               <div className="oysta-pill-strip" style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>

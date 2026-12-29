@@ -140,7 +140,7 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
           />
         </label>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
-          <span>Item Code (System-Generated)</span>
+          <span>Item ID (Auto-generated)</span>
           <input
             value="Auto-generated (000001...)"
             disabled
@@ -170,7 +170,7 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
           />
         </label>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
-          <span>Measurement Unit</span>
+          <span>How do you measure it?</span>
           <SearchableSelect
             value={measurementUnit}
             onChange={(val) => setMeasurementUnit(val as MeasurementUnitCode)}
@@ -184,33 +184,34 @@ export function QuickAddItemForm({ onCreated, onCancel }: QuickAddItemFormProps)
           />
           {(() => {
             const u = getMeasurementUnit(measurementUnit);
-            return u.factorToBase !== "1" || u.defaultPackName ? (
-              <span style={{ fontSize: "0.74rem", color: oystaTheme.colors.status.neutral }}>
-                Ledger unit: <strong>{u.baseUnit}</strong>
-                {u.factorToBase !== "1" ? ` (1 ${u.shortLabel} = ${Number(u.factorToBase).toLocaleString()} ${u.baseUnit})` : ""}
+            const baseWord = u.baseUnit === "G" ? "grams" : u.baseUnit === "ML" ? "ml" : "pieces";
+            return (
+              <span style={{ fontSize: "0.72rem", color: "#64748B" }}>
+                Saved in {baseWord}
+                {u.factorToBase !== "1" ? ` (1 ${u.shortLabel} = ${Number(u.factorToBase).toLocaleString()} ${baseWord === "grams" ? "g" : baseWord})` : ""}
               </span>
-            ) : null;
+            );
           })()}
         </label>
       </div>
 
       <div className="oysta-grid-2">
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
-          <span>Pack Name (Optional, e.g. 25kg Bag)</span>
+          <span>Supplier Pack / Box Name (optional)</span>
           <input
             value={packName}
             onChange={(e) => setPackName(e.target.value)}
-            placeholder="e.g. 25kg Bag or 10kg Box"
+            placeholder="e.g. 25kg Bag, Full Box (8 packs)"
             style={{ padding: "0.5rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem" }}
           />
         </label>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
-          <span>{getMeasurementUnit(measurementUnit).shortLabel} per Pack (Optional)</span>
+          <span>How many {getMeasurementUnit(measurementUnit).shortLabel} in 1 pack? (optional)</span>
           <input
             inputMode="decimal"
             value={baseUnitsPerPack}
             onChange={(e) => setBaseUnitsPerPack(e.target.value)}
-            placeholder={getMeasurementUnit(measurementUnit).code === "KG" ? "e.g. 25" : getMeasurementUnit(measurementUnit).code === "L" ? "e.g. 5" : "e.g. 20"}
+            placeholder={getMeasurementUnit(measurementUnit).code === "KG" ? "e.g. 25" : getMeasurementUnit(measurementUnit).code === "L" ? "e.g. 5" : "e.g. 8 or 24"}
             style={{ padding: "0.5rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem" }}
           />
         </label>

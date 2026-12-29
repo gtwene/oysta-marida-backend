@@ -120,6 +120,8 @@ export default function AdminUsersPage() {
   const [userPageSize, setUserPageSize] = useState(10);
   const [locPage, setLocPage] = useState(1);
   const [locPageSize, setLocPageSize] = useState(12);
+  const [locStageTab, setLocStageTab] = useState<"ALL" | "SUB_STORE_1_BULK" | "SUB_STORE_2_PROCESSED" | "SUB_STORE_3_OPERATING">("ALL");
+  const [locCategoryFilter, setLocCategoryFilter] = useState("ALL");
 
   async function loadData(silent = false) {
     const token = getStoredToken();
@@ -1124,23 +1126,6 @@ export default function AdminUsersPage() {
                   <input placeholder="e.g. Tayiba Bar" value={locName} onChange={(e) => setLocName(e.target.value)} required style={{ padding: "0.55rem 0.65rem" }} />
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                  <span>Type</span>
-                  <SearchableSelect
-                    value={locType}
-                    onChange={setLocType}
-                    placeholder="Select type..."
-                    searchPlaceholder="Search type..."
-                    options={[
-                      { value: "CENTRAL_STORE", label: "Central Store" },
-                      { value: "UNIT_STORE", label: "Unit Store" },
-                      { value: "BAR", label: "Bar" },
-                      { value: "KITCHEN", label: "Kitchen" },
-                      { value: "COLD_ROOM", label: "Cold Room" },
-                      { value: "HOUSEKEEPING", label: "Housekeeping" },
-                    ]}
-                  />
-                </label>
-                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                   <span>Stock Stage</span>
                   <SearchableSelect
                     value={locStage}
@@ -1148,10 +1133,47 @@ export default function AdminUsersPage() {
                     placeholder="Select stock stage..."
                     searchPlaceholder="Search stage..."
                     options={[
-                      { value: "SUB_STORE_1_BULK", label: "Sub-store 1 · Bulk / Receiving" },
-                      { value: "SUB_STORE_2_PROCESSED", label: "Sub-store 2 · Processed / Portioned" },
+                      { value: "SUB_STORE_1_BULK", label: "Main Store (Sub-store 1 · Bulk)" },
+                      { value: "SUB_STORE_2_PROCESSED", label: "Sub-store 2 · Processed & Portioned" },
                       { value: "SUB_STORE_3_OPERATING", label: "Sub-store 3 · Operating Unit" },
                     ]}
+                  />
+                </label>
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
+                  <span>Location Category / Type</span>
+                  <SearchableSelect
+                    value={locType}
+                    onChange={setLocType}
+                    placeholder="Select category..."
+                    searchPlaceholder="Search category..."
+                    options={
+                      locStage === "SUB_STORE_1_BULK"
+                        ? [
+                            { value: "CENTRAL_STORE", label: "Central Store" },
+                            { value: "COLD_ROOM", label: "Cold Room" },
+                            { value: "UNIT_STORE", label: "Unit Store" },
+                            { value: "BAR", label: "Bar" },
+                            { value: "KITCHEN", label: "Kitchen" },
+                            { value: "HOUSEKEEPING", label: "Housekeeping" },
+                          ]
+                        : locStage === "SUB_STORE_2_PROCESSED"
+                          ? [
+                              { value: "UNIT_STORE", label: "Prep / Processed Store" },
+                              { value: "COLD_ROOM", label: "Cold Room" },
+                              { value: "KITCHEN", label: "Kitchen" },
+                              { value: "CENTRAL_STORE", label: "Central Store" },
+                              { value: "BAR", label: "Bar" },
+                              { value: "HOUSEKEEPING", label: "Housekeeping" },
+                            ]
+                          : [
+                              { value: "KITCHEN", label: "Kitchen" },
+                              { value: "BAR", label: "Bar" },
+                              { value: "UNIT_STORE", label: "Unit Store" },
+                              { value: "HOUSEKEEPING", label: "Housekeeping" },
+                              { value: "COLD_ROOM", label: "Cold Room" },
+                              { value: "CENTRAL_STORE", label: "Central Store" },
+                            ]
+                    }
                   />
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
@@ -1194,75 +1216,184 @@ export default function AdminUsersPage() {
 
             {loading ? (
               <PageLoader label="Loading locations..." />
-            ) : (
-              <>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "0.75rem" }}>
-                  {locations.slice((locPage - 1) * locPageSize, locPage * locPageSize).map((loc) => (
+            ) : (() => {
+              const stageLabelMap: Record<string, string> = {
+                ALL: "All Stores",
+                SUB_STORE_1_BULK: "Main Store (Sub-store 1)",
+                SUB_STORE_2_PROCESSED: "Sub-store 2 (Processed)",
+                SUB_STORE_3_OPERATING: "Sub-store 3 (Operating Units)",
+              };
+              const typeLabelMap: Record<string, string> = {
+                CENTRAL_STORE: "Central Store",
+                UNIT_STORE: "Unit / Processed Store",
+                COLD_ROOM: "Cold Room",
+                KITCHEN: "Kitchen",
+                BAR: "Bar",
+                HOUSEKEEPING: "Housekeeping",
+              };
+              const stageFilteredLocs =
+                locStageTab === "ALL"
+                  ? locations
+                  : locations.filter((l) => l.stockStage === locStageTab);
+              const locCategoryCounts = Array.from(
+                stageFilteredLocs.reduce((map, l) => {
+                  map.set(l.locationType, (map.get(l.locationType) ?? 0) + 1);
+                  return map;
+                }, new Map<string, number>()).entries(),
+              ).sort((a, b) => a[0].localeCompare(b[0]));
+              const filteredLocations =
+                locCategoryFilter === "ALL"
+                  ? stageFilteredLocs
+                  : stageFilteredLocs.filter((l) => l.locationType === locCategoryFilter);
+
+              return (
+                <>
                   <div
-                    key={loc.id}
                     style={{
-                      padding: "1rem",
                       backgroundColor: "#FFFFFF",
                       border: "1px solid #E2E8F0",
                       borderRadius: "0.75rem",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: "0.75rem",
-                      boxShadow: "0 1px 2px rgba(15,23,42,0.04)",
+                      padding: "0.85rem 1rem",
+                      display: "grid",
+                      gap: "0.7rem",
                     }}
                   >
-                    <div>
-                      <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900] }}>{loc.name}</div>
-                      <div style={{ display: "flex", gap: "0.4rem", alignItems: "center", marginTop: "0.3rem", flexWrap: "wrap" }}>
-                        <span style={{ fontFamily: "monospace", fontSize: "0.76rem", padding: "0.15rem 0.45rem", backgroundColor: "#F1F5F9", borderRadius: "0.35rem", color: oystaTheme.colors.navy[900] }}>
-                          {loc.code}
-                        </span>
-                        <span style={{ fontSize: "0.74rem", fontWeight: 600, padding: "0.15rem 0.45rem", backgroundColor: "#EFF6FF", color: "#1D4ED8", borderRadius: "999px" }}>
-                          {loc.locationType}
-                        </span>
-                        {loc.stockStage && (
-                          <span style={{ fontSize: "0.72rem", fontWeight: 700, padding: "0.15rem 0.45rem", backgroundColor: loc.stockStage === "SUB_STORE_1_BULK" ? "#E0E7FF" : loc.stockStage === "SUB_STORE_2_PROCESSED" ? "#FEF3C7" : "#DCFCE7", color: loc.stockStage === "SUB_STORE_1_BULK" ? "#1E3A8A" : loc.stockStage === "SUB_STORE_2_PROCESSED" ? "#92400E" : "#166534", borderRadius: "999px" }}>
-                            {loc.stockStage === "SUB_STORE_1_BULK" ? "Sub-store 1 · Bulk" : loc.stockStage === "SUB_STORE_2_PROCESSED" ? "Sub-store 2 · Processed" : "Sub-store 3 · Unit"}
-                          </span>
-                        )}
-                        {loc.outlet && (
-                          <span style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral }}>
-                            {loc.outlet.name}
-                          </span>
-                        )}
-                      </div>
+                    <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
+                      {(
+                        [
+                          { id: "ALL", label: `All Locations (${locations.length})` },
+                          {
+                            id: "SUB_STORE_1_BULK",
+                            label: `Main Store · Sub-store 1 (${locations.filter((l) => l.stockStage === "SUB_STORE_1_BULK").length})`,
+                          },
+                          {
+                            id: "SUB_STORE_2_PROCESSED",
+                            label: `Sub-store 2 · Processed (${locations.filter((l) => l.stockStage === "SUB_STORE_2_PROCESSED").length})`,
+                          },
+                          {
+                            id: "SUB_STORE_3_OPERATING",
+                            label: `Sub-store 3 · Operating Units (${locations.filter((l) => l.stockStage === "SUB_STORE_3_OPERATING").length})`,
+                          },
+                        ] as const
+                      ).map((pill) => {
+                        const active = locStageTab === pill.id;
+                        return (
+                          <button
+                            key={pill.id}
+                            type="button"
+                            onClick={() => {
+                              setLocStageTab(pill.id);
+                              setLocCategoryFilter("ALL");
+                              setLocPage(1);
+                            }}
+                            style={{
+                              padding: "0.44rem 0.85rem",
+                              borderRadius: "999px",
+                              border: `1px solid ${active ? oystaTheme.colors.navy[900] : "#CBD5E1"}`,
+                              backgroundColor: active ? oystaTheme.colors.navy[900] : "#FFFFFF",
+                              color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                              fontSize: "0.8rem",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {pill.label}
+                          </button>
+                        );
+                      })}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteLocation(loc.id, loc.name)}
-                      style={{
-                        padding: "0.4rem 0.7rem",
-                        borderRadius: "0.45rem",
-                        backgroundColor: "#FEE2E2",
-                        color: "#991B1B",
-                        border: "1px solid #FCA5A5",
-                        fontSize: "0.8rem",
-                        fontWeight: 700,
-                        cursor: "pointer",
-                        flexShrink: 0,
-                      }}
-                    >
-                      Delete
-                    </button>
+
+                    <div style={{ maxWidth: "320px" }}>
+                      <label style={{ display: "grid", gap: "0.22rem", fontSize: "0.78rem", fontWeight: 600, color: "#334155" }}>
+                        <span>Categories under {stageLabelMap[locStageTab]}</span>
+                        <SearchableSelect
+                          value={locCategoryFilter}
+                          onChange={(v) => {
+                            setLocCategoryFilter(v);
+                            setLocPage(1);
+                          }}
+                          placeholder="All Categories"
+                          options={[
+                            { value: "ALL", label: `All Categories (${stageFilteredLocs.length})` },
+                            ...locCategoryCounts.map(([type, count]) => ({
+                              value: type,
+                              label: `${typeLabelMap[type] ?? type} (${count})`,
+                              keywords: `${type} ${typeLabelMap[type] ?? ""}`,
+                            })),
+                          ]}
+                        />
+                      </label>
+                    </div>
                   </div>
-                ))}
-                </div>
-                <Pagination
-                  totalItems={locations.length}
-                  page={locPage}
-                  pageSize={locPageSize}
-                  onPageChange={setLocPage}
-                  onPageSizeChange={setLocPageSize}
-                  pageSizeOptions={[12, 24, 48]}
-                />
-              </>
-            )}
+
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "0.75rem" }}>
+                    {filteredLocations.slice((locPage - 1) * locPageSize, locPage * locPageSize).map((loc) => (
+                      <div
+                        key={loc.id}
+                        style={{
+                          padding: "1rem",
+                          backgroundColor: "#FFFFFF",
+                          border: "1px solid #E2E8F0",
+                          borderRadius: "0.75rem",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "0.75rem",
+                          boxShadow: "0 1px 2px rgba(15,23,42,0.04)",
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900] }}>{loc.name}</div>
+                          <div style={{ display: "flex", gap: "0.4rem", alignItems: "center", marginTop: "0.3rem", flexWrap: "wrap" }}>
+                            <span style={{ fontFamily: "monospace", fontSize: "0.76rem", padding: "0.15rem 0.45rem", backgroundColor: "#F1F5F9", borderRadius: "0.35rem", color: oystaTheme.colors.navy[900] }}>
+                              {loc.code}
+                            </span>
+                            <span style={{ fontSize: "0.74rem", fontWeight: 600, padding: "0.15rem 0.45rem", backgroundColor: "#EFF6FF", color: "#1D4ED8", borderRadius: "999px" }}>
+                              {typeLabelMap[loc.locationType] ?? loc.locationType}
+                            </span>
+                            {loc.stockStage && (
+                              <span style={{ fontSize: "0.72rem", fontWeight: 700, padding: "0.15rem 0.45rem", backgroundColor: loc.stockStage === "SUB_STORE_1_BULK" ? "#E0E7FF" : loc.stockStage === "SUB_STORE_2_PROCESSED" ? "#FEF3C7" : "#DCFCE7", color: loc.stockStage === "SUB_STORE_1_BULK" ? "#1E3A8A" : loc.stockStage === "SUB_STORE_2_PROCESSED" ? "#92400E" : "#166534", borderRadius: "999px" }}>
+                                {loc.stockStage === "SUB_STORE_1_BULK" ? "Main Store · Bulk" : loc.stockStage === "SUB_STORE_2_PROCESSED" ? "Sub-store 2 · Processed" : "Sub-store 3 · Unit"}
+                              </span>
+                            )}
+                            {loc.outlet && (
+                              <span style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral }}>
+                                {loc.outlet.name}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteLocation(loc.id, loc.name)}
+                          style={{
+                            padding: "0.4rem 0.7rem",
+                            borderRadius: "0.45rem",
+                            backgroundColor: "#FEE2E2",
+                            color: "#991B1B",
+                            border: "1px solid #FCA5A5",
+                            fontSize: "0.8rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            flexShrink: 0,
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <Pagination
+                    totalItems={filteredLocations.length}
+                    page={locPage}
+                    pageSize={locPageSize}
+                    onPageChange={setLocPage}
+                    onPageSizeChange={setLocPageSize}
+                    pageSizeOptions={[12, 24, 48]}
+                  />
+                </>
+              );
+            })()}
           </section>
         )}
       </main>

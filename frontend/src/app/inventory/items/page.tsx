@@ -553,7 +553,7 @@ export default function StockItemsManagementPage() {
 
             <div className="oysta-form-grid">
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>Item Code (System-Generated)</span>
+                <span>Item ID (Auto-generated)</span>
                 <input
                   value={editingItem ? code : `${nextCode} (Auto-generated)`}
                   disabled
@@ -568,6 +568,9 @@ export default function StockItemsManagementPage() {
                     fontWeight: 700,
                   }}
                 />
+                <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                  Created automatically by the system
+                </span>
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                 <span>Item Name</span>
@@ -575,16 +578,22 @@ export default function StockItemsManagementPage() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required
-                  placeholder="e.g. Chicken Wings Box"
+                  placeholder="e.g. Perfumed Rice, Gizzard (Bulk Pack), Club Beer"
                   style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
                 />
+                <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                  Clear name staff will recognize
+                </span>
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                 <span>Category</span>
                 <SearchableSelect value={category} onChange={setCategory} options={categoryOptions} />
+                <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                  Which group or shelf this item belongs to
+                </span>
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>Measurement Unit</span>
+                <span>How do you measure it?</span>
                 <SearchableSelect
                   value={measurementUnit}
                   onChange={(v) => setMeasurementUnit(v as MeasurementUnitCode)}
@@ -597,60 +606,70 @@ export default function StockItemsManagementPage() {
                 />
                 {(() => {
                   const u = getMeasurementUnit(measurementUnit);
-                  return u.factorToBase !== "1" || u.defaultPackName ? (
-                    <span style={{ fontSize: "0.74rem", fontWeight: 500, color: oystaTheme.colors.status.neutral }}>
-                      Ledger unit: <strong>{u.baseUnit}</strong>
+                  const baseWord = u.baseUnit === "G" ? "grams" : u.baseUnit === "ML" ? "ml" : "pieces";
+                  return (
+                    <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                      Saved in {baseWord}
                       {u.factorToBase !== "1"
-                        ? ` (1 ${u.shortLabel} = ${Number(u.factorToBase).toLocaleString()} ${u.baseUnit})`
+                        ? ` (1 ${u.shortLabel} = ${Number(u.factorToBase).toLocaleString()} ${baseWord === "grams" ? "g" : baseWord})`
                         : ""}
                     </span>
-                  ) : null;
+                  );
                 })()}
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>Stock Flow Path</span>
+                <span>Where does it go? (Stock Path)</span>
                 <SearchableSelect
                   value={handlingMode}
                   onChange={(v) => setHandlingMode(v as "PASS_THROUGH" | "PROCESSED")}
                   options={[
-                    { value: "PASS_THROUGH", label: "Pass-Through (Sub-store 1 → Sub-store 3)" },
-                    { value: "PROCESSED", label: "Processed (Sub-store 1 → Sub-store 2 → Sub-store 3)" },
+                    { value: "PASS_THROUGH", label: "Main Store → Kitchen / Bar (Pass-Through — used as-is)" },
+                    { value: "PROCESSED", label: "Main Store → Sub-store 2 Prep → Kitchen / Bar (Processed / Portioned)" },
                   ]}
                 />
+                <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                  Choose Processed if staff cut or portion it before cooking
+                </span>
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>Storage Type</span>
+                <span>Where is it stored?</span>
                 <SearchableSelect
                   value={storageType}
                   onChange={(v) => setStorageType(v as "DRY" | "CHILLED" | "FROZEN" | "AMBIENT")}
                   options={[
                     { value: "DRY", label: "Dry Store" },
-                    { value: "CHILLED", label: "Chilled / Fridge" },
-                    { value: "FROZEN", label: "Frozen / Deep Freezer" },
-                    { value: "AMBIENT", label: "Ambient" },
+                    { value: "CHILLED", label: "Fridge (Chilled)" },
+                    { value: "FROZEN", label: "Deep Freezer (Frozen)" },
+                    { value: "AMBIENT", label: "Room Temperature" },
                   ]}
                 />
+                <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                  Storage condition for shelf-life &amp; counts
+                </span>
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>Default Pack Name (optional)</span>
+                <span>Supplier Pack / Box Name (optional)</span>
                 <input
                   value={packName}
                   onChange={(e) => setPackName(e.target.value)}
-                  placeholder="e.g. 25kg bag / box"
+                  placeholder="e.g. 25kg bag, Full Box (8 packs), Crate of 24"
                   style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
                 />
+                <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                  What the supplier delivers it in
+                </span>
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                 <span>
                   {(() => {
                     const names: Record<string, string> = {
-                      PACK: "Pack",
-                      BOTTLE: "Bottle",
-                      CRATE: "Crate",
-                      BAG: "Bag",
-                      BOX: "Box",
-                      TIN: "Tin",
-                      PIECE: "Piece",
+                      PACK: "packs",
+                      BOTTLE: "bottles",
+                      CRATE: "crates",
+                      BAG: "bags",
+                      BOX: "boxes",
+                      TIN: "tins",
+                      PIECE: "pieces",
                       KG: "kg",
                       G: "g",
                       L: "L",
@@ -658,20 +677,23 @@ export default function StockItemsManagementPage() {
                       CL: "cl",
                     };
                     const u = getMeasurementUnit(measurementUnit);
-                    return `Unit per ${names[u.code] ?? u.shortLabel} (optional)`;
+                    return `How many ${names[u.code] ?? u.shortLabel} in 1 pack? (optional)`;
                   })()}
                 </span>
                 <input
                   value={baseUnitsPerPack}
                   onChange={(e) => setBaseUnitsPerPack(e.target.value)}
                   inputMode="decimal"
-                  placeholder={getMeasurementUnit(measurementUnit).code === "KG" ? "e.g. 25" : getMeasurementUnit(measurementUnit).code === "L" ? "e.g. 5" : "e.g. 24"}
+                  placeholder={getMeasurementUnit(measurementUnit).code === "KG" ? "e.g. 25" : getMeasurementUnit(measurementUnit).code === "L" ? "e.g. 5" : "e.g. 8 or 24"}
                   style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
                 />
+                <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                  e.g. 25 for a 25kg bag, or 8 for a box of 8 packs
+                </span>
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                 <span>
-                  {editingItem ? "New Cost per Unit (GHS, optional)" : "Initial Cost per Unit (GHS)"}
+                  {`${editingItem ? "New Cost" : "Cost"} for 1 ${getMeasurementUnit(measurementUnit).shortLabel} (GHS)`}
                 </span>
                 <input
                   value={unitCostPerBase}
@@ -682,13 +704,16 @@ export default function StockItemsManagementPage() {
                       ? `Current: ${(
                           Number(editingItem.latestCostPerBase) *
                           Number(getMeasurementUnit(measurementUnit).factorToBase)
-                        ).toFixed(2)} / unit`
+                        ).toFixed(2)} / ${getMeasurementUnit(measurementUnit).shortLabel}`
                       : getMeasurementUnit(measurementUnit).code === "KG"
                         ? "e.g. 25.00"
-                        : "e.g. 0.025"
+                        : "e.g. 12.50"
                   }
                   style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
                 />
+                <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                  Skip manual math — use the green calculator below
+                </span>
               </label>
             </div>
 

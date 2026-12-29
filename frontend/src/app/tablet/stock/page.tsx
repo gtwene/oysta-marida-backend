@@ -101,6 +101,8 @@ interface LocationOption {
 
 export default function TabletStockPage() {
   const [tab, setTab] = useState<"chain" | "balances" | "daily">("chain");
+  const [stageFilter, setStageFilter] = useState<"ALL" | "SUB_STORE_1_BULK" | "SUB_STORE_2_PROCESSED" | "SUB_STORE_3_OPERATING">("ALL");
+  const [stageLocationId, setStageLocationId] = useState("ALL");
   const [rows, setRows] = useState<BalanceRow[]>([]);
   const [chainRows, setChainRows] = useState<ChainRow[]>([]);
   const [chainSummary, setChainSummary] = useState<ChainSummary | null>(null);
@@ -185,9 +187,116 @@ export default function TabletStockPage() {
 
   useRealtimeRefresh(["inventory", "stock"], () => loadAll(true));
 
+  const stageLabel =
+    stageFilter === "SUB_STORE_1_BULK"
+      ? "Main Store (Sub-store 1)"
+      : stageFilter === "SUB_STORE_2_PROCESSED"
+        ? "Sub-store 2 (Processed)"
+        : stageFilter === "SUB_STORE_3_OPERATING"
+          ? "Sub-store 3 (Operating Units)"
+          : "All Sub-stores";
+
+  const stageLocations = useMemo(() => {
+    if (stageFilter === "ALL") return locations;
+    return locations.filter((l) => l.stockStage === stageFilter);
+  }, [locations, stageFilter]);
+
+  function selectStage(nextStage: "ALL" | "SUB_STORE_1_BULK" | "SUB_STORE_2_PROCESSED" | "SUB_STORE_3_OPERATING") {
+    setStageFilter(nextStage);
+    setStageLocationId("ALL");
+    setCategoryFilter("ALL");
+    setDailyLocationId("");
+    setPage(1);
+  }
+
+  function selectStageLocation(nextLocId: string) {
+    setStageLocationId(nextLocId);
+    setCategoryFilter("ALL");
+    setDailyLocationId(nextLocId === "ALL" ? "" : nextLocId);
+    setPage(1);
+  }
+
+  const stageCategoryOptions = useMemo(() => {
+    const map = new Map<string, { category: string; itemCount: number; value: number }>();
+
+    if (stageFilter === "ALL" && stageLocationId === "ALL") {
+      for (const c of byCategory) {
+        map.set(c.category, {
+          category: c.category,
+          itemCount: c.itemCount,
+          value: Number(c.totalValueGhs) || 0,
+        });
+      }
+    } else {
+      for (const r of chainRows) {
+        const stageObj =
+          stageFilter === "SUB_STORE_1_BULK"
+            ? r.stage1
+            : stageFilter === "SUB_STORE_2_PROCESSED"
+              ? r.stage2
+              : stageFilter === "SUB_STORE_3_OPERATING"
+                ? r.stage3
+                : null;
+
+        const matchingLocs = stageObj
+          ? stageLocationId === "ALL"
+            ? stageObj.locations
+            : stageObj.locations.filter((l) => l.locationId === stageLocationId)
+          : [...r.stage1.locations, ...r.stage2.locations, ...r.stage3.locations].filter(
+              (l) => stageLocationId === "ALL" || l.locationId === stageLocationId,
+            );
+
+        if (matchingLocs.length === 0) continue;
+        const val = matchingLocs.reduce((sum, l) => sum + (Number(l.valueGhs) || 0), 0);
+        const cur = map.get(r.category) ?? { category: r.category, itemCount: 0, value: 0 };
+        cur.itemCount += 1;
+        cur.value += val;
+        map.set(r.category, cur);
+      }
+
+      // Include zero-balance categories for Main Store / All so admins can still pick any category
+      if (map.size === 0) {
+        for (const c of byCategory) {
+          map.set(c.category, {
+            category: c.category,
+            itemCount: c.itemCount,
+            value:
+              stageFilter === "SUB_STORE_1_BULK"
+                ? Number(c.stage1ValueGhs) || 0
+                : stageFilter === "SUB_STORE_2_PROCESSED"
+                  ? Number(c.stage2ValueGhs) || 0
+                  : stageFilter === "SUB_STORE_3_OPERATING"
+                    ? Number(c.stage3ValueGhs) || 0
+                    : Number(c.totalValueGhs) || 0,
+          });
+        }
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => a.category.localeCompare(b.category));
+  }, [byCategory, chainRows, stageFilter, stageLocationId]);
+
   const filteredChain = useMemo(() => {
     const q = search.trim().toLowerCase();
     return chainRows.filter((r) => {
+      if (stageFilter !== "ALL" || stageLocationId !== "ALL") {
+        const stageObj =
+          stageFilter === "SUB_STORE_1_BULK"
+            ? r.stage1
+            : stageFilter === "SUB_STORE_2_PROCESSED"
+              ? r.stage2
+              : stageFilter === "SUB_STORE_3_OPERATING"
+                ? r.stage3
+                : null;
+        const locs = stageObj
+          ? stageObj.locations
+          : [...r.stage1.locations, ...r.stage2.locations, ...r.stage3.locations];
+        const hasMatch =
+          stageLocationId === "ALL"
+            ? locs.length > 0
+            : locs.some((l) => l.locationId === stageLocationId);
+        if (!hasMatch) return false;
+      }
       if (categoryFilter !== "ALL" && r.category !== categoryFilter) return false;
       if (modeFilter !== "ALL" && r.handlingMode !== modeFilter) return false;
       if (q) {
@@ -199,11 +308,13 @@ export default function TabletStockPage() {
       }
       return true;
     });
-  }, [chainRows, search, modeFilter, categoryFilter]);
+  }, [chainRows, search, modeFilter, categoryFilter, stageFilter, stageLocationId]);
 
   const filteredBalances = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
+      if (stageFilter !== "ALL" && r.stockStage !== stageFilter) return false;
+      if (stageLocationId !== "ALL" && r.locationId !== stageLocationId) return false;
       if (categoryFilter !== "ALL" && r.category !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -213,11 +324,13 @@ export default function TabletStockPage() {
         (r.category ?? "").toLowerCase().includes(q)
       );
     });
-  }, [rows, search, categoryFilter]);
+  }, [rows, search, categoryFilter, stageFilter, stageLocationId]);
 
   const filteredDaily = useMemo(() => {
     const q = search.trim().toLowerCase();
     return dailyRows.filter((r) => {
+      if (stageFilter !== "ALL" && r.stockStage !== stageFilter) return false;
+      if (stageLocationId !== "ALL" && r.locationId !== stageLocationId) return false;
       if (categoryFilter !== "ALL" && r.category !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -227,7 +340,7 @@ export default function TabletStockPage() {
         (r.category ?? "").toLowerCase().includes(q)
       );
     });
-  }, [dailyRows, search, categoryFilter]);
+  }, [dailyRows, search, categoryFilter, stageFilter, stageLocationId]);
 
   async function handleRemoveItem(itemId: string, itemCode: string) {
     const token = getStoredToken();
@@ -273,126 +386,203 @@ export default function TabletStockPage() {
           </button>
         </div>
 
-        {/* Summary KPI Cards for 3-stage zero double counting */}
+        {/* Clickable Store Stage KPI Cards */}
         {chainSummary && (
           <div className="oysta-kpi-grid">
-            <div style={{ padding: "0.85rem", borderRadius: "0.6rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.navy[900]}`, backgroundColor: "#F8FAFC" }}>
-              <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Sub-store 1 · Bulk</div>
+            <button
+              type="button"
+              onClick={() => selectStage(stageFilter === "SUB_STORE_1_BULK" ? "ALL" : "SUB_STORE_1_BULK")}
+              style={{
+                textAlign: "left",
+                cursor: "pointer",
+                padding: "0.85rem",
+                borderRadius: "0.6rem",
+                border: `1px solid ${stageFilter === "SUB_STORE_1_BULK" ? oystaTheme.colors.navy[900] : "#E2E8F0"}`,
+                borderTop: `4px solid ${oystaTheme.colors.navy[900]}`,
+                backgroundColor: stageFilter === "SUB_STORE_1_BULK" ? "#EEF2FF" : "#F8FAFC",
+              }}
+            >
+              <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral, fontWeight: 700 }}>Main Store · Sub-store 1 (Bulk)</div>
               <div style={{ fontSize: "1.2rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>{fmtGhs(chainSummary.stage1ValueGhs)}</div>
-            </div>
-            <div style={{ padding: "0.85rem", borderRadius: "0.6rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.gold[500]}`, backgroundColor: "#F8FAFC" }}>
-              <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Sub-store 2 · Processed</div>
+              <div style={{ fontSize: "0.7rem", color: stageFilter === "SUB_STORE_1_BULK" ? oystaTheme.colors.navy[900] : "#64748B", marginTop: "0.15rem", fontWeight: 600 }}>
+                {stageFilter === "SUB_STORE_1_BULK" ? "Selected — see categories ↓" : "Click to see categories ↓"}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectStage(stageFilter === "SUB_STORE_2_PROCESSED" ? "ALL" : "SUB_STORE_2_PROCESSED")}
+              style={{
+                textAlign: "left",
+                cursor: "pointer",
+                padding: "0.85rem",
+                borderRadius: "0.6rem",
+                border: `1px solid ${stageFilter === "SUB_STORE_2_PROCESSED" ? oystaTheme.colors.gold[500] : "#E2E8F0"}`,
+                borderTop: `4px solid ${oystaTheme.colors.gold[500]}`,
+                backgroundColor: stageFilter === "SUB_STORE_2_PROCESSED" ? "#FFFBEB" : "#F8FAFC",
+              }}
+            >
+              <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral, fontWeight: 700 }}>Sub-store 2 · Processed</div>
               <div style={{ fontSize: "1.2rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>{fmtGhs(chainSummary.stage2ValueGhs)}</div>
-            </div>
-            <div style={{ padding: "0.85rem", borderRadius: "0.6rem", border: "1px solid #E2E8F0", borderTop: `4px solid ${oystaTheme.colors.orange[500]}`, backgroundColor: "#F8FAFC" }}>
-              <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral, fontWeight: 600 }}>Sub-store 3 · Operating Units</div>
+              <div style={{ fontSize: "0.7rem", color: stageFilter === "SUB_STORE_2_PROCESSED" ? "#92400E" : "#64748B", marginTop: "0.15rem", fontWeight: 600 }}>
+                {stageFilter === "SUB_STORE_2_PROCESSED" ? "Selected — see categories ↓" : "Click to see categories ↓"}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectStage(stageFilter === "SUB_STORE_3_OPERATING" ? "ALL" : "SUB_STORE_3_OPERATING")}
+              style={{
+                textAlign: "left",
+                cursor: "pointer",
+                padding: "0.85rem",
+                borderRadius: "0.6rem",
+                border: `1px solid ${stageFilter === "SUB_STORE_3_OPERATING" ? oystaTheme.colors.orange[500] : "#E2E8F0"}`,
+                borderTop: `4px solid ${oystaTheme.colors.orange[500]}`,
+                backgroundColor: stageFilter === "SUB_STORE_3_OPERATING" ? "#FFF7ED" : "#F8FAFC",
+              }}
+            >
+              <div style={{ fontSize: "0.75rem", color: oystaTheme.colors.status.neutral, fontWeight: 700 }}>Sub-store 3 · Operating Units</div>
               <div style={{ fontSize: "1.2rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>{fmtGhs(chainSummary.stage3ValueGhs)}</div>
-            </div>
-            <div style={{ padding: "0.85rem", borderRadius: "0.6rem", border: "1px solid #BBF7D0", borderTop: `4px solid ${oystaTheme.colors.status.ok}`, backgroundColor: "#F0FDF4" }}>
-              <div style={{ fontSize: "0.75rem", color: "#166534", fontWeight: 700 }}>Combined Value (No Double Count)</div>
+              <div style={{ fontSize: "0.7rem", color: stageFilter === "SUB_STORE_3_OPERATING" ? oystaTheme.colors.orange[600] : "#64748B", marginTop: "0.15rem", fontWeight: 600 }}>
+                {stageFilter === "SUB_STORE_3_OPERATING" ? "Selected — see categories ↓" : "Click to see categories ↓"}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectStage("ALL")}
+              style={{
+                textAlign: "left",
+                cursor: "pointer",
+                padding: "0.85rem",
+                borderRadius: "0.6rem",
+                border: `1px solid ${stageFilter === "ALL" ? oystaTheme.colors.status.ok : "#BBF7D0"}`,
+                borderTop: `4px solid ${oystaTheme.colors.status.ok}`,
+                backgroundColor: stageFilter === "ALL" ? "#DCFCE7" : "#F0FDF4",
+              }}
+            >
+              <div style={{ fontSize: "0.75rem", color: "#166534", fontWeight: 700 }}>All Sub-stores (No Double Count)</div>
               <div style={{ fontSize: "1.2rem", fontWeight: 800, color: "#166534" }}>{fmtGhs(chainSummary.totalValueGhs)}</div>
-            </div>
+              <div style={{ fontSize: "0.7rem", color: "#166534", marginTop: "0.15rem", fontWeight: 600 }}>
+                {stageFilter === "ALL" ? `Showing all (${fmtInt(chainSummary.itemCount)} items)` : "Click to show all stores"}
+              </div>
+            </button>
           </div>
         )}
 
-        {/* All 18 Standard Categories across Sub-store 1, Sub-store 2 & Sub-store 3 */}
-        {byCategory.length > 0 && (() => {
-          const foodCats = byCategory.filter((c) => c.group === "FOOD_STORE");
-          const bevCats = byCategory.filter((c) => c.group === "BEVERAGE_BAR");
-          const otherCats = byCategory.filter((c) => c.group !== "FOOD_STORE" && c.group !== "BEVERAGE_BAR");
-
-          const renderPill = (c: CategoryBreakdownRow) => {
-            const active = categoryFilter === c.category;
-            return (
+        {/* Cascading Store -> Location & Categories Dropdown Panel */}
+        <section
+          style={{
+            backgroundColor: stageFilter === "ALL" ? "#F8FAFC" : "#FFFFFF",
+            border: `1px solid ${stageFilter === "ALL" ? "#E2E8F0" : oystaTheme.colors.navy[700]}40`,
+            borderLeft: `4px solid ${
+              stageFilter === "SUB_STORE_1_BULK"
+                ? oystaTheme.colors.navy[900]
+                : stageFilter === "SUB_STORE_2_PROCESSED"
+                  ? oystaTheme.colors.gold[500]
+                  : stageFilter === "SUB_STORE_3_OPERATING"
+                    ? oystaTheme.colors.orange[500]
+                    : "#94A3B8"
+            }`,
+            borderRadius: "0.7rem",
+            padding: "0.85rem 1rem",
+            display: "grid",
+            gap: "0.7rem",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+            <div style={{ fontSize: "0.86rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
+              {stageFilter === "ALL"
+                ? "Browse by Store & Category"
+                : `${stageLabel} — Select Location & Category`}
+            </div>
+            {(stageFilter !== "ALL" || stageLocationId !== "ALL" || categoryFilter !== "ALL") && (
               <button
-                key={c.category}
                 type="button"
-                onClick={() => {
-                  setCategoryFilter(active ? "ALL" : c.category);
-                  setPage(1);
-                }}
+                onClick={() => selectStage("ALL")}
                 style={{
-                  padding: "0.42rem 0.7rem",
-                  borderRadius: "0.5rem",
-                  border: `1px solid ${active ? oystaTheme.colors.orange[500] : c.itemCount > 0 ? "#94A3B8" : "#E2E8F0"}`,
-                  backgroundColor: active ? "#FFF7ED" : c.itemCount > 0 ? "#FFFFFF" : "#F8FAFC",
-                  color: active ? oystaTheme.colors.orange[600] : oystaTheme.colors.navy[900],
-                  fontSize: "0.76rem",
-                  fontWeight: 600,
+                  padding: "0.28rem 0.65rem",
+                  borderRadius: "0.4rem",
+                  border: "1px solid #CBD5E1",
+                  backgroundColor: "#FFFFFF",
+                  color: "#475569",
+                  fontSize: "0.75rem",
+                  fontWeight: 700,
                   cursor: "pointer",
-                  textAlign: "left",
                 }}
               >
-                <strong>{c.category}</strong> ({fmtInt(c.itemCount)})
-                <div style={{ fontSize: "0.68rem", color: oystaTheme.colors.status.neutral }}>
-                  S1: {fmtGhs(c.stage1ValueGhs)} · S2: {fmtGhs(c.stage2ValueGhs)} · S3: {fmtGhs(c.stage3ValueGhs)}
-                </div>
+                Reset Store Filters
               </button>
-            );
-          };
+            )}
+          </div>
 
-          return (
-            <div style={{ display: "grid", gap: "0.6rem" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
-                <div style={{ fontSize: "0.82rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
-                  Store Categories — Sub-store 1, Sub-store 2 &amp; Sub-store 3 (click to filter)
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCategoryFilter("ALL");
-                    setPage(1);
-                  }}
-                  style={{
-                    padding: "0.3rem 0.7rem",
-                    borderRadius: "0.45rem",
-                    border: `1px solid ${categoryFilter === "ALL" ? oystaTheme.colors.navy[900] : "#CBD5E1"}`,
-                    backgroundColor: categoryFilter === "ALL" ? oystaTheme.colors.navy[900] : "#FFFFFF",
-                    color: categoryFilter === "ALL" ? "#FFFFFF" : oystaTheme.colors.navy[900],
-                    fontSize: "0.76rem",
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  All Categories ({chainRows.length})
-                </button>
-              </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.7rem" }}>
+            <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.78rem", fontWeight: 600, color: "#334155" }}>
+              <span>Store Level</span>
+              <SearchableSelect
+                value={stageFilter}
+                onChange={(v) =>
+                  selectStage(
+                    v as "ALL" | "SUB_STORE_1_BULK" | "SUB_STORE_2_PROCESSED" | "SUB_STORE_3_OPERATING",
+                  )
+                }
+                options={[
+                  { value: "ALL", label: "All Sub-stores (Combined)" },
+                  { value: "SUB_STORE_1_BULK", label: "Main Store (Sub-store 1 · Bulk)" },
+                  { value: "SUB_STORE_2_PROCESSED", label: "Sub-store 2 · Processed & Portioned" },
+                  { value: "SUB_STORE_3_OPERATING", label: "Sub-store 3 · Operating Units" },
+                ]}
+              />
+            </label>
 
-              {foodCats.length > 0 && (
-                <div style={{ display: "grid", gap: "0.3rem" }}>
-                  <div style={{ fontSize: "0.72rem", fontWeight: 700, color: oystaTheme.colors.status.neutral, textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                    Food &amp; Store ({foodCats.length})
-                  </div>
-                  <div className="oysta-pill-strip">
-                    {foodCats.map(renderPill)}
-                  </div>
-                </div>
-              )}
+            {stageFilter !== "ALL" && (
+              <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.78rem", fontWeight: 600, color: "#334155" }}>
+                <span>Location under {stageLabel}</span>
+                <SearchableSelect
+                  value={stageLocationId}
+                  onChange={selectStageLocation}
+                  placeholder={`All locations in ${stageLabel}`}
+                  options={[
+                    { value: "ALL", label: `All Locations (${stageLocations.length})` },
+                    ...stageLocations.map((l) => ({
+                      value: l.id,
+                      label: `${l.name} (${l.code})`,
+                      keywords: `${l.code} ${l.name}`,
+                    })),
+                  ]}
+                />
+              </label>
+            )}
 
-              {bevCats.length > 0 && (
-                <div style={{ display: "grid", gap: "0.3rem" }}>
-                  <div style={{ fontSize: "0.72rem", fontWeight: 700, color: oystaTheme.colors.status.neutral, textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                    Beverages &amp; Bar ({bevCats.length})
-                  </div>
-                  <div className="oysta-pill-strip">
-                    {bevCats.map(renderPill)}
-                  </div>
-                </div>
-              )}
+            <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.78rem", fontWeight: 600, color: "#334155" }}>
+              <span>Categories under {stageLabel}</span>
+              <SearchableSelect
+                value={categoryFilter}
+                onChange={(v) => {
+                  setCategoryFilter(v);
+                  setPage(1);
+                }}
+                placeholder="All Categories"
+                searchPlaceholder="Search category..."
+                options={[
+                  { value: "ALL", label: `All Categories (${stageCategoryOptions.length})` },
+                  ...stageCategoryOptions.map((c) => ({
+                    value: c.category,
+                    label: `${c.category} (${fmtInt(c.itemCount)} items · ${fmtGhs(c.value)})`,
+                    keywords: c.category,
+                  })),
+                ]}
+              />
+            </label>
+          </div>
 
-              {otherCats.length > 0 && (
-                <div style={{ display: "grid", gap: "0.3rem" }}>
-                  <div style={{ fontSize: "0.72rem", fontWeight: 700, color: oystaTheme.colors.status.neutral, textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                    Other Operating Categories ({otherCats.length})
-                  </div>
-                  <div className="oysta-pill-strip">
-                    {otherCats.map(renderPill)}
-                  </div>
-                </div>
-              )}
+          {stageFilter === "ALL" && (
+            <div style={{ fontSize: "0.74rem", color: "#64748B" }}>
+              Click <strong>Main Store</strong>, <strong>Sub-store 2</strong>, or <strong>Sub-store 3</strong> above to view that store&apos;s locations and categories dropdown.
             </div>
-          );
-        })()}
+          )}
+        </section>
 
         {/* Tabs & Filters */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.65rem" }}>
