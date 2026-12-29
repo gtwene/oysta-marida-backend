@@ -102,7 +102,7 @@ export async function listSalesCatalog(outletId: string | undefined, auth: AuthC
     },
     include: productInclude,
     orderBy: [{ category: "asc" }, { name: "asc" }],
-    take: 500,
+    take: 1000,
   });
 
   const parentProductsRaw =
@@ -115,7 +115,7 @@ export async function listSalesCatalog(outletId: string | undefined, auth: AuthC
           },
           include: productInclude,
           orderBy: [{ category: "asc" }, { name: "asc" }],
-          take: 500,
+          take: 1000,
         })
       : [];
 

@@ -14,6 +14,7 @@ interface OutletOption {
   id: string;
   code: string;
   name: string;
+  parentOutletId?: string | null;
 }
 
 interface LocationOption {
@@ -87,11 +88,14 @@ interface PunchCardItem {
   category: string;
   outletId: string;
   outletCode: string;
+  outletName: string;
   inheritedFromParent: boolean;
   netPrice: number;
   recipeLineCount: number;
   recipeIngredients: RecipeIngredientPreview[];
 }
+
+const BEVERAGE_CATEGORY_RE = /drink|cocktail|mocktail|wine|spirit|beer|soda|water|juice|beverage/i;
 
 const CATEGORY_ORDER = [
   "ALL",
@@ -125,8 +129,9 @@ export default function TabletSalesClosePage() {
   const [loading, setLoading] = useState(true);
 
   const [mode, setMode] = useState<"punch" | "pos">("punch");
-  const modeInitializedRef = useRef(false);
+  const initRef = useRef(false);
 
+  // "ALL" shows items across every outlet/department in scope
   const [outletId, setOutletId] = useState("");
   const [locationId, setLocationId] = useState("");
   const [deductStock, setDeductStock] = useState(true);
@@ -168,34 +173,55 @@ export default function TabletSalesClosePage() {
         fetch(`${getApiUrl()}/api/v1/sales/catalog`, { headers }),
         fetch(`${getApiUrl()}/api/v1/sales/reports`, { headers }),
       ]);
+
+      let fetchedOutlets: OutletOption[] = [];
+      let fetchedLocations: LocationOption[] = [];
+
       if (outRes.ok) {
         const d = (await outRes.json()) as { outlets?: OutletOption[] };
-        const list = d.outlets ?? [];
-        setOutlets(list);
-        if (list.length > 0 && !outletId) {
-          const hooch = list.find((o) => o.code === "HOOCH");
-          const chosen = hooch ?? list[0]!;
-          setOutletId(chosen.id);
-          if (!modeInitializedRef.current) {
-            modeInitializedRef.current = true;
-            const currentUser = getStoredUser();
-            if (currentUser?.roles.includes("BAR_ATTENDANT") || chosen.code === "HOOCH") {
-              setMode("punch");
-            }
-          }
-        }
+        fetchedOutlets = d.outlets ?? [];
+        setOutlets(fetchedOutlets);
       }
       if (locRes.ok) {
         const d = (await locRes.json()) as { locations?: LocationOption[] };
-        const list = d.locations ?? [];
-        setLocations(list);
-        if (!locationId) {
-          const hoochBar = list.find((l) => l.code === "HOOCH-BAR");
-          const sub3 = list.find((l) => l.stockStage === "SUB_STORE_3_OPERATING");
-          const chosen = hoochBar ?? sub3 ?? list[0];
-          if (chosen) setLocationId(chosen.id);
+        fetchedLocations = d.locations ?? [];
+        setLocations(fetchedLocations);
+      }
+      if (!initRef.current && fetchedOutlets.length > 0) {
+        initRef.current = true;
+        const currentUser = getStoredUser();
+        const isBar = Boolean(currentUser?.roles.includes("BAR_ATTENDANT"));
+        setMode("punch");
+
+        if (isBar) {
+          const hooch = fetchedOutlets.find((o) => o.code === "HOOCH") ?? fetchedOutlets[0]!;
+          setOutletId(hooch.id);
+          setChannel("BAR");
+          const hoochBarLoc =
+            fetchedLocations.find((l) => l.code === "HOOCH-BAR") ??
+            fetchedLocations.find((l) => l.outletId === hooch.id) ??
+            fetchedLocations.find((l) => l.stockStage === "SUB_STORE_3_OPERATING") ??
+            fetchedLocations[0];
+          if (hoochBarLoc) setLocationId(hoochBarLoc.id);
+        } else if (fetchedOutlets.length > 1) {
+          // Admins & multi-outlet managers see all departments by default
+          setOutletId("ALL");
+          const firstSub3 =
+            fetchedLocations.find((l) => l.stockStage === "SUB_STORE_3_OPERATING") ??
+            fetchedLocations[0];
+          if (firstSub3) setLocationId(firstSub3.id);
+        } else {
+          const single = fetchedOutlets[0]!;
+          setOutletId(single.id);
+          const matchingLoc =
+            fetchedLocations.find((l) => l.outletId === single.id && l.stockStage === "SUB_STORE_3_OPERATING") ??
+            fetchedLocations.find((l) => l.outletId === single.id) ??
+            fetchedLocations.find((l) => l.stockStage === "SUB_STORE_3_OPERATING") ??
+            fetchedLocations[0];
+          if (matchingLoc) setLocationId(matchingLoc.id);
         }
       }
+
       if (catRes.ok) {
         const d = (await catRes.json()) as { products?: CatalogProduct[] };
         setCatalog(d.products ?? []);
@@ -207,7 +233,7 @@ export default function TabletSalesClosePage() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [outletId, locationId]);
+  }, []);
 
   useEffect(() => {
     const u = getStoredUser();
@@ -215,7 +241,6 @@ export default function TabletSalesClosePage() {
     if (u?.roles.includes("BAR_ATTENDANT")) {
       setMode("punch");
       setChannel("BAR");
-      modeInitializedRef.current = true;
     }
     void loadAll();
   }, [loadAll]);
@@ -223,18 +248,87 @@ export default function TabletSalesClosePage() {
   useRealtimeRefresh(["sales", "recipes", "inventory", "margins"], () => loadAll(true));
 
   const selectedOutlet = useMemo(
-    () => outlets.find((o) => o.id === outletId) ?? null,
+    () => (outletId && outletId !== "ALL" ? outlets.find((o) => o.id === outletId) ?? null : null),
     [outlets, outletId],
   );
 
-  // Build unified card items for selected outlet (include parent-inherited drinks when viewing a child outlet like HOOCH)
-  const punchItems = useMemo<PunchCardItem[]>(() => {
+  const outletMap = useMemo(() => new Map(outlets.map((o) => [o.id, o])), [outlets]);
+
+  const isAllDepartments = outletId === "ALL";
+  const isBarMode = isBarAttendant || selectedOutlet?.code === "HOOCH";
+
+  const findLocationForOutlet = useCallback(
+    (targetOutletId: string): LocationOption | undefined => {
+      return (
+        locations.find((l) => l.outletId === targetOutletId && l.stockStage === "SUB_STORE_3_OPERATING") ??
+        locations.find((l) => l.outletId === targetOutletId)
+      );
+    },
+    [locations],
+  );
+
+  function selectOutlet(nextOutletId: string) {
+    setOutletId(nextOutletId);
+    setActiveCategory("ALL");
+    setInsufficientStockError(null);
+    if (nextOutletId !== "ALL") {
+      const matchingLoc = findLocationForOutlet(nextOutletId);
+      if (matchingLoc) setLocationId(matchingLoc.id);
+      const o = outletMap.get(nextOutletId);
+      if (o?.code === "HOOCH") setChannel("BAR");
+    }
+  }
+
+  function switchMode(nextMode: "punch" | "pos") {
+    setMode(nextMode);
+    setErr(null);
+    setMsg(null);
+    setInsufficientStockError(null);
+    if (nextMode === "pos" && outletId === "ALL" && outlets.length > 0) {
+      const first = outlets[0]!;
+      selectOutlet(first.id);
+    }
+  }
+
+  // Variant counts per outlet (for the Department filter pills)
+  const outletCounts = useMemo(() => {
+    let totalAll = 0;
+    const byOutlet = new Map<string, number>();
+    const namesByOutlet = new Map<string, Set<string>>();
+
+    for (const p of catalog) {
+      const count = p.variants.length;
+      totalAll += count;
+      byOutlet.set(p.outletId, (byOutlet.get(p.outletId) ?? 0) + count);
+      if (!namesByOutlet.has(p.outletId)) namesByOutlet.set(p.outletId, new Set());
+      namesByOutlet.get(p.outletId)!.add(p.name.trim().toLowerCase());
+    }
+
+    // For child outlets (e.g. HOOCH -> TAY), include non-duplicate parent beverage items in count
+    for (const o of outlets) {
+      if (!o.parentOutletId) continue;
+      const existingNames = namesByOutlet.get(o.id) ?? new Set<string>();
+      let inheritedCount = 0;
+      for (const p of catalog) {
+        if (p.outletId === o.parentOutletId && BEVERAGE_CATEGORY_RE.test(p.category)) {
+          if (!existingNames.has(p.name.trim().toLowerCase())) {
+            inheritedCount += p.variants.length;
+          }
+        }
+      }
+      if (inheritedCount > 0) {
+        byOutlet.set(o.id, (byOutlet.get(o.id) ?? 0) + inheritedCount);
+      }
+    }
+
+    return { totalAll, byOutlet };
+  }, [catalog, outlets]);
+
+  // All sellable items across all departments (used by cart/ticket lookup so switching tabs keeps selected items!)
+  const allPunchItems = useMemo<PunchCardItem[]>(() => {
     const list: PunchCardItem[] = [];
     for (const p of catalog) {
-      const includeProduct =
-        !outletId || p.outletId === outletId || Boolean(p.inheritedFromParent);
-      if (!includeProduct) continue;
-
+      const o = outletMap.get(p.outletId);
       for (const v of p.variants) {
         list.push({
           variantId: v.id,
@@ -244,7 +338,8 @@ export default function TabletSalesClosePage() {
           productName: p.name,
           category: p.category,
           outletId: p.outletId,
-          outletCode: p.outletCode ?? "",
+          outletCode: p.outletCode || o?.code || "",
+          outletName: p.outletName || o?.name || "",
           inheritedFromParent: Boolean(p.inheritedFromParent),
           netPrice: Number(v.netPrice) || 0,
           recipeLineCount: p.recipeLineCount,
@@ -253,7 +348,32 @@ export default function TabletSalesClosePage() {
       }
     }
     return list;
-  }, [catalog, outletId]);
+  }, [catalog, outletMap]);
+
+  // Items visible for the active department filter
+  const punchItems = useMemo<PunchCardItem[]>(() => {
+    if (!outletId || outletId === "ALL") {
+      return allPunchItems;
+    }
+
+    const activeOutlet = outletMap.get(outletId);
+    const parentId = activeOutlet?.parentOutletId ?? null;
+    const directItems = allPunchItems.filter((item) => item.outletId === outletId);
+    const directNormNames = new Set(directItems.map((i) => i.productName.trim().toLowerCase()));
+
+    const inheritedItems = parentId
+      ? allPunchItems
+          .filter(
+            (item) =>
+              item.outletId === parentId &&
+              BEVERAGE_CATEGORY_RE.test(item.category) &&
+              !directNormNames.has(item.productName.trim().toLowerCase()),
+          )
+          .map((item) => ({ ...item, inheritedFromParent: true }))
+      : [];
+
+    return [...directItems, ...inheritedItems];
+  }, [allPunchItems, outletId, outletMap]);
 
   const categoryCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -281,14 +401,16 @@ export default function TabletSalesClosePage() {
         item.productName.toLowerCase().includes(q) ||
         item.variantName.toLowerCase().includes(q) ||
         item.category.toLowerCase().includes(q) ||
-        item.variantCode.toLowerCase().includes(q)
+        item.variantCode.toLowerCase().includes(q) ||
+        item.outletCode.toLowerCase().includes(q) ||
+        item.outletName.toLowerCase().includes(q)
       );
     });
   }, [punchItems, activeCategory, searchQuery]);
 
   const punchItemByVariantId = useMemo(
-    () => new Map(punchItems.map((i) => [i.variantId, i])),
-    [punchItems],
+    () => new Map(allPunchItems.map((i) => [i.variantId, i])),
+    [allPunchItems],
   );
 
   const ticketLines = useMemo(() => {
@@ -316,7 +438,7 @@ export default function TabletSalesClosePage() {
     return punchItems.map((item) => ({
       value: item.variantId,
       label: `${item.productName} — ${item.variantName} (${fmtGhs(item.netPrice)})${item.recipeLineCount > 0 ? " · Recipe" : ""}`,
-      keywords: `${item.variantCode} ${item.productName} ${item.variantName} ${item.category}`,
+      keywords: `${item.variantCode} ${item.productName} ${item.variantName} ${item.category} ${item.outletCode}`,
       netPrice: item.netPrice.toFixed(2),
     }));
   }, [punchItems]);
@@ -329,21 +451,21 @@ export default function TabletSalesClosePage() {
   const todayReports = useMemo(() => {
     return reports.filter((r) => {
       if (r.businessDate !== businessDate) return false;
-      if (outletId && r.outletId && r.outletId !== outletId) return false;
+      if (outletId && outletId !== "ALL" && r.outletId && r.outletId !== outletId) return false;
       return true;
     });
   }, [reports, businessDate, outletId]);
 
   const todayTotals = useMemo(() => {
     let totalGhs = 0;
-    let totalDrinks = 0;
+    let totalUnits = 0;
     for (const r of todayReports) {
       totalGhs += Number(r.reportedTotal) || 0;
       for (const s of r.itemsSummary ?? []) {
-        totalDrinks += Number(s.quantitySold) || 0;
+        totalUnits += Number(s.quantitySold) || 0;
       }
     }
-    return { totalGhs, totalDrinks };
+    return { totalGhs, totalUnits };
   }, [todayReports]);
 
   function setItemQty(variantId: string, nextQty: number) {
@@ -383,70 +505,168 @@ export default function TabletSalesClosePage() {
     const token = getStoredToken();
     if (!token) return;
     if (!outletId) {
-      setErr("No bar or outlet is assigned to your account yet.");
+      setErr("No department or outlet is assigned to your account yet.");
       return;
     }
     if (ticketLines.length === 0) {
-      setErr("Tap + on at least one cocktail, mocktail, or drink to punch in.");
+      setErr("Tap + on at least one item to punch in.");
       return;
     }
 
-    const effectiveRef =
-      reportRef.trim() || generateAutoReportRef(selectedOutlet?.code ?? "BAR", businessDate);
-
     setSubmitting(true);
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/sales/reports`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          requestId: crypto.randomUUID(),
-          outletId,
-          ...(deductFlag && locationId ? { locationId, deductStock: true } : { deductStock: false }),
-          businessDate,
-          shift,
-          channel: selectedOutlet?.code === "HOOCH" ? "BAR" : channel,
-          reportRef: effectiveRef,
-          reportedTotal: ticketTotalGhs.toFixed(2),
-          lines: ticketLines.map((l) => ({
-            variantId: l.item.variantId,
-            quantitySold: String(l.qty),
-            netRevenue: l.subtotal.toFixed(2),
-            unitStandardCost: null,
-          })),
-        }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        deductedItemsCount?: number;
-        unmappedProducts?: string[];
-        error?: { code?: string; message?: string };
-      };
-      if (!res.ok) {
-        const message = body.error?.message ?? "Failed to record bar sales";
-        if (deductFlag && body.error?.code === "INSUFFICIENT_STOCK") {
-          setInsufficientStockError(message);
-        } else {
-          setErr(message);
+      // Group lines by outlet when "ALL" is selected so each department gets its own SalesReport
+      const groups: Array<{
+        grpOutletId: string;
+        grpOutletCode: string;
+        grpOutletName: string;
+        grpLocationId: string | undefined;
+        grpLines: typeof ticketLines;
+      }> = [];
+
+      if (outletId === "ALL") {
+        const byOutlet = new Map<string, typeof ticketLines>();
+        for (const l of ticketLines) {
+          const existing = byOutlet.get(l.item.outletId) ?? [];
+          existing.push(l);
+          byOutlet.set(l.item.outletId, existing);
+        }
+        for (const [grpOutletId, grpLines] of byOutlet.entries()) {
+          const o = outletMap.get(grpOutletId);
+          const loc = findLocationForOutlet(grpOutletId);
+          groups.push({
+            grpOutletId,
+            grpOutletCode: o?.code || grpLines[0]?.item.outletCode || "POS",
+            grpOutletName: o?.name || grpLines[0]?.item.outletName || "Department",
+            grpLocationId: loc?.id,
+            grpLines,
+          });
+        }
+      } else {
+        groups.push({
+          grpOutletId: outletId,
+          grpOutletCode: selectedOutlet?.code ?? "BAR",
+          grpOutletName: selectedOutlet?.name ?? "Department",
+          grpLocationId: locationId || undefined,
+          grpLines: ticketLines,
+        });
+      }
+
+      const postedRefs: string[] = [];
+      const postedVariantIds = new Set<string>();
+      const unmappedAll: string[] = [];
+      let totalDeductedCount = 0;
+      let totalUnitsPosted = 0;
+      let totalGhsPosted = 0;
+      let sawInsufficientStock: string | null = null;
+      let otherError: string | null = null;
+
+      for (const grp of groups) {
+        const grpTotal = grp.grpLines.reduce((sum, l) => sum + l.subtotal, 0);
+        const grpUnits = grp.grpLines.reduce((sum, l) => sum + l.qty, 0);
+        const effectiveRef = reportRef.trim()
+          ? groups.length > 1
+            ? `${reportRef.trim()}-${grp.grpOutletCode}`
+            : reportRef.trim()
+          : generateAutoReportRef(grp.grpOutletCode, businessDate);
+        const shouldDeductGroup = deductFlag && Boolean(grp.grpLocationId);
+
+        const res = await fetch(`${getApiUrl()}/api/v1/sales/reports`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            requestId: crypto.randomUUID(),
+            outletId: grp.grpOutletId,
+            ...(shouldDeductGroup && grp.grpLocationId
+              ? { locationId: grp.grpLocationId, deductStock: true }
+              : { deductStock: false }),
+            businessDate,
+            shift,
+            channel: grp.grpOutletCode === "HOOCH" ? "BAR" : channel,
+            reportRef: effectiveRef,
+            reportedTotal: grpTotal.toFixed(2),
+            lines: grp.grpLines.map((l) => ({
+              variantId: l.item.variantId,
+              quantitySold: String(l.qty),
+              netRevenue: l.subtotal.toFixed(2),
+              unitStandardCost: null,
+            })),
+          }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          deductedItemsCount?: number;
+          unmappedProducts?: string[];
+          error?: { code?: string; message?: string };
+        };
+
+        if (!res.ok) {
+          const message = body.error?.message ?? `Failed to record sales for ${grp.grpOutletName}`;
+          if (deductFlag && body.error?.code === "INSUFFICIENT_STOCK") {
+            sawInsufficientStock = `${grp.grpOutletName}: ${message}`;
+          } else {
+            otherError = `${grp.grpOutletName}: ${message}`;
+          }
+          continue;
+        }
+
+        postedRefs.push(`${grp.grpOutletName} (${effectiveRef})`);
+        totalDeductedCount += body.deductedItemsCount ?? 0;
+        totalUnitsPosted += grpUnits;
+        totalGhsPosted += grpTotal;
+        for (const l of grp.grpLines) {
+          postedVariantIds.add(l.item.variantId);
+        }
+        if (deductFlag && body.unmappedProducts && body.unmappedProducts.length > 0) {
+          unmappedAll.push(...body.unmappedProducts);
+        }
+      }
+
+      // Remove any groups that succeeded so retrying never double-posts them
+      if (postedVariantIds.size > 0) {
+        setCartQty((prev) => {
+          const next = { ...prev };
+          for (const vid of postedVariantIds) delete next[vid];
+          return next;
+        });
+        await loadAll(true);
+      }
+
+      if (sawInsufficientStock) {
+        setInsufficientStockError(sawInsufficientStock);
+        if (postedRefs.length > 0) {
+          setMsg(
+            `Partially posted ${fmtInt(totalUnitsPosted)} item${totalUnitsPosted === 1 ? "" : "s"} (${fmtGhs(totalGhsPosted)}) for ${postedRefs.join(", ")}. Remaining item(s) stayed in your ticket.`,
+          );
+        }
+        return;
+      }
+
+      if (otherError) {
+        setErr(otherError);
+        if (postedRefs.length > 0) {
+          setMsg(
+            `Posted ${fmtInt(totalUnitsPosted)} item${totalUnitsPosted === 1 ? "" : "s"} (${fmtGhs(totalGhsPosted)}) for ${postedRefs.join(", ")}.`,
+          );
         }
         return;
       }
 
       const deductNote = deductFlag
-        ? ` Deducted ${body.deductedItemsCount ?? 0} stock item(s) from Sub-store 3.`
-        : " Recorded without stock deduction (transfer bar stock to enable auto-deduction).";
+        ? ` Deducted ${totalDeductedCount} stock item(s) from Sub-store 3.`
+        : " Recorded without stock deduction (transfer stock to enable auto-deduction).";
       const unmappedNote =
-        deductFlag && body.unmappedProducts && body.unmappedProducts.length > 0
-          ? ` Unmapped: ${body.unmappedProducts.join(", ")}.`
+        deductFlag && unmappedAll.length > 0
+          ? ` Unmapped: ${unmappedAll.join(", ")}.`
           : "";
+      const unitLabel = isBarMode ? "drink" : "item";
 
       setMsg(
-        `Recorded ${fmtInt(ticketTotalUnits)} drink${ticketTotalUnits === 1 ? "" : "s"} (${fmtGhs(ticketTotalGhs)}) under ${effectiveRef}.${deductNote}${unmappedNote}`,
+        `Recorded ${fmtInt(totalUnitsPosted)} ${unitLabel}${totalUnitsPosted === 1 ? "" : "s"} (${fmtGhs(totalGhsPosted)}) for ${postedRefs.join(", ")}.${deductNote}${unmappedNote}`,
       );
       setCartQty({});
       setReportRef("");
-      await loadAll(true);
     } catch {
-      setErr("Network error while saving bar sales.");
+      setErr("Network error while saving sales.");
     } finally {
       setSubmitting(false);
     }
@@ -459,7 +679,7 @@ export default function TabletSalesClosePage() {
     setInsufficientStockError(null);
     const token = getStoredToken();
     if (!token) return;
-    if (!outletId || !reportRef.trim()) {
+    if (!outletId || outletId === "ALL" || !reportRef.trim()) {
       setErr("Outlet and POS Report Reference are required.");
       return;
     }
@@ -531,14 +751,16 @@ export default function TabletSalesClosePage() {
           <div>
             <h1 style={{ margin: 0, color: oystaTheme.colors.navy[900], fontSize: "1.45rem", fontWeight: 800 }}>
               {mode === "punch"
-                ? selectedOutlet?.code === "HOOCH" || isBarAttendant
+                ? isBarMode
                   ? "Bar Sales Punch-In"
                   : "Quick Sales Punch-In"
                 : "Daily Sales Close & Stock Deduction"}
             </h1>
             <p style={{ margin: "0.2rem 0 0", color: oystaTheme.colors.status.neutral, fontSize: "0.86rem" }}>
               {mode === "punch"
-                ? "Tap cocktails, mocktails, and drinks sold during your shift. Prices come automatically from approved menu pricing."
+                ? isBarMode
+                  ? "Tap cocktails, mocktails, and drinks sold during your shift. Prices come automatically from approved menu pricing."
+                  : "Tap dishes, cocktails, mocktails, packs, or drinks sold across any department. Prices come automatically from approved menu pricing."
                 : "Enter sold items from the POS report. Posting automatically deducts bottles or recipe ingredients from Sub-store 3."}
             </p>
           </div>
@@ -558,7 +780,7 @@ export default function TabletSalesClosePage() {
               type="button"
               role="tab"
               aria-selected={mode === "punch"}
-              onClick={() => setMode("punch")}
+              onClick={() => switchMode("punch")}
               style={{
                 padding: "0.45rem 0.9rem",
                 borderRadius: "0.42rem",
@@ -576,7 +798,7 @@ export default function TabletSalesClosePage() {
               type="button"
               role="tab"
               aria-selected={mode === "pos"}
-              onClick={() => setMode("pos")}
+              onClick={() => switchMode("pos")}
               style={{
                 padding: "0.45rem 0.9rem",
                 borderRadius: "0.42rem",
@@ -628,7 +850,7 @@ export default function TabletSalesClosePage() {
         )}
 
         {loading ? (
-          <PageLoader label="Loading cocktails, drinks & sales history..." />
+          <PageLoader label="Loading departments, dishes, drinks & sales history..." />
         ) : mode === "punch" ? (
           <>
             {/* Compact Shift Controls */}
@@ -652,7 +874,7 @@ export default function TabletSalesClosePage() {
               >
                 {outlets.length <= 1 && selectedOutlet ? (
                   <div style={{ display: "grid", gap: "0.25rem", fontSize: "0.8rem", fontWeight: 600 }}>
-                    <span style={{ color: "#475569" }}>Outlet</span>
+                    <span style={{ color: "#475569" }}>Department / Outlet</span>
                     <div
                       style={{
                         padding: "0.55rem 0.7rem",
@@ -668,39 +890,58 @@ export default function TabletSalesClosePage() {
                   </div>
                 ) : (
                   <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.8rem", fontWeight: 600 }}>
-                    <span>Outlet</span>
+                    <span>Department / Outlet</span>
                     <SearchableSelect
                       value={outletId}
-                      onChange={(v) => {
-                        setOutletId(v);
-                        const matchingLoc = locations.find((l) => l.outletId === v);
-                        if (matchingLoc) setLocationId(matchingLoc.id);
-                        setCartQty({});
-                        setActiveCategory("ALL");
-                        setInsufficientStockError(null);
-                      }}
-                      options={outlets.map((o) => ({
-                        value: o.id,
-                        label: `${o.name} (${o.code})`,
-                        keywords: `${o.code} ${o.name}`,
-                      }))}
+                      onChange={selectOutlet}
+                      options={[
+                        {
+                          value: "ALL",
+                          label: "All Departments (Auto-route by item)",
+                          keywords: "all departments outlets everything",
+                        },
+                        ...outlets.map((o) => ({
+                          value: o.id,
+                          label: `${o.name} (${o.code})`,
+                          keywords: `${o.code} ${o.name}`,
+                        })),
+                      ]}
                     />
                   </label>
                 )}
 
-                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.8rem", fontWeight: 600 }}>
-                  <span>Deduct From (Sub-store 3)</span>
-                  <SearchableSelect
-                    value={locationId}
-                    onChange={setLocationId}
-                    disabled={!deductStock}
-                    options={locations.map((l) => ({
-                      value: l.id,
-                      label: `${l.name} (${l.code})`,
-                      keywords: `${l.code} ${l.name}`,
-                    }))}
-                  />
-                </label>
+                {isAllDepartments ? (
+                  <div style={{ display: "grid", gap: "0.25rem", fontSize: "0.8rem", fontWeight: 600 }}>
+                    <span style={{ color: "#475569" }}>Deduct From (Sub-store 3)</span>
+                    <div
+                      style={{
+                        padding: "0.55rem 0.7rem",
+                        borderRadius: "0.48rem",
+                        backgroundColor: "#F8FAFC",
+                        color: "#334155",
+                        fontWeight: 600,
+                        fontSize: "0.82rem",
+                        border: "1px solid #E2E8F0",
+                      }}
+                    >
+                      Auto-matched per department
+                    </div>
+                  </div>
+                ) : (
+                  <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.8rem", fontWeight: 600 }}>
+                    <span>Deduct From (Sub-store 3)</span>
+                    <SearchableSelect
+                      value={locationId}
+                      onChange={setLocationId}
+                      disabled={!deductStock}
+                      options={locations.map((l) => ({
+                        value: l.id,
+                        label: `${l.name} (${l.code})`,
+                        keywords: `${l.code} ${l.name}`,
+                      }))}
+                    />
+                  </label>
+                )}
 
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.8rem", fontWeight: 600 }}>
                   <span>Business Date</span>
@@ -778,9 +1019,61 @@ export default function TabletSalesClosePage() {
                     setInsufficientStockError(null);
                   }}
                 />
-                Auto-deduct bottles &amp; cocktail ingredients from Sub-store 3
+                Auto-deduct sold items / recipe ingredients from Sub-store 3
               </label>
             </section>
+
+            {/* Department / Outlet Pills (Admins & Multi-Outlet Managers) */}
+            {outlets.length > 1 && (
+              <section style={{ display: "grid", gap: "0.4rem" }}>
+                <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                  Departments &amp; Outlets
+                </div>
+                <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
+                  <button
+                    type="button"
+                    onClick={() => selectOutlet("ALL")}
+                    style={{
+                      padding: "0.46rem 0.9rem",
+                      borderRadius: "999px",
+                      border: isAllDepartments ? "none" : "1px solid #CBD5E1",
+                      backgroundColor: isAllDepartments ? oystaTheme.colors.orange[500] : "#FFFFFF",
+                      color: isAllDepartments ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                      fontSize: "0.8rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    All Departments ({fmtInt(outletCounts.totalAll)})
+                  </button>
+                  {outlets.map((o) => {
+                    const active = outletId === o.id;
+                    const count = outletCounts.byOutlet.get(o.id) ?? 0;
+                    return (
+                      <button
+                        key={o.id}
+                        type="button"
+                        onClick={() => selectOutlet(o.id)}
+                        style={{
+                          padding: "0.46rem 0.9rem",
+                          borderRadius: "999px",
+                          border: active ? "none" : "1px solid #CBD5E1",
+                          backgroundColor: active ? oystaTheme.colors.orange[500] : "#FFFFFF",
+                          color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                          fontSize: "0.8rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {o.name} ({fmtInt(count)})
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             {/* Category Filter Pills + Search */}
             <section style={{ display: "grid", gap: "0.65rem" }}>
@@ -793,18 +1086,18 @@ export default function TabletSalesClosePage() {
                       type="button"
                       onClick={() => setActiveCategory(key)}
                       style={{
-                        padding: "0.45rem 0.85rem",
+                        padding: "0.42rem 0.82rem",
                         borderRadius: "999px",
                         border: active ? "none" : "1px solid #CBD5E1",
                         backgroundColor: active ? oystaTheme.colors.navy[900] : "#FFFFFF",
                         color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
-                        fontSize: "0.8rem",
+                        fontSize: "0.78rem",
                         fontWeight: 700,
                         cursor: "pointer",
                         whiteSpace: "nowrap",
                       }}
                     >
-                      {key === "ALL" ? "All Drinks" : key} ({fmtInt(count)})
+                      {key === "ALL" ? (isBarMode ? "All Drinks" : "All Items") : key} ({fmtInt(count)})
                     </button>
                   );
                 })}
@@ -814,7 +1107,11 @@ export default function TabletSalesClosePage() {
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search cocktails, mocktails, beer, wine, spirits..."
+                placeholder={
+                  isBarMode
+                    ? "Search cocktails, mocktails, beer, wine, spirits..."
+                    : "Search dishes, cocktails, drinks, packs, or department..."
+                }
                 style={{
                   width: "100%",
                   maxWidth: "460px",
@@ -836,7 +1133,7 @@ export default function TabletSalesClosePage() {
                 gap: "1rem",
               }}
             >
-              {/* Left: Drink & Cocktail Grid */}
+              {/* Left: Menu & Drink Grid */}
               <div style={{ flex: "1 1 560px", minWidth: 0 }}>
                 {filteredPunchItems.length === 0 ? (
                   <div
@@ -850,7 +1147,7 @@ export default function TabletSalesClosePage() {
                       fontSize: "0.9rem",
                     }}
                   >
-                    No drinks or cocktails match this filter.
+                    No items match this department or filter.
                   </div>
                 ) : (
                   <div
@@ -896,18 +1193,19 @@ export default function TabletSalesClosePage() {
                               >
                                 {item.category}
                               </span>
-                              {item.inheritedFromParent && (
+                              {(outlets.length > 1 || item.inheritedFromParent) && item.outletCode && (
                                 <span
                                   style={{
                                     fontSize: "0.65rem",
                                     fontWeight: 700,
                                     padding: "0.12rem 0.4rem",
                                     borderRadius: "999px",
-                                    backgroundColor: "#F1F5F9",
-                                    color: "#475569",
+                                    backgroundColor: item.outletCode === "HOOCH" ? "#FEF3C7" : "#F1F5F9",
+                                    color: item.outletCode === "HOOCH" ? "#92400E" : "#475569",
+                                    whiteSpace: "nowrap",
                                   }}
                                 >
-                                  {item.outletCode || "BAR"}
+                                  {item.outletCode}
                                 </span>
                               )}
                             </div>
@@ -1141,7 +1439,8 @@ export default function TabletSalesClosePage() {
 
                 {ticketLines.length === 0 ? (
                   <p style={{ margin: 0, fontSize: "0.84rem", color: oystaTheme.colors.status.neutral, lineHeight: 1.45 }}>
-                    No drinks selected yet. Tap <strong>+</strong> on any cocktail, mocktail, or bottled drink to build your shift sales punch-in.
+                    No {isBarMode ? "drinks" : "items"} selected yet. Tap <strong>+</strong> on any{" "}
+                    {isBarMode ? "cocktail, mocktail, or bottled drink" : "dish, pack, cocktail, or drink"} to build your shift sales punch-in.
                   </p>
                 ) : (
                   <div style={{ display: "grid", gap: "0.55rem", maxHeight: "340px", overflowY: "auto", paddingRight: "0.15rem" }}>
@@ -1159,8 +1458,22 @@ export default function TabletSalesClosePage() {
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.4rem" }}>
                           <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "0.84rem" }}>
-                              {item.productName}
+                            <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "0.84rem", display: "flex", alignItems: "center", gap: "0.35rem", flexWrap: "wrap" }}>
+                              <span>{item.productName}</span>
+                              {outlets.length > 1 && item.outletCode && (
+                                <span
+                                  style={{
+                                    fontSize: "0.62rem",
+                                    fontWeight: 700,
+                                    padding: "0.08rem 0.35rem",
+                                    borderRadius: "999px",
+                                    backgroundColor: "#E2E8F0",
+                                    color: "#334155",
+                                  }}
+                                >
+                                  {item.outletCode}
+                                </span>
+                              )}
                             </div>
                             {item.variantName !== "Standard" && (
                               <div style={{ fontSize: "0.72rem", color: "#64748B" }}>{item.variantName}</div>
@@ -1242,7 +1555,7 @@ export default function TabletSalesClosePage() {
                   }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.84rem", color: "#475569", fontWeight: 600 }}>
-                    <span>Total Drinks / Units</span>
+                    <span>{isBarMode ? "Total Drinks / Units" : "Total Items / Units"}</span>
                     <span>{fmtInt(ticketTotalUnits)}</span>
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: "1.08rem", color: oystaTheme.colors.navy[900], fontWeight: 800 }}>
@@ -1264,7 +1577,7 @@ export default function TabletSalesClosePage() {
                     }}
                   >
                     <div style={{ fontSize: "0.78rem", color: "#92400E", fontWeight: 700, lineHeight: 1.4 }}>
-                      Not enough bar stock in Sub-store 3 to auto-deduct: {insufficientStockError}
+                      Not enough stock in Sub-store 3 to auto-deduct: {insufficientStockError}
                     </div>
                     <button
                       type="button"
@@ -1303,8 +1616,8 @@ export default function TabletSalesClosePage() {
                   }}
                 >
                   {submitting
-                    ? "Recording Bar Sales..."
-                    : `Post Bar Sales (${fmtGhs(ticketTotalGhs)})`}
+                    ? "Recording Sales..."
+                    : `${isBarMode ? "Post Bar Sales" : "Post Sales"} (${fmtGhs(ticketTotalGhs)})`}
                 </button>
               </aside>
             </section>
@@ -1319,11 +1632,9 @@ export default function TabletSalesClosePage() {
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                 <span>Outlet</span>
                 <SearchableSelect
-                  value={outletId}
+                  value={outletId === "ALL" ? outlets[0]?.id ?? "" : outletId}
                   onChange={(v) => {
-                    setOutletId(v);
-                    const matchingLoc = locations.find((l) => l.outletId === v);
-                    if (matchingLoc) setLocationId(matchingLoc.id);
+                    selectOutlet(v);
                     setLines([{ variantId: "", quantitySold: "1", netRevenue: "0.00" }]);
                   }}
                   options={outlets.map((o) => ({ value: o.id, label: `${o.name} (${o.code})`, keywords: `${o.code} ${o.name}` }))}
@@ -1486,7 +1797,7 @@ export default function TabletSalesClosePage() {
                   fontWeight: 800,
                 }}
               >
-                {fmtInt(todayTotals.totalDrinks)} drink(s) sold
+                {fmtInt(todayTotals.totalUnits)} {isBarMode ? "drink" : "item"}(s) sold
               </span>
               <span
                 style={{
@@ -1526,6 +1837,20 @@ export default function TabletSalesClosePage() {
                       <span style={{ fontFamily: "monospace", fontWeight: 700, fontSize: "0.82rem", color: oystaTheme.colors.navy[900] }}>
                         {r.reportRef}
                       </span>
+                      {r.outletCode && (
+                        <span
+                          style={{
+                            fontSize: "0.7rem",
+                            fontWeight: 700,
+                            padding: "0.1rem 0.45rem",
+                            borderRadius: "999px",
+                            backgroundColor: r.outletCode === "HOOCH" ? "#FEF3C7" : "#EEF2FF",
+                            color: r.outletCode === "HOOCH" ? "#92400E" : oystaTheme.colors.navy[800],
+                          }}
+                        >
+                          {r.outletCode}
+                        </span>
+                      )}
                       <span style={{ fontSize: "0.74rem", fontWeight: 700, padding: "0.1rem 0.45rem", borderRadius: "999px", backgroundColor: "#E2E8F0", color: "#334155" }}>
                         {r.shift}
                       </span>
