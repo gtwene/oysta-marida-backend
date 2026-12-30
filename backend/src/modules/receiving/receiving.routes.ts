@@ -2,9 +2,17 @@ import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import { authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
 import { lookupRequestStatus } from "../ledger/idempotency.service.js";
-import { postGoodsReceipt } from "./receiving.service.js";
+import { listGoodsReceipts, postGoodsReceipt } from "./receiving.service.js";
 
 export const receivingRouter: Router = Router();
+
+const listReceiptsQuerySchema = z.object({
+  locationId: z.string().uuid().optional(),
+  search: z.string().optional(),
+  fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+});
 
 const postReceiptSchema = z.object({
   requestId: z.string().min(8),
@@ -29,6 +37,21 @@ const postReceiptSchema = z.object({
     }),
   ),
 });
+
+receivingRouter.get(
+  "/",
+  authenticate,
+  requirePermission("receipts:create"),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const query = listReceiptsQuerySchema.parse(req.query);
+      const result = await listGoodsReceipts(query, req.auth!);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 receivingRouter.post(
   "/",

@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { convertPackToBase, Decimal, ErrorCode } from "@oysta/shared";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
@@ -31,6 +31,183 @@ export interface PostReceiptInput {
   isEmergency?: boolean;
   photoUrls?: string[];
   lines: ReceiptLineInput[];
+}
+
+export interface ListGoodsReceiptsInput {
+  locationId?: string;
+  search?: string;
+  fromDate?: string;
+  toDate?: string;
+  limit?: number;
+}
+
+export interface GoodsReceiptRow {
+  id: string;
+  receiptId: string;
+  receiptNumber: string;
+  requestId: string;
+  businessDate: string;
+  postedAt: string;
+  status: string;
+  locationId: string;
+  locationCode: string;
+  locationName: string;
+  supplierName: string | null;
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  baseUnit: string;
+  packName: string | null;
+  acceptedQty: string;
+  baseQty: string;
+  unitCostPerBase: string;
+  unitCostPerDisplayUnit: string;
+  lineTotalGhs: string;
+  receivedByName: string;
+  isSample: boolean;
+}
+
+export interface ListGoodsReceiptsResult {
+  rows: GoodsReceiptRow[];
+  summary: {
+    receiptCount: number;
+    lineCount: number;
+    totalValueGhs: string;
+  };
+}
+
+export async function listGoodsReceipts(
+  query: ListGoodsReceiptsInput,
+  auth: AuthContext,
+  db: PrismaClient = prisma,
+): Promise<ListGoodsReceiptsResult> {
+  if (query.locationId) {
+    assertLocationScope(auth, query.locationId);
+  }
+
+  if (!query.locationId && !auth.hasGlobalScope && auth.locationIds.length === 0) {
+    return {
+      rows: [],
+      summary: {
+        receiptCount: 0,
+        lineCount: 0,
+        totalValueGhs: "0.00",
+      },
+    };
+  }
+
+  const limit = Math.min(Math.max(1, query.limit ?? 100), 500);
+  const where: Prisma.GoodsReceiptWhereInput = {};
+
+  if (query.locationId) {
+    where.locationId = query.locationId;
+  } else if (!auth.hasGlobalScope) {
+    where.locationId = { in: auth.locationIds };
+  }
+
+  if (query.fromDate || query.toDate) {
+    where.businessDate = {
+      ...(query.fromDate ? { gte: new Date(query.fromDate) } : {}),
+      ...(query.toDate ? { lte: new Date(query.toDate) } : {}),
+    };
+  }
+
+  const trimmedSearch = query.search?.trim();
+  if (trimmedSearch) {
+    where.OR = [
+      { receiptNumber: { contains: trimmedSearch, mode: "insensitive" } },
+      { deliveryNoteRef: { contains: trimmedSearch, mode: "insensitive" } },
+      { location: { name: { contains: trimmedSearch, mode: "insensitive" } } },
+      { location: { code: { contains: trimmedSearch, mode: "insensitive" } } },
+      { lines: { some: { item: { name: { contains: trimmedSearch, mode: "insensitive" } } } } },
+      { lines: { some: { item: { code: { contains: trimmedSearch, mode: "insensitive" } } } } },
+    ];
+  }
+
+  const receipts = await db.goodsReceipt.findMany({
+    where,
+    orderBy: [{ postedAt: "desc" }, { createdAt: "desc" }],
+    take: limit,
+    include: {
+      location: { select: { id: true, code: true, name: true, stockStage: true } },
+      supplier: { select: { id: true, name: true } },
+      lines: {
+        orderBy: { createdAt: "asc" },
+        include: {
+          item: { select: { id: true, code: true, name: true, baseUnit: true } },
+          packConversion: { select: { id: true, packName: true, baseUnitsPerPack: true } },
+        },
+      },
+    },
+  });
+
+  const receiverIds = Array.from(new Set(receipts.map((r) => r.receivedById).filter(Boolean)));
+  const userMap = new Map<string, string>();
+  if (receiverIds.length > 0) {
+    const users = await db.user.findMany({
+      where: { id: { in: receiverIds } },
+      select: { id: true, fullName: true, username: true },
+    });
+    for (const u of users) {
+      userMap.set(u.id, u.fullName || u.username);
+    }
+  }
+
+  const rows: GoodsReceiptRow[] = [];
+  let grandTotal = new Decimal(0);
+
+  for (const receipt of receipts) {
+    const businessDate = receipt.businessDate.toISOString().slice(0, 10);
+    const postedAt = (receipt.postedAt ?? receipt.createdAt).toISOString();
+    const receivedByName = userMap.get(receipt.receivedById) ?? "Unknown";
+
+    for (const line of receipt.lines) {
+      const acceptedQty = new Decimal(line.acceptedQty.toString());
+      const packFactor = line.packConversion
+        ? new Decimal(line.packConversion.baseUnitsPerPack.toString())
+        : new Decimal(1);
+      const baseQty = acceptedQty.mul(packFactor);
+      const unitCostPerBase = new Decimal(line.unitCost.toString());
+      const unitCostPerDisplayUnit = unitCostPerBase.mul(packFactor);
+      const lineTotal = baseQty.mul(unitCostPerBase);
+      grandTotal = grandTotal.plus(lineTotal);
+
+      rows.push({
+        id: line.id,
+        receiptId: receipt.id,
+        receiptNumber: receipt.receiptNumber,
+        requestId: receipt.requestId,
+        businessDate,
+        postedAt,
+        status: receipt.status,
+        locationId: receipt.location.id,
+        locationCode: receipt.location.code,
+        locationName: receipt.location.name,
+        supplierName: receipt.supplier?.name ?? null,
+        itemId: line.item.id,
+        itemCode: line.item.code,
+        itemName: line.item.name,
+        baseUnit: line.item.baseUnit,
+        packName: line.packConversion?.packName ?? null,
+        acceptedQty: acceptedQty.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+        baseQty: baseQty.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+        unitCostPerBase: unitCostPerBase.toDecimalPlaces(8, Decimal.ROUND_HALF_UP).toString(),
+        unitCostPerDisplayUnit: unitCostPerDisplayUnit.toDecimalPlaces(8, Decimal.ROUND_HALF_UP).toString(),
+        lineTotalGhs: lineTotal.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+        receivedByName,
+        isSample: receipt.isSample,
+      });
+    }
+  }
+
+  return {
+    rows,
+    summary: {
+      receiptCount: receipts.length,
+      lineCount: rows.length,
+      totalValueGhs: grandTotal.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+    },
+  };
 }
 
 export async function postGoodsReceipt(

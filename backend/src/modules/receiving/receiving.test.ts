@@ -1,7 +1,7 @@
 import { Decimal } from "@oysta/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "../auth/auth.service.js";
-import { postGoodsReceipt } from "./receiving.service.js";
+import { listGoodsReceipts, postGoodsReceipt } from "./receiving.service.js";
 
 const storeAuth: AuthContext = {
   userId: "user-store-1",
@@ -148,6 +148,110 @@ describe("postGoodsReceipt server-side CostVersion lookup", () => {
     ).rejects.toMatchObject({
       statusCode: 400,
       message: expect.stringContaining("Akyeke (000001) has no unit cost set in Stock Items yet"),
+    });
+  });
+});
+
+describe("listGoodsReceipts", () => {
+  it("computes exact Decimal line totals, pack-scaled display unit costs, summary totals, and hydrates receiver names", async () => {
+    const findManyReceipts = vi.fn().mockResolvedValue([
+      {
+        id: "grn-1",
+        receiptNumber: "GRN-1700000001-AAA111",
+        requestId: "req-1",
+        businessDate: new Date("2027-01-08T00:00:00.000Z"),
+        postedAt: new Date("2027-01-08T09:15:00.000Z"),
+        createdAt: new Date("2027-01-08T09:15:00.000Z"),
+        status: "POSTED",
+        receivedById: "user-store-1",
+        isSample: false,
+        location: { id: "loc-central", code: "CENTRAL-STORE", name: "Central Stores", stockStage: "SUB_STORE_1_BULK" },
+        supplier: { id: "sup-1", name: "Accra Poultry" },
+        lines: [
+          {
+            id: "line-1",
+            acceptedQty: "0.500000",
+            unitCost: "12.50000000",
+            item: { id: "item-gizzard", code: "000010", name: "Gizzard (Bulk Pack)", baseUnit: "PIECE" },
+            packConversion: { id: "pack-box8", packName: "Full Box (8 packs)", baseUnitsPerPack: "8.000000" },
+          },
+          {
+            id: "line-2",
+            acceptedQty: "10.000000",
+            unitCost: "7.00000000",
+            item: { id: "item-akyeke", code: "000001", name: "Akyeke", baseUnit: "PIECE" },
+            packConversion: null,
+          },
+        ],
+      },
+    ]);
+    const findManyUsers = vi.fn().mockResolvedValue([
+      { id: "user-store-1", fullName: "Central Storekeeper", username: "storekeeper" },
+    ]);
+
+    const mockDb = {
+      goodsReceipt: { findMany: findManyReceipts },
+      user: { findMany: findManyUsers },
+    } as unknown as Parameters<typeof listGoodsReceipts>[2];
+
+    const result = await listGoodsReceipts({ limit: 50 }, storeAuth, mockDb);
+
+    expect(result.summary).toEqual({
+      receiptCount: 1,
+      lineCount: 2,
+      totalValueGhs: "120.00",
+    });
+    expect(result.rows[0]).toMatchObject({
+      id: "line-1",
+      receiptNumber: "GRN-1700000001-AAA111",
+      businessDate: "2027-01-08",
+      locationName: "Central Stores",
+      itemName: "Gizzard (Bulk Pack)",
+      packName: "Full Box (8 packs)",
+      acceptedQty: "0.5",
+      baseQty: "4",
+      unitCostPerBase: "12.5",
+      unitCostPerDisplayUnit: "100",
+      lineTotalGhs: "50.00",
+      receivedByName: "Central Storekeeper",
+      supplierName: "Accra Poultry",
+    });
+    expect(result.rows[1]).toMatchObject({
+      id: "line-2",
+      acceptedQty: "10",
+      baseQty: "10",
+      unitCostPerDisplayUnit: "7",
+      lineTotalGhs: "70.00",
+    });
+    expect(findManyUsers).toHaveBeenCalledWith({
+      where: { id: { in: ["user-store-1"] } },
+      select: { id: true, fullName: true, username: true },
+    });
+  });
+
+  it("enforces location scope when user lacks global scope", async () => {
+    const scopedAuth: AuthContext = {
+      ...storeAuth,
+      hasGlobalScope: false,
+      locationIds: ["loc-tayiba"],
+    };
+    const findManyReceipts = vi.fn().mockResolvedValue([]);
+    const mockDb = {
+      goodsReceipt: { findMany: findManyReceipts },
+      user: { findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as Parameters<typeof listGoodsReceipts>[2];
+
+    await listGoodsReceipts({}, scopedAuth, mockDb);
+    expect(findManyReceipts).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { locationId: { in: ["loc-tayiba"] } },
+      }),
+    );
+
+    await expect(
+      listGoodsReceipts({ locationId: "loc-central" }, scopedAuth, mockDb),
+    ).rejects.toMatchObject({
+      statusCode: 403,
     });
   });
 });
