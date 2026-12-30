@@ -7,7 +7,7 @@ import {
   roundCurrency,
   STANDARD_STORE_CATEGORIES,
 } from "@oysta/shared";
-import type { PrismaClient, TransferType } from "@prisma/client";
+import type { Prisma, PrismaClient, TransferType } from "@prisma/client";
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
@@ -174,6 +174,209 @@ export async function postTransfer(
       };
     },
   );
+}
+
+export interface ListTransfersInput {
+  locationId?: string;
+  search?: string;
+  fromDate?: string;
+  toDate?: string;
+  limit?: number;
+}
+
+export interface TransferHistoryRow {
+  id: string;
+  transferId: string;
+  transferNumber: string;
+  requestId: string;
+  transferType: string;
+  status: string;
+  businessDate: string;
+  postedAt: string;
+  sourceLocationId: string;
+  sourceLocationCode: string;
+  sourceLocationName: string;
+  destinationLocationId: string;
+  destinationLocationCode: string;
+  destinationLocationName: string;
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  baseUnit: string;
+  packName: string | null;
+  inputQty: string;
+  baseQty: string;
+  unitCostPerBase: string;
+  unitCostPerDisplayUnit: string;
+  lineTotalGhs: string;
+  reason: string | null;
+  postedByName: string;
+}
+
+export interface ListTransfersResult {
+  rows: TransferHistoryRow[];
+  summary: {
+    transferCount: number;
+    lineCount: number;
+    totalValueGhs: string;
+  };
+}
+
+export async function listTransfers(
+  query: ListTransfersInput,
+  auth: AuthContext,
+  db: PrismaClient = prisma,
+): Promise<ListTransfersResult> {
+  if (query.locationId) {
+    assertLocationScope(auth, query.locationId);
+  }
+
+  if (!query.locationId && !auth.hasGlobalScope && auth.locationIds.length === 0) {
+    return {
+      rows: [],
+      summary: {
+        transferCount: 0,
+        lineCount: 0,
+        totalValueGhs: "0.00",
+      },
+    };
+  }
+
+  const limit = Math.min(Math.max(1, query.limit ?? 100), 500);
+  const andConditions: Prisma.TransferWhereInput[] = [];
+
+  if (query.locationId) {
+    andConditions.push({
+      OR: [
+        { sourceLocationId: query.locationId },
+        { destinationLocationId: query.locationId },
+      ],
+    });
+  } else if (!auth.hasGlobalScope) {
+    andConditions.push({
+      OR: [
+        { sourceLocationId: { in: auth.locationIds } },
+        { destinationLocationId: { in: auth.locationIds } },
+      ],
+    });
+  }
+
+  if (query.fromDate || query.toDate) {
+    andConditions.push({
+      businessDate: {
+        ...(query.fromDate ? { gte: new Date(query.fromDate) } : {}),
+        ...(query.toDate ? { lte: new Date(query.toDate) } : {}),
+      },
+    });
+  }
+
+  const trimmedSearch = query.search?.trim();
+  if (trimmedSearch) {
+    andConditions.push({
+      OR: [
+        { transferNumber: { contains: trimmedSearch, mode: "insensitive" } },
+        { reason: { contains: trimmedSearch, mode: "insensitive" } },
+        { sourceLocation: { name: { contains: trimmedSearch, mode: "insensitive" } } },
+        { sourceLocation: { code: { contains: trimmedSearch, mode: "insensitive" } } },
+        { destinationLocation: { name: { contains: trimmedSearch, mode: "insensitive" } } },
+        { destinationLocation: { code: { contains: trimmedSearch, mode: "insensitive" } } },
+        { lines: { some: { item: { name: { contains: trimmedSearch, mode: "insensitive" } } } } },
+        { lines: { some: { item: { code: { contains: trimmedSearch, mode: "insensitive" } } } } },
+      ],
+    });
+  }
+
+  const where: Prisma.TransferWhereInput = andConditions.length > 0 ? { AND: andConditions } : {};
+
+  const transfers = await db.transfer.findMany({
+    where,
+    orderBy: [{ postedAt: "desc" }, { createdAt: "desc" }],
+    take: limit,
+    include: {
+      sourceLocation: { select: { id: true, code: true, name: true, stockStage: true } },
+      destinationLocation: { select: { id: true, code: true, name: true, stockStage: true } },
+      lines: {
+        orderBy: { createdAt: "asc" },
+        include: {
+          item: { select: { id: true, code: true, name: true, baseUnit: true } },
+          packConversion: { select: { id: true, packName: true, baseUnitsPerPack: true } },
+        },
+      },
+    },
+  });
+
+  const actorIds = Array.from(
+    new Set(transfers.map((t) => t.postedById ?? t.requestedById).filter(Boolean)),
+  );
+  const userMap = new Map<string, string>();
+  if (actorIds.length > 0) {
+    const users = await db.user.findMany({
+      where: { id: { in: actorIds } },
+      select: { id: true, fullName: true, username: true },
+    });
+    for (const u of users) {
+      userMap.set(u.id, u.fullName || u.username);
+    }
+  }
+
+  const rows: TransferHistoryRow[] = [];
+  let grandTotal = new Decimal(0);
+
+  for (const t of transfers) {
+    const businessDate = t.businessDate.toISOString().slice(0, 10);
+    const postedAt = (t.postedAt ?? t.createdAt).toISOString();
+    const postedByName = userMap.get(t.postedById ?? t.requestedById) ?? "Unknown";
+
+    for (const line of t.lines) {
+      const inputQty = new Decimal(line.inputQty.toString());
+      const baseQty = new Decimal(line.baseQty.toString());
+      const unitCostPerBase = new Decimal(line.unitCost.toString());
+      const packFactor = line.packConversion
+        ? new Decimal(line.packConversion.baseUnitsPerPack.toString())
+        : new Decimal(1);
+      const unitCostPerDisplayUnit = unitCostPerBase.mul(packFactor);
+      const lineTotal = baseQty.mul(unitCostPerBase);
+      grandTotal = grandTotal.plus(lineTotal);
+
+      rows.push({
+        id: line.id,
+        transferId: t.id,
+        transferNumber: t.transferNumber,
+        requestId: t.requestId,
+        transferType: t.transferType,
+        status: t.status,
+        businessDate,
+        postedAt,
+        sourceLocationId: t.sourceLocation.id,
+        sourceLocationCode: t.sourceLocation.code,
+        sourceLocationName: t.sourceLocation.name,
+        destinationLocationId: t.destinationLocation.id,
+        destinationLocationCode: t.destinationLocation.code,
+        destinationLocationName: t.destinationLocation.name,
+        itemId: line.item.id,
+        itemCode: line.item.code,
+        itemName: line.item.name,
+        baseUnit: line.item.baseUnit,
+        packName: line.packConversion?.packName ?? null,
+        inputQty: inputQty.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+        baseQty: baseQty.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+        unitCostPerBase: unitCostPerBase.toDecimalPlaces(8, Decimal.ROUND_HALF_UP).toString(),
+        unitCostPerDisplayUnit: unitCostPerDisplayUnit.toDecimalPlaces(8, Decimal.ROUND_HALF_UP).toString(),
+        lineTotalGhs: lineTotal.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+        reason: t.reason ?? null,
+        postedByName,
+      });
+    }
+  }
+
+  return {
+    rows,
+    summary: {
+      transferCount: transfers.length,
+      lineCount: rows.length,
+      totalValueGhs: grandTotal.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+    },
+  };
 }
 
 export async function getBalances(

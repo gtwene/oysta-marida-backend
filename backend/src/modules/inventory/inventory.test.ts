@@ -5,6 +5,7 @@ import {
   adjustItemBalanceAndCost,
   clearAllBookQuantities,
   listStockBreakdowns,
+  listTransfers,
   postStockBreakdown,
   postTransfer,
 } from "./inventory.service.js";
@@ -638,5 +639,122 @@ describe("Slices 4 & 5: Atomic Transfers (T03)", () => {
     expect(new Decimal(balances.get("item-gizzard:loc-sub2")!.bookQty).toNumber()).toBe(0);
     expect(new Decimal(balances.get("item-gizzard-portion:loc-sub2")!.bookQty).toNumber()).toBe(80);
     expect(new Decimal(balances.get("item-gizzard-portion:loc-sub2")!.avgUnitCost).toNumber()).toBe(0.625);
+  });
+});
+
+describe("listTransfers", () => {
+  it("computes exact Decimal unitCostPerDisplayUnit, lineTotalGhs, summary totals, and hydrates postedByName", async () => {
+    const findManyTransfers = vi.fn().mockResolvedValue([
+      {
+        id: "trf-1",
+        transferNumber: "TRF-1700000001-AAA111",
+        requestId: "req-trf-1",
+        transferType: "TRANSFER",
+        status: "POSTED",
+        businessDate: new Date("2027-01-08T00:00:00.000Z"),
+        postedAt: new Date("2027-01-08T11:20:00.000Z"),
+        createdAt: new Date("2027-01-08T11:20:00.000Z"),
+        reason: "Daily kitchen issue",
+        requestedById: "user-store-1",
+        postedById: "user-store-1",
+        sourceLocation: { id: "loc-s2", code: "CENTRAL-PROCESSED", name: "Main Store — Processed & Portioned", stockStage: "SUB_STORE_2_PROCESSED" },
+        destinationLocation: { id: "loc-tay", code: "TAY-KITCHEN", name: "Tayiba Kitchen", stockStage: "SUB_STORE_3_OPERATING" },
+        lines: [
+          {
+            id: "tline-1",
+            inputQty: "0.500000",
+            baseQty: "4.000000",
+            unitCost: "12.50000000",
+            item: { id: "item-gizzard", code: "000010", name: "Gizzard", baseUnit: "PIECE" },
+            packConversion: { id: "pk-8", packName: "Full Box (8 packs)", baseUnitsPerPack: "8.000000" },
+          },
+          {
+            id: "tline-2",
+            inputQty: "10.000000",
+            baseQty: "10.000000",
+            unitCost: "7.00000000",
+            item: { id: "item-akyeke", code: "000001", name: "Akyeke", baseUnit: "PIECE" },
+            packConversion: null,
+          },
+        ],
+      },
+    ]);
+    const findManyUsers = vi.fn().mockResolvedValue([
+      { id: "user-store-1", fullName: "Central Storekeeper", username: "storekeeper" },
+    ]);
+
+    const mockDb = {
+      transfer: { findMany: findManyTransfers },
+      user: { findMany: findManyUsers },
+    } as unknown as Parameters<typeof listTransfers>[2];
+
+    const result = await listTransfers({ limit: 50 }, adminAuth, mockDb);
+
+    expect(result.summary).toEqual({
+      transferCount: 1,
+      lineCount: 2,
+      totalValueGhs: "120.00",
+    });
+    expect(result.rows[0]).toMatchObject({
+      id: "tline-1",
+      transferNumber: "TRF-1700000001-AAA111",
+      businessDate: "2027-01-08",
+      sourceLocationName: "Main Store — Processed & Portioned",
+      destinationLocationName: "Tayiba Kitchen",
+      itemName: "Gizzard",
+      packName: "Full Box (8 packs)",
+      inputQty: "0.5",
+      baseQty: "4",
+      unitCostPerBase: "12.5",
+      unitCostPerDisplayUnit: "100",
+      lineTotalGhs: "50.00",
+      postedByName: "Central Storekeeper",
+    });
+    expect(result.rows[1]).toMatchObject({
+      id: "tline-2",
+      inputQty: "10",
+      baseQty: "10",
+      unitCostPerDisplayUnit: "7",
+      lineTotalGhs: "70.00",
+    });
+    expect(findManyUsers).toHaveBeenCalledWith({
+      where: { id: { in: ["user-store-1"] } },
+      select: { id: true, fullName: true, username: true },
+    });
+  });
+
+  it("enforces location scope via OR on source/destination and blocks out-of-scope locationId", async () => {
+    const scopedAuth: AuthContext = {
+      ...adminAuth,
+      hasGlobalScope: false,
+      locationIds: ["loc-tay"],
+    };
+    const findManyTransfers = vi.fn().mockResolvedValue([]);
+    const mockDb = {
+      transfer: { findMany: findManyTransfers },
+      user: { findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as Parameters<typeof listTransfers>[2];
+
+    await listTransfers({}, scopedAuth, mockDb);
+    expect(findManyTransfers).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          AND: [
+            {
+              OR: [
+                { sourceLocationId: { in: ["loc-tay"] } },
+                { destinationLocationId: { in: ["loc-tay"] } },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+
+    await expect(
+      listTransfers({ locationId: "loc-central" }, scopedAuth, mockDb),
+    ).rejects.toMatchObject({
+      statusCode: 403,
+    });
   });
 });

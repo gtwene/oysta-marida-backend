@@ -13,6 +13,7 @@ import {
   getStockChain,
   listRequisitions,
   listStockBreakdowns,
+  listTransfers,
   postStockBreakdown,
   postTransfer,
 } from "./inventory.service.js";
@@ -34,6 +35,29 @@ const postTransferSchema = z.object({
     }),
   ),
 });
+
+const listTransfersQuerySchema = z.object({
+  locationId: z.string().uuid().optional(),
+  search: z.string().optional(),
+  fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+});
+
+inventoryRouter.get(
+  "/transfers",
+  authenticate,
+  requirePermission("transfers:create"),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const query = listTransfersQuerySchema.parse(req.query);
+      const result = await listTransfers(query, req.auth!);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 inventoryRouter.post(
   "/transfers",
