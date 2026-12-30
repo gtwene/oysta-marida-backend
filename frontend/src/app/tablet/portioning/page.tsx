@@ -112,6 +112,7 @@ export default function PortioningPage() {
   const [sourceLocationId, setSourceLocationId] = useState("");
   const [destinationLocationId, setDestinationLocationId] = useState("");
   const [sourceItemId, setSourceItemId] = useState("");
+  const [processedOnly, setProcessedOnly] = useState(true);
 
   // Step 1: Move from Main Store (Sub-store 1) -> Sub-store 2
   const [movePackId, setMovePackId] = useState("");
@@ -281,8 +282,17 @@ export default function PortioningPage() {
     return map;
   }, [balances]);
 
+  const processedItemsExist = useMemo(
+    () => items.some((i) => i.handlingMode === "PROCESSED"),
+    [items],
+  );
+
   const sortedSourceItems = useMemo(() => {
-    return [...items].sort((a, b) => {
+    const base =
+      processedOnly && processedItemsExist
+        ? items.filter((i) => i.handlingMode === "PROCESSED")
+        : items;
+    return [...base].sort((a, b) => {
       const s2A = Number(balanceByItemLoc.get(`${a.id}:${destinationLocationId}`)?.usableQty ?? 0) > 0 ? 2 : 0;
       const s1A = Number(balanceByItemLoc.get(`${a.id}:${sourceLocationId}`)?.usableQty ?? 0) > 0 ? 1 : 0;
       const s2B = Number(balanceByItemLoc.get(`${b.id}:${destinationLocationId}`)?.usableQty ?? 0) > 0 ? 2 : 0;
@@ -292,9 +302,12 @@ export default function PortioningPage() {
       if (scoreA !== scoreB) return scoreB - scoreA;
       return a.name.localeCompare(b.name);
     });
-  }, [items, balanceByItemLoc, sourceLocationId, destinationLocationId]);
+  }, [items, processedOnly, processedItemsExist, balanceByItemLoc, sourceLocationId, destinationLocationId]);
 
   const selectedSourceItem = items.find((i) => i.id === sourceItemId) ?? null;
+  const isPassThroughItem = Boolean(
+    selectedSourceItem && selectedSourceItem.handlingMode === "PASS_THROUGH",
+  );
   const sourcePacks = selectedSourceItem?.packConversions ?? [];
   const compatUnits = getCompatibleInputUnits(selectedSourceItem?.baseUnit ?? "PIECE");
 
@@ -382,7 +395,9 @@ export default function PortioningPage() {
   const hasSub1Stock = Boolean(selectedSourceItem && sub1UsableDec.gt(0));
   const hasSub2Stock = Boolean(selectedSourceItem && sub2UsableDec.gt(0));
   const noSub2Stock = !hasSub2Stock;
-  const movePanelVisible = !hasSub2Stock || showMovePanel;
+  const step1Disabled = isPassThroughItem || !hasSub1Stock;
+  const step2Disabled = isPassThroughItem || noSub2Stock;
+  const movePanelVisible = (!hasSub2Stock && !isPassThroughItem) || showMovePanel;
 
   const movePreview = useMemo(() => {
     if (!selectedSourceItem || !moveQty.trim()) return null;
@@ -484,6 +499,12 @@ export default function PortioningPage() {
       setMoveErrorMsg("Please select an item to move.");
       return;
     }
+    if (isPassThroughItem) {
+      setMoveErrorMsg(
+        `${selectedSourceItem.name} is set to Pass-Through (1 → 3) and cannot enter Sub-store 2. Change its Stock Flow Path in Stock Items if it requires portioning.`,
+      );
+      return;
+    }
     if (!hasSub1Stock) {
       setMoveErrorMsg("No stock available in Main Store to move. Receive goods first.");
       return;
@@ -565,6 +586,12 @@ export default function PortioningPage() {
     }
     if (!sourceItemId) {
       setErrorMsg("Please select the item to portion.");
+      return;
+    }
+    if (isPassThroughItem) {
+      setErrorMsg(
+        `${selectedSourceItem?.name} is set to Pass-Through (1 → 3) and cannot be portioned in Sub-store 2.`,
+      );
       return;
     }
     if (noSub2Stock) {
@@ -835,6 +862,42 @@ export default function PortioningPage() {
 
           {/* Item Selector + 2-column Stock Status */}
           <div style={{ display: "grid", gap: "0.65rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem", fontWeight: 700, color: oystaTheme.colors.navy[900], cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={processedOnly}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setProcessedOnly(checked);
+                    if (checked && processedItemsExist && selectedSourceItem?.handlingMode !== "PROCESSED") {
+                      const nextProc = items.find((i) => i.handlingMode === "PROCESSED");
+                      if (nextProc) {
+                        const defaultUnit = getDefaultInputUnitValue(nextProc.baseUnit);
+                        setSourceItemId(nextProc.id);
+                        setMovePackId(defaultUnit);
+                        setSourcePackId(defaultUnit);
+                        setMoveQty("");
+                        setSourceQty("");
+                        if (!customOutputChosen) setSimpleOutputItemId(nextProc.id);
+                      }
+                    }
+                  }}
+                />
+                Processed items only (1 → 2 → 3)
+              </label>
+              <Link
+                href="/inventory/items"
+                style={{
+                  color: oystaTheme.colors.orange[600],
+                  textDecoration: "underline",
+                  fontSize: "0.78rem",
+                  fontWeight: 700,
+                }}
+              >
+                Set item to Processed in Stock Items →
+              </Link>
+            </div>
             <label style={{ display: "grid", gap: "0.25rem" }}>
               <span style={{ fontSize: "0.84rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>Item</span>
               <SearchableSelect
@@ -880,6 +943,42 @@ export default function PortioningPage() {
                 })}
               />
             </label>
+
+            {isPassThroughItem && selectedSourceItem && (
+              <div
+                style={{
+                  padding: "0.7rem 0.85rem",
+                  borderRadius: "0.55rem",
+                  backgroundColor: "#FEF2F2",
+                  border: "1px solid #FECACA",
+                  color: "#991B1B",
+                  fontSize: "0.84rem",
+                  fontWeight: 700,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "0.5rem",
+                }}
+              >
+                <span>
+                  Blocked: <strong>{selectedSourceItem.name}</strong> is set to Pass-Through (1 → 3) and cannot enter or
+                  be portioned in Sub-store 2.
+                </span>
+                <Link
+                  href="/inventory/items"
+                  style={{
+                    color: oystaTheme.colors.orange[600],
+                    textDecoration: "underline",
+                    fontWeight: 700,
+                    fontSize: "0.8rem",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  Change to Processed (1 → 2 → 3) in Stock Items →
+                </Link>
+              </div>
+            )}
 
             {selectedSourceItem && (
               <div className="oysta-grid-2">
@@ -1118,24 +1217,26 @@ export default function PortioningPage() {
 
               <button
                 type="submit"
-                disabled={moving || !hasSub1Stock || Boolean(movePreview?.exceedsStock)}
+                disabled={moving || step1Disabled || Boolean(movePreview?.exceedsStock)}
                 style={{
                   padding: "0.75rem",
                   borderRadius: "0.5rem",
-                  backgroundColor: hasSub1Stock ? oystaTheme.colors.navy[900] : "#94A3B8",
+                  backgroundColor: step1Disabled ? "#94A3B8" : oystaTheme.colors.navy[900],
                   color: "#FFFFFF",
                   fontWeight: 800,
                   fontSize: "0.9rem",
                   border: "none",
-                  cursor: moving || !hasSub1Stock || Boolean(movePreview?.exceedsStock) ? "not-allowed" : "pointer",
-                  opacity: moving || !hasSub1Stock || Boolean(movePreview?.exceedsStock) ? 0.65 : 1,
+                  cursor: moving || step1Disabled || Boolean(movePreview?.exceedsStock) ? "not-allowed" : "pointer",
+                  opacity: moving || step1Disabled || Boolean(movePreview?.exceedsStock) ? 0.65 : 1,
                 }}
               >
                 {moving
                   ? "Moving to Sub-store 2..."
-                  : hasSub1Stock
-                    ? "Move to Sub-store 2 & Save"
-                    : "No Stock in Main Store to Move"}
+                  : isPassThroughItem
+                    ? "Blocked: Pass-Through Item (1 → 3 Only)"
+                    : hasSub1Stock
+                      ? "Move to Sub-store 2 & Save"
+                      : "No Stock in Main Store to Move"}
               </button>
 
               {moveErrorMsg && <p style={{ margin: 0, color: oystaTheme.colors.status.danger, fontWeight: 600, fontSize: "0.84rem" }}>{moveErrorMsg}</p>}
@@ -1147,12 +1248,12 @@ export default function PortioningPage() {
             onSubmit={handleSubmitPortion}
             style={{
               border: "1px solid #E2E8F0",
-              borderLeft: `4px solid ${noSub2Stock ? "#CBD5E1" : oystaTheme.colors.orange[500]}`,
+              borderLeft: `4px solid ${step2Disabled ? "#CBD5E1" : oystaTheme.colors.orange[500]}`,
               borderRadius: "0.65rem",
               padding: "0.9rem",
               display: "grid",
               gap: "0.75rem",
-              opacity: noSub2Stock ? 0.55 : 1,
+              opacity: step2Disabled ? 0.55 : 1,
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
@@ -1166,22 +1267,22 @@ export default function PortioningPage() {
               </div>
               <button
                 type="button"
-                disabled={noSub2Stock}
+                disabled={step2Disabled}
                 onClick={() => setShowAddItem((v) => !v)}
                 style={{
                   background: "none",
                   border: "none",
-                  color: noSub2Stock ? "#94A3B8" : oystaTheme.colors.orange[600],
+                  color: step2Disabled ? "#94A3B8" : oystaTheme.colors.orange[600],
                   fontWeight: 700,
                   fontSize: "0.8rem",
-                  cursor: noSub2Stock ? "not-allowed" : "pointer",
+                  cursor: step2Disabled ? "not-allowed" : "pointer",
                 }}
               >
                 + New Portioned Item
               </button>
             </div>
 
-            {noSub2Stock && selectedSourceItem && (
+            {noSub2Stock && !isPassThroughItem && selectedSourceItem && (
               <div
                 style={{
                   padding: "0.55rem 0.75rem",
@@ -1197,7 +1298,7 @@ export default function PortioningPage() {
               </div>
             )}
 
-            {showAddItem && !noSub2Stock && (
+            {showAddItem && !step2Disabled && (
               <QuickAddItemForm
                 onCancel={() => setShowAddItem(false)}
                 onCreated={(created: CreatedItemOption) => {
@@ -1238,7 +1339,7 @@ export default function PortioningPage() {
                 <input
                   value={sourceQty}
                   onChange={(e) => setSourceQty(e.target.value)}
-                  disabled={noSub2Stock}
+                  disabled={step2Disabled}
                   required
                   inputMode="decimal"
                   placeholder="e.g. 1 or 4"
@@ -1246,8 +1347,8 @@ export default function PortioningPage() {
                     padding: "0.65rem",
                     border: "1px solid #CBD5E1",
                     borderRadius: "0.5rem",
-                    backgroundColor: noSub2Stock ? "#F1F5F9" : "#FFFFFF",
-                    cursor: noSub2Stock ? "not-allowed" : "text",
+                    backgroundColor: step2Disabled ? "#F1F5F9" : "#FFFFFF",
+                    cursor: step2Disabled ? "not-allowed" : "text",
                   }}
                 />
               </label>
@@ -1257,7 +1358,7 @@ export default function PortioningPage() {
                 <SearchableSelect
                   value={sourcePackId}
                   onChange={setSourcePackId}
-                  disabled={noSub2Stock}
+                  disabled={step2Disabled}
                   placeholder={`Base Unit (${selectedSourceItem?.baseUnit ?? "PIECE"})`}
                   searchPlaceholder="Search pack, kg, L..."
                   options={[
@@ -1286,15 +1387,15 @@ export default function PortioningPage() {
                     step="1"
                     value={simplePortionCount}
                     onChange={(e) => setSimplePortionCount(e.target.value)}
-                    disabled={noSub2Stock}
+                    disabled={step2Disabled}
                     required
                     placeholder="e.g. 20 or 80"
                     style={{
                       padding: "0.65rem",
                       border: "1px solid #CBD5E1",
                       borderRadius: "0.5rem",
-                      backgroundColor: noSub2Stock ? "#F1F5F9" : "#FFFFFF",
-                      cursor: noSub2Stock ? "not-allowed" : "text",
+                      backgroundColor: step2Disabled ? "#F1F5F9" : "#FFFFFF",
+                      cursor: step2Disabled ? "not-allowed" : "text",
                     }}
                   />
                 </label>
@@ -1307,7 +1408,7 @@ export default function PortioningPage() {
                       setSimpleOutputItemId(val);
                       setCustomOutputChosen(val !== sourceItemId);
                     }}
-                    disabled={noSub2Stock}
+                    disabled={step2Disabled}
                     required
                     placeholder="Same item (default)"
                     searchPlaceholder="Search item..."
@@ -1336,7 +1437,7 @@ export default function PortioningPage() {
                       <SearchableSelect
                         value={row.outputItemId}
                         onChange={(val) => updateOutputRow(idx, { outputItemId: val })}
-                        disabled={noSub2Stock}
+                        disabled={step2Disabled}
                         required
                         placeholder="Select output item..."
                         searchPlaceholder="Search item..."
@@ -1354,15 +1455,15 @@ export default function PortioningPage() {
                         min="1"
                         value={row.portionCount}
                         onChange={(e) => updateOutputRow(idx, { portionCount: e.target.value })}
-                        disabled={noSub2Stock}
+                        disabled={step2Disabled}
                         required
                         placeholder="e.g. 20"
                         style={{
                           padding: "0.55rem",
                           border: "1px solid #CBD5E1",
                           borderRadius: "0.45rem",
-                          backgroundColor: noSub2Stock ? "#F1F5F9" : "#FFFFFF",
-                          cursor: noSub2Stock ? "not-allowed" : "text",
+                          backgroundColor: step2Disabled ? "#F1F5F9" : "#FFFFFF",
+                          cursor: step2Disabled ? "not-allowed" : "text",
                         }}
                       />
                     </label>
@@ -1372,21 +1473,21 @@ export default function PortioningPage() {
                         inputMode="decimal"
                         value={row.weightPerPortionBase}
                         onChange={(e) => updateOutputRow(idx, { weightPerPortionBase: e.target.value })}
-                        disabled={noSub2Stock}
+                        disabled={step2Disabled}
                         placeholder="Auto"
                         style={{
                           padding: "0.55rem",
                           border: "1px solid #CBD5E1",
                           borderRadius: "0.45rem",
-                          backgroundColor: noSub2Stock ? "#F1F5F9" : "#FFFFFF",
-                          cursor: noSub2Stock ? "not-allowed" : "text",
+                          backgroundColor: step2Disabled ? "#F1F5F9" : "#FFFFFF",
+                          cursor: step2Disabled ? "not-allowed" : "text",
                         }}
                       />
                     </label>
                     <button
                       type="button"
                       onClick={() => removeOutputRow(idx)}
-                      disabled={noSub2Stock || outputs.length <= 1}
+                      disabled={step2Disabled || outputs.length <= 1}
                       style={{
                         padding: "0.55rem 0.7rem",
                         borderRadius: "0.45rem",
@@ -1394,7 +1495,7 @@ export default function PortioningPage() {
                         color: "#991B1B",
                         border: "none",
                         fontWeight: 700,
-                        cursor: noSub2Stock || outputs.length <= 1 ? "not-allowed" : "pointer",
+                        cursor: step2Disabled || outputs.length <= 1 ? "not-allowed" : "pointer",
                       }}
                     >
                       Remove
@@ -1404,7 +1505,7 @@ export default function PortioningPage() {
                 <div>
                   <button
                     type="button"
-                    disabled={noSub2Stock}
+                    disabled={step2Disabled}
                     onClick={addOutputRow}
                     style={{
                       padding: "0.35rem 0.7rem",
@@ -1413,7 +1514,7 @@ export default function PortioningPage() {
                       border: "none",
                       fontSize: "0.8rem",
                       fontWeight: 700,
-                      cursor: noSub2Stock ? "not-allowed" : "pointer",
+                      cursor: step2Disabled ? "not-allowed" : "pointer",
                     }}
                   >
                     + Add Another Cut
@@ -1423,7 +1524,7 @@ export default function PortioningPage() {
             )}
 
             {/* Live Cost Preview */}
-            {livePreview && !noSub2Stock && (
+            {livePreview && !step2Disabled && (
               <div
                 style={{
                   padding: "0.65rem 0.85rem",
@@ -1459,58 +1560,58 @@ export default function PortioningPage() {
             <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
               <button
                 type="button"
-                disabled={noSub2Stock}
+                disabled={step2Disabled}
                 onClick={() => setMultiCutOpen((v) => !v)}
                 style={{
                   padding: "0.35rem 0.75rem",
                   borderRadius: "999px",
                   border: multiCutOpen ? `1px solid ${oystaTheme.colors.navy[900]}` : "1px solid #CBD5E1",
-                  backgroundColor: noSub2Stock ? "#F1F5F9" : multiCutOpen ? "#EEF2FF" : "#FFFFFF",
-                  color: noSub2Stock ? "#94A3B8" : oystaTheme.colors.navy[900],
+                  backgroundColor: step2Disabled ? "#F1F5F9" : multiCutOpen ? "#EEF2FF" : "#FFFFFF",
+                  color: step2Disabled ? "#94A3B8" : oystaTheme.colors.navy[900],
                   fontSize: "0.78rem",
                   fontWeight: 700,
-                  cursor: noSub2Stock ? "not-allowed" : "pointer",
+                  cursor: step2Disabled ? "not-allowed" : "pointer",
                 }}
               >
                 {multiCutOpen ? "− Hide multiple cuts" : "+ Split into multiple cuts"}
               </button>
               <button
                 type="button"
-                disabled={noSub2Stock}
+                disabled={step2Disabled}
                 onClick={() => setWasteOpen((v) => !v)}
                 style={{
                   padding: "0.35rem 0.75rem",
                   borderRadius: "999px",
                   border: wasteOpen ? "1px solid #DC2626" : "1px solid #CBD5E1",
-                  backgroundColor: noSub2Stock ? "#F1F5F9" : wasteOpen ? "#FEF2F2" : "#FFFFFF",
-                  color: noSub2Stock ? "#94A3B8" : wasteOpen ? "#991B1B" : oystaTheme.colors.navy[900],
+                  backgroundColor: step2Disabled ? "#F1F5F9" : wasteOpen ? "#FEF2F2" : "#FFFFFF",
+                  color: step2Disabled ? "#94A3B8" : wasteOpen ? "#991B1B" : oystaTheme.colors.navy[900],
                   fontSize: "0.78rem",
                   fontWeight: 700,
-                  cursor: noSub2Stock ? "not-allowed" : "pointer",
+                  cursor: step2Disabled ? "not-allowed" : "pointer",
                 }}
               >
                 {wasteOpen ? "− Hide spoiled stock" : "+ Record spoiled stock"}
               </button>
               <button
                 type="button"
-                disabled={noSub2Stock}
+                disabled={step2Disabled}
                 onClick={() => setNotesOpen((v) => !v)}
                 style={{
                   padding: "0.35rem 0.75rem",
                   borderRadius: "999px",
                   border: notesOpen ? `1px solid ${oystaTheme.colors.navy[900]}` : "1px solid #CBD5E1",
-                  backgroundColor: noSub2Stock ? "#F1F5F9" : notesOpen ? "#EEF2FF" : "#FFFFFF",
-                  color: noSub2Stock ? "#94A3B8" : oystaTheme.colors.navy[900],
+                  backgroundColor: step2Disabled ? "#F1F5F9" : notesOpen ? "#EEF2FF" : "#FFFFFF",
+                  color: step2Disabled ? "#94A3B8" : oystaTheme.colors.navy[900],
                   fontSize: "0.78rem",
                   fontWeight: 700,
-                  cursor: noSub2Stock ? "not-allowed" : "pointer",
+                  cursor: step2Disabled ? "not-allowed" : "pointer",
                 }}
               >
                 {notesOpen ? "− Hide note" : "+ Add note"}
               </button>
             </div>
 
-            {wasteOpen && !noSub2Stock && (
+            {wasteOpen && !step2Disabled && (
               <div style={{ backgroundColor: "#FEF2F2", border: "1px solid #FECACA", borderRadius: "0.6rem", padding: "0.8rem", display: "grid", gap: "0.55rem" }}>
                 <strong style={{ color: "#991B1B", fontSize: "0.84rem" }}>
                   Spoiled / Bad Stock Loss (optional)
@@ -1522,7 +1623,7 @@ export default function PortioningPage() {
                       inputMode="decimal"
                       value={wasteQtyBase}
                       onChange={(e) => setWasteQtyBase(e.target.value)}
-                      disabled={noSub2Stock}
+                      disabled={step2Disabled}
                       placeholder="0"
                       style={{ padding: "0.5rem", border: "1px solid #FCA5A5", borderRadius: "0.4rem", backgroundColor: "#fff" }}
                     />
@@ -1531,7 +1632,7 @@ export default function PortioningPage() {
                     <span>Loss Type</span>
                     <SearchableSelect
                       value={wasteType}
-                      disabled={noSub2Stock}
+                      disabled={step2Disabled}
                       onChange={(v) => setWasteType(v as "SPOILAGE" | "PREP_LOSS" | "REJECT")}
                       options={[
                         { value: "SPOILAGE", label: "Spoilage / Gone Bad" },
@@ -1545,7 +1646,7 @@ export default function PortioningPage() {
                     <input
                       value={wasteReason}
                       onChange={(e) => setWasteReason(e.target.value)}
-                      disabled={noSub2Stock}
+                      disabled={step2Disabled}
                       placeholder="e.g. Rotten / damaged"
                       style={{ padding: "0.5rem", border: "1px solid #FCA5A5", borderRadius: "0.4rem", backgroundColor: "#fff" }}
                     />
@@ -1554,13 +1655,13 @@ export default function PortioningPage() {
               </div>
             )}
 
-            {notesOpen && !noSub2Stock && (
+            {notesOpen && !step2Disabled && (
               <label style={{ display: "grid", gap: "0.25rem" }}>
                 <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>Notes (optional)</span>
                 <input
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  disabled={noSub2Stock}
+                  disabled={step2Disabled}
                   placeholder="e.g. Portioned half box gizzard into 80 pieces"
                   style={{ padding: "0.6rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
                 />
@@ -1571,7 +1672,7 @@ export default function PortioningPage() {
               type="submit"
               disabled={
                 submitting ||
-                noSub2Stock ||
+                step2Disabled ||
                 !destinationLocationId ||
                 !sourceItemId ||
                 Boolean(livePreview?.exceedsStock)
@@ -1579,14 +1680,14 @@ export default function PortioningPage() {
               style={{
                 padding: "0.85rem",
                 borderRadius: "0.5rem",
-                backgroundColor: noSub2Stock ? "#94A3B8" : oystaTheme.colors.orange[500],
+                backgroundColor: step2Disabled ? "#94A3B8" : oystaTheme.colors.orange[500],
                 color: "#FFFFFF",
                 fontWeight: 800,
                 fontSize: "0.95rem",
                 border: "none",
                 cursor:
                   submitting ||
-                  noSub2Stock ||
+                  step2Disabled ||
                   !destinationLocationId ||
                   !sourceItemId ||
                   Boolean(livePreview?.exceedsStock)
@@ -1594,7 +1695,7 @@ export default function PortioningPage() {
                     : "pointer",
                 opacity:
                   submitting ||
-                  noSub2Stock ||
+                  step2Disabled ||
                   !destinationLocationId ||
                   !sourceItemId ||
                   Boolean(livePreview?.exceedsStock)
@@ -1604,9 +1705,11 @@ export default function PortioningPage() {
             >
               {submitting
                 ? "Saving portioning..."
-                : noSub2Stock
-                  ? "Move Stock to Sub-store 2 First"
-                  : "Save Portioning in Sub-store 2"}
+                : isPassThroughItem
+                  ? "Blocked: Pass-Through Item (1 → 3 Only)"
+                  : noSub2Stock
+                    ? "Move Stock to Sub-store 2 First"
+                    : "Save Portioning in Sub-store 2"}
             </button>
 
             {statusMsg && <p style={{ margin: 0, color: oystaTheme.colors.status.ok, fontWeight: 700 }}>{statusMsg}</p>}

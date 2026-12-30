@@ -758,3 +758,199 @@ describe("listTransfers", () => {
     });
   });
 });
+
+describe("3-Stage Stock Flow Validation (1 → 2 → 3 vs 1 → 3)", () => {
+  function makeFlowDb(
+    items: Record<string, { id: string; code: string; name: string; baseUnit: string; handlingMode: string; isActive: boolean }>,
+    locations: Record<string, { id: string; code: string; name: string; stockStage: string; isActive: boolean; allowNegativeStock: boolean }>,
+    initialBalances: Array<[string, { id: string; bookQty: string; usableQty: string; avgUnitCost: string }]>,
+  ) {
+    const balances = new Map(initialBalances);
+    const mockTx = {
+      idempotencyRecord: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      item: { findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => items[where.id] ?? null) },
+      location: { findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => locations[where.id] ?? null) },
+      stockBalance: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { itemId_locationId: { itemId: string; locationId: string } } }) => {
+          return balances.get(`${where.itemId_locationId.itemId}:${where.itemId_locationId.locationId}`) ?? null;
+        }),
+        create: vi.fn().mockImplementation(async ({ data }: { data: { id: string; itemId: string; locationId: string; bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          balances.set(`${data.itemId}:${data.locationId}`, data);
+          return data;
+        }),
+        update: vi.fn().mockImplementation(async ({ where, data }: { where: { id: string }; data: { bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          for (const [k, v] of balances.entries()) {
+            if (v.id === where.id) {
+              balances.set(k, { ...v, ...data });
+              return balances.get(k);
+            }
+          }
+          return null;
+        }),
+      },
+      transfer: { create: vi.fn().mockImplementation(async ({ data }: { data: unknown }) => data) },
+      ledgerEvent: { create: vi.fn().mockImplementation(async ({ data }: { data: unknown }) => ({ ...(data as object), postedAt: new Date() })) },
+      auditEvent: { create: vi.fn() },
+    };
+    return {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof postTransfer>[2];
+  }
+
+  const flowLocations = {
+    "loc-s1": { id: "loc-s1", code: "CENTRAL-STORE", name: "Central Stores", stockStage: "SUB_STORE_1_BULK", isActive: true, allowNegativeStock: false },
+    "loc-s2": { id: "loc-s2", code: "CENTRAL-PROCESSED", name: "Main Store — Processed & Portioned", stockStage: "SUB_STORE_2_PROCESSED", isActive: true, allowNegativeStock: false },
+    "loc-s3": { id: "loc-s3", code: "TAY-KITCHEN", name: "Tayiba Kitchen", stockStage: "SUB_STORE_3_OPERATING", isActive: true, allowNegativeStock: false },
+  };
+  const flowItems = {
+    "item-proc": { id: "item-proc", code: "000010", name: "Gizzard", baseUnit: "PIECE", handlingMode: "PROCESSED", isActive: true },
+    "item-proc-out": { id: "item-proc-out", code: "000011", name: "Gizzard Portion", baseUnit: "PIECE", handlingMode: "PROCESSED", isActive: true },
+    "item-pass": { id: "item-pass", code: "000020", name: "Bottled Water", baseUnit: "PIECE", handlingMode: "PASS_THROUGH", isActive: true },
+  };
+  const flowAuth: AuthContext = {
+    ...adminAuth,
+    locationIds: ["loc-s1", "loc-s2", "loc-s3"],
+  };
+
+  it("blocks transferring a PROCESSED item straight from Sub-store 1 to Sub-store 3", async () => {
+    const db = makeFlowDb(flowItems, flowLocations, [
+      ["item-proc:loc-s1", { id: "b1", bookQty: "10.000000", usableQty: "10.000000", avgUnitCost: "12.50000000" }],
+    ]);
+
+    await expect(
+      postTransfer(
+        {
+          requestId: "req-flow-proc-direct-1",
+          businessDate: "2027-01-08",
+          sourceLocationId: "loc-s1",
+          destinationLocationId: "loc-s3",
+          transferType: "TRANSFER",
+          lines: [{ itemId: "item-proc", inputQty: "2" }],
+        },
+        flowAuth,
+        db,
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("requires portioning (1 → 2 → 3)"),
+    });
+  });
+
+  it("allows PROCESSED items to transfer 1 → 2 and 2 → 3", async () => {
+    const db = makeFlowDb(flowItems, flowLocations, [
+      ["item-proc:loc-s1", { id: "b1", bookQty: "10.000000", usableQty: "10.000000", avgUnitCost: "12.50000000" }],
+      ["item-proc-out:loc-s2", { id: "b2", bookQty: "40.000000", usableQty: "40.000000", avgUnitCost: "0.62500000" }],
+    ]);
+
+    const r1 = await postTransfer(
+      {
+        requestId: "req-flow-proc-1to2",
+        businessDate: "2027-01-08",
+        sourceLocationId: "loc-s1",
+        destinationLocationId: "loc-s2",
+        transferType: "TRANSFER",
+        lines: [{ itemId: "item-proc", inputQty: "2" }],
+      },
+      flowAuth,
+      db,
+    );
+    expect(r1.statusCode).toBe(201);
+
+    const r2 = await postTransfer(
+      {
+        requestId: "req-flow-proc-2to3",
+        businessDate: "2027-01-08",
+        sourceLocationId: "loc-s2",
+        destinationLocationId: "loc-s3",
+        transferType: "TRANSFER",
+        lines: [{ itemId: "item-proc-out", inputQty: "10" }],
+      },
+      flowAuth,
+      db,
+    );
+    expect(r2.statusCode).toBe(201);
+  });
+
+  it("blocks PASS_THROUGH items entering Sub-store 2 and allows 1 → 3", async () => {
+    const db = makeFlowDb(flowItems, flowLocations, [
+      ["item-pass:loc-s1", { id: "b3", bookQty: "24.000000", usableQty: "24.000000", avgUnitCost: "2.00000000" }],
+    ]);
+
+    await expect(
+      postTransfer(
+        {
+          requestId: "req-flow-pass-to-s2",
+          businessDate: "2027-01-08",
+          sourceLocationId: "loc-s1",
+          destinationLocationId: "loc-s2",
+          transferType: "TRANSFER",
+          lines: [{ itemId: "item-pass", inputQty: "6" }],
+        },
+        flowAuth,
+        db,
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("Pass-Through (Sub-store 1 → Sub-store 3)"),
+    });
+
+    const ok = await postTransfer(
+      {
+        requestId: "req-flow-pass-1to3",
+        businessDate: "2027-01-08",
+        sourceLocationId: "loc-s1",
+        destinationLocationId: "loc-s3",
+        transferType: "TRANSFER",
+        lines: [{ itemId: "item-pass", inputQty: "6" }],
+      },
+      flowAuth,
+      db,
+    );
+    expect(ok.statusCode).toBe(201);
+  });
+
+  it("blocks postStockBreakdown for PASS_THROUGH items in Sub-store 2 and outputs directly into Sub-store 3", async () => {
+    const db = makeFlowDb(flowItems, flowLocations, [
+      ["item-pass:loc-s2", { id: "b4", bookQty: "10.000000", usableQty: "10.000000", avgUnitCost: "2.00000000" }],
+      ["item-proc:loc-s2", { id: "b5", bookQty: "4.000000", usableQty: "4.000000", avgUnitCost: "12.50000000" }],
+    ]);
+
+    await expect(
+      postStockBreakdown(
+        {
+          requestId: "req-bd-pass-block",
+          businessDate: "2027-01-08",
+          sourceLocationId: "loc-s2",
+          destinationLocationId: "loc-s2",
+          sourceItemId: "item-pass",
+          sourceQty: "2",
+          outputs: [{ outputItemId: "item-pass", portionCount: 2 }],
+        },
+        flowAuth,
+        db as unknown as Parameters<typeof postStockBreakdown>[2],
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("Pass-Through (1 → 3)"),
+    });
+
+    await expect(
+      postStockBreakdown(
+        {
+          requestId: "req-bd-s3-block",
+          businessDate: "2027-01-08",
+          sourceLocationId: "loc-s2",
+          destinationLocationId: "loc-s3",
+          sourceItemId: "item-proc",
+          sourceQty: "2",
+          outputs: [{ outputItemId: "item-proc-out", portionCount: 40 }],
+        },
+        flowAuth,
+        db as unknown as Parameters<typeof postStockBreakdown>[2],
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining("not directly in Tayiba Kitchen (Sub-store 3)"),
+    });
+  });
+});

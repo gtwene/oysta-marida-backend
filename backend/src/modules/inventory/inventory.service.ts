@@ -51,6 +51,17 @@ export async function postTransfer(
       const transferNumber = `TRF-${Date.now()}-${transferId.slice(0, 6).toUpperCase()}`;
       const businessDate = new Date(input.businessDate);
 
+      const [sourceLocation, destinationLocation] = await Promise.all([
+        tx.location.findUnique({ where: { id: input.sourceLocationId } }),
+        tx.location.findUnique({ where: { id: input.destinationLocationId } }),
+      ]);
+      if (!sourceLocation || !sourceLocation.isActive) {
+        throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Source location is inactive or missing");
+      }
+      if (!destinationLocation || !destinationLocation.isActive) {
+        throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Destination location is inactive or missing");
+      }
+
       const lineCreates = [];
       const ledgerEntries = [];
 
@@ -63,6 +74,31 @@ export async function postTransfer(
         const item = await tx.item.findUnique({ where: { id: line.itemId } });
         if (!item || !item.isActive) {
           throw new AppError(400, ErrorCode.VALIDATION_ERROR, `Item ${line.itemId} is inactive or missing`);
+        }
+
+        if (sourceLocation.stockStage && destinationLocation.stockStage) {
+          if (
+            item.handlingMode === "PROCESSED" &&
+            sourceLocation.stockStage === "SUB_STORE_1_BULK" &&
+            destinationLocation.stockStage === "SUB_STORE_3_OPERATING"
+          ) {
+            throw new AppError(
+              400,
+              ErrorCode.VALIDATION_ERROR,
+              `${item.name} (${item.code}) requires portioning (1 → 2 → 3) and cannot move straight from Main Store (Sub-store 1) to ${destinationLocation.name} (Sub-store 3). Move it to Sub-store 2 and portion it first, then transfer from Sub-store 2 to ${destinationLocation.name}.`,
+            );
+          }
+
+          if (
+            item.handlingMode === "PASS_THROUGH" &&
+            destinationLocation.stockStage === "SUB_STORE_2_PROCESSED"
+          ) {
+            throw new AppError(
+              400,
+              ErrorCode.VALIDATION_ERROR,
+              `${item.name} (${item.code}) is set to Pass-Through (Sub-store 1 → Sub-store 3) and does not go through Sub-store 2. Transfer it straight to an Operating Unit (Sub-store 3), or change its Stock Flow Path to 'Processed (1 → 2 → 3)' under Stock Items.`,
+            );
+          }
         }
 
         let baseQty = qty;
@@ -647,6 +683,37 @@ export async function postStockBreakdown(
       const sourceItem = await tx.item.findUnique({ where: { id: input.sourceItemId } });
       if (!sourceItem || !sourceItem.isActive) {
         throw new AppError(404, ErrorCode.NOT_FOUND, "Source item not found or inactive");
+      }
+
+      const sourceLocation = await tx.location.findUnique({ where: { id: sourceLocationId } });
+      const destinationLocation =
+        destinationLocationId === sourceLocationId
+          ? sourceLocation
+          : await tx.location.findUnique({ where: { id: destinationLocationId } });
+      if (!sourceLocation || !sourceLocation.isActive) {
+        throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Source location is inactive or missing");
+      }
+      if (!destinationLocation || !destinationLocation.isActive) {
+        throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Destination location is inactive or missing");
+      }
+
+      if (destinationLocation.stockStage === "SUB_STORE_3_OPERATING") {
+        throw new AppError(
+          400,
+          ErrorCode.VALIDATION_ERROR,
+          `Portioning outputs must be stored in Sub-store 2 (Processed & Portioned), not directly in ${destinationLocation.name} (Sub-store 3). Store portions in Sub-store 2 first, then transfer to ${destinationLocation.name}.`,
+        );
+      }
+
+      if (
+        sourceItem.handlingMode === "PASS_THROUGH" &&
+        destinationLocation.stockStage === "SUB_STORE_2_PROCESSED"
+      ) {
+        throw new AppError(
+          400,
+          ErrorCode.VALIDATION_ERROR,
+          `${sourceItem.name} (${sourceItem.code}) is set to Pass-Through (1 → 3) and cannot be portioned in Sub-store 2. Switch its Stock Flow Path to 'Processed (1 → 2 → 3)' under Stock Items if this item needs portioning.`,
+        );
       }
 
       const inputQty = new Decimal(input.sourceQty);

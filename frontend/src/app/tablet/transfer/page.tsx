@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   Decimal,
@@ -10,7 +11,7 @@ import {
 } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
-import { LocationPicker, pickDefaultLocation } from "../../../components/LocationPicker";
+import { inferStockStage, LocationPicker, pickDefaultLocation } from "../../../components/LocationPicker";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
 import { useRealtimeRefresh } from "../../../hooks/useRealtimeRefresh";
@@ -38,8 +39,16 @@ interface ItemOption {
   code: string;
   name: string;
   baseUnit: string;
+  handlingMode?: "PASS_THROUGH" | "PROCESSED";
   packConversions?: PackOption[];
   latestCostPerBase?: string | null;
+}
+
+interface BalanceRow {
+  itemId: string;
+  locationId: string;
+  usableQty: string;
+  avgUnitCost: string;
 }
 
 interface TransferTableRow {
@@ -130,6 +139,7 @@ export default function TransferPage() {
   const [locations, setLocations] = useState<LocationOption[]>([]);
   const [locationsLoaded, setLocationsLoaded] = useState(false);
   const [items, setItems] = useState<ItemOption[]>([]);
+  const [balances, setBalances] = useState<BalanceRow[]>([]);
   const [serverRows, setServerRows] = useState<TransferTableRow[]>([]);
   const [offlineDrafts, setOfflineDrafts] = useState<OfflineTransferDraft[]>([]);
   const [transfersLoading, setTransfersLoading] = useState(true);
@@ -226,10 +236,11 @@ export default function TransferPage() {
     const headers = { Authorization: `Bearer ${token}` };
     if (!silent) setTransfersLoading(true);
     try {
-      const [locRes, itemRes, trfRes] = await Promise.all([
+      const [locRes, itemRes, trfRes, balRes] = await Promise.all([
         fetch(`${getApiUrl()}/api/v1/masters/locations`, { headers }),
         fetch(`${getApiUrl()}/api/v1/masters/items`, { headers }),
         fetch(`${getApiUrl()}/api/v1/inventory/transfers?limit=250`, { headers }),
+        fetch(`${getApiUrl()}/api/v1/inventory/balances`, { headers }),
       ]);
       if (locRes.ok) {
         const d = (await locRes.json()) as { locations?: LocationOption[] };
@@ -261,6 +272,10 @@ export default function TransferPage() {
         const d = (await trfRes.json()) as { rows?: TransferTableRow[] };
         setServerRows(Array.isArray(d.rows) ? d.rows : []);
       }
+      if (balRes.ok) {
+        const d = (await balRes.json()) as { balances?: BalanceRow[] };
+        setBalances(Array.isArray(d.balances) ? d.balances : []);
+      }
     } catch {
       // ignore offline load failure
     } finally {
@@ -286,17 +301,106 @@ export default function TransferPage() {
 
   useRealtimeRefresh(["inventory", "stock"], () => loadData(true));
 
+  const balanceByItemLoc = useMemo(() => {
+    const map = new Map<string, BalanceRow>();
+    for (const b of balances) {
+      map.set(`${b.itemId}:${b.locationId}`, b);
+    }
+    return map;
+  }, [balances]);
+
+  const sortedItems = useMemo(() => {
+    return [...items].sort((a, b) => {
+      const qtyA = Number(balanceByItemLoc.get(`${a.id}:${sourceLocationId}`)?.usableQty ?? 0);
+      const qtyB = Number(balanceByItemLoc.get(`${b.id}:${sourceLocationId}`)?.usableQty ?? 0);
+      const inStockA = qtyA > 0 ? 1 : 0;
+      const inStockB = qtyB > 0 ? 1 : 0;
+      if (inStockA !== inStockB) return inStockB - inStockA;
+      return a.name.localeCompare(b.name);
+    });
+  }, [items, balanceByItemLoc, sourceLocationId]);
+
   const selectedItem = items.find((i) => i.id === itemId);
   const itemPacks = selectedItem?.packConversions ?? [];
   const compatUnits = getCompatibleInputUnits(selectedItem?.baseUnit ?? "PIECE");
   const activeVirtualUnit = isVirtualUnitValue(packConversionId)
     ? compatUnits.find((u) => u.value === packConversionId) ?? null
     : null;
+  const selectedPack = !activeVirtualUnit && packConversionId
+    ? itemPacks.find((p) => p.id === packConversionId) ?? null
+    : null;
   const activeUnitLabel = activeVirtualUnit
     ? activeVirtualUnit.shortLabel
-    : packConversionId
-      ? itemPacks.find((p) => p.id === packConversionId)?.packName ?? "pack"
+    : selectedPack
+      ? selectedPack.packName
       : selectedItem?.baseUnit ?? "base unit";
+
+  const sourceLoc = locations.find((l) => l.id === sourceLocationId) ?? null;
+  const destLoc = locations.find((l) => l.id === destinationLocationId) ?? null;
+  const srcStage = sourceLoc ? inferStockStage(sourceLoc) : null;
+  const dstStage = destLoc ? inferStockStage(destLoc) : null;
+  const subStore2Loc = useMemo(
+    () =>
+      locations.find((l) => l.code === "CENTRAL-PROCESSED") ??
+      locations.find((l) => inferStockStage(l) === "SUB_STORE_2_PROCESSED") ??
+      null,
+    [locations],
+  );
+  const subStore3Loc = useMemo(
+    () =>
+      locations.find((l) => inferStockStage(l) === "SUB_STORE_3_OPERATING") ?? null,
+    [locations],
+  );
+
+  const isSameLocation = Boolean(
+    sourceLocationId && destinationLocationId && sourceLocationId === destinationLocationId,
+  );
+  const isProcessedDirectBlock = Boolean(
+    selectedItem?.handlingMode === "PROCESSED" &&
+      srcStage === "SUB_STORE_1_BULK" &&
+      dstStage === "SUB_STORE_3_OPERATING",
+  );
+  const isPassThroughSub2Block = Boolean(
+    selectedItem?.handlingMode === "PASS_THROUGH" &&
+      dstStage === "SUB_STORE_2_PROCESSED",
+  );
+
+  const sourceBalance = selectedItem && sourceLocationId
+    ? balanceByItemLoc.get(`${selectedItem.id}:${sourceLocationId}`) ?? null
+    : null;
+  const sourceUsableDec = useMemo(() => {
+    if (!sourceBalance) return new Decimal(0);
+    try {
+      return new Decimal(sourceBalance.usableQty);
+    } catch {
+      return new Decimal(0);
+    }
+  }, [sourceBalance]);
+  const noSourceStock = Boolean(selectedItem && sourceLocationId && sourceUsableDec.lte(0));
+
+  const requestedBaseQtyDec = useMemo(() => {
+    if (!inputQty.trim()) return null;
+    try {
+      const qty = new Decimal(inputQty.trim());
+      if (!qty.isFinite() || qty.lte(0)) return null;
+      const factor = activeVirtualUnit
+        ? new Decimal(activeVirtualUnit.factorToBase)
+        : selectedPack
+          ? new Decimal(selectedPack.baseUnitsPerPack)
+          : new Decimal(1);
+      return qty.mul(factor);
+    } catch {
+      return null;
+    }
+  }, [inputQty, activeVirtualUnit, selectedPack]);
+
+  const exceedsSourceStock = Boolean(requestedBaseQtyDec && requestedBaseQtyDec.gt(sourceUsableDec));
+  const transferBlocked =
+    isSameLocation ||
+    isProcessedDirectBlock ||
+    isPassThroughSub2Block ||
+    noSourceStock ||
+    exceedsSourceStock;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -307,7 +411,7 @@ export default function TransferPage() {
       setErrorMsg("Select both source and destination locations.");
       return;
     }
-    if (sourceLocationId === destinationLocationId) {
+    if (isSameLocation) {
       setErrorMsg("Source and destination locations must be different.");
       return;
     }
@@ -315,9 +419,29 @@ export default function TransferPage() {
       setErrorMsg("Please select an item.");
       return;
     }
+    if (isProcessedDirectBlock) {
+      setErrorMsg(
+        `${selectedItem?.name} requires portioning (1 → 2 → 3) and cannot move straight from Main Store (Sub-store 1) to Sub-store 3. Move to Sub-store 2 and portion it first.`,
+      );
+      return;
+    }
+    if (isPassThroughSub2Block) {
+      setErrorMsg(
+        `${selectedItem?.name} is set to Pass-Through (1 → 3) and does not go through Sub-store 2. Transfer straight to Sub-store 3, or update its Stock Flow Path in Stock Items.`,
+      );
+      return;
+    }
+    if (noSourceStock) {
+      setErrorMsg(`No stock available at ${sourceLoc?.name ?? "source location"} to transfer.`);
+      return;
+    }
     const qtyNum = Number(inputQty);
     if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
       setErrorMsg("Transfer quantity must be greater than 0.");
+      return;
+    }
+    if (exceedsSourceStock) {
+      setErrorMsg("Requested quantity exceeds available stock at the source location.");
       return;
     }
 
@@ -512,15 +636,22 @@ export default function TransferPage() {
                   setItemId(val);
                   const next = items.find((i) => i.id === val);
                   setPackConversionId(next ? getDefaultInputUnitValue(next.baseUnit) : "");
+                  setErrorMsg(null);
                 }}
                 required
                 placeholder={items.length === 0 ? "No items in catalog yet" : "Select item..."}
                 searchPlaceholder="Search item name or code..."
-                options={items.map((item) => ({
-                  value: item.id,
-                  label: `${item.name} (${item.code}) — ${item.baseUnit}`,
-                  keywords: `${item.code} ${item.name} ${item.baseUnit}`,
-                }))}
+                options={sortedItems.map((item) => {
+                  const flowTag = item.handlingMode === "PROCESSED" ? " [1→2→3]" : " [1→3]";
+                  const bal = balanceByItemLoc.get(`${item.id}:${sourceLocationId}`);
+                  const qtyNum = Number(bal?.usableQty ?? 0);
+                  const stockSuffix = qtyNum > 0 ? ` — ${fmtQtyCompact(bal?.usableQty, 2)} ${item.baseUnit} in stock` : "";
+                  return {
+                    value: item.id,
+                    label: `${item.name} (${item.code})${flowTag}${stockSuffix}`,
+                    keywords: `${item.code} ${item.name} ${item.baseUnit} ${item.handlingMode ?? ""}`,
+                  };
+                })}
               />
             </label>
             <label style={{ display: "grid", gap: "0.25rem" }}>
@@ -545,25 +676,258 @@ export default function TransferPage() {
               />
             </label>
           </div>
-          <label style={{ display: "grid", gap: "0.25rem" }}>
+
+          {selectedItem && (
+            <div
+              style={{
+                padding: "0.55rem 0.75rem",
+                borderRadius: "0.5rem",
+                backgroundColor: noSourceStock ? "#FFFBEB" : "#F8FAFC",
+                border: noSourceStock ? "1px solid #FDE68A" : "1px solid #CBD5E1",
+                fontSize: "0.82rem",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "0.5rem",
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                <span
+                  style={{
+                    padding: "0.18rem 0.55rem",
+                    borderRadius: "999px",
+                    backgroundColor: selectedItem.handlingMode === "PROCESSED" ? "#FEF3C7" : "#E0E7FF",
+                    color: selectedItem.handlingMode === "PROCESSED" ? "#92400E" : "#1E3A8A",
+                    fontSize: "0.74rem",
+                    fontWeight: 800,
+                  }}
+                >
+                  {selectedItem.handlingMode === "PROCESSED"
+                    ? "Processed (1 → 2 → 3)"
+                    : "Pass-Through (1 → 3)"}
+                </span>
+                <span style={{ color: noSourceStock ? "#92400E" : oystaTheme.colors.navy[900], fontWeight: 600 }}>
+                  Available at {sourceLoc?.name ?? "Source"}:{" "}
+                  <strong>
+                    {fmtQtyCompact(sourceUsableDec.toString(), 4)} {selectedItem.baseUnit}
+                  </strong>
+                </span>
+              </span>
+              {noSourceStock && (
+                <Link
+                  href="/tablet/receive"
+                  style={{
+                    color: oystaTheme.colors.orange[600],
+                    textDecoration: "underline",
+                    fontWeight: 700,
+                    fontSize: "0.78rem",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  Receive Goods (GRN) →
+                </Link>
+              )}
+            </div>
+          )}
+
+          {isSameLocation && (
+            <div
+              style={{
+                padding: "0.65rem 0.85rem",
+                borderRadius: "0.5rem",
+                backgroundColor: "#FEF2F2",
+                border: "1px solid #FECACA",
+                color: "#991B1B",
+                fontSize: "0.84rem",
+                fontWeight: 700,
+              }}
+            >
+              Source and Destination locations must be different.
+            </div>
+          )}
+
+          {isProcessedDirectBlock && selectedItem && (
+            <div
+              style={{
+                padding: "0.75rem 0.9rem",
+                borderRadius: "0.55rem",
+                backgroundColor: "#FEF2F2",
+                border: "1px solid #FECACA",
+                color: "#991B1B",
+                fontSize: "0.84rem",
+                display: "grid",
+                gap: "0.55rem",
+              }}
+            >
+              <div style={{ fontWeight: 700 }}>
+                Blocked: <strong>{selectedItem.name}</strong> requires portioning (1 → 2 → 3) and cannot go straight
+                from Main Store (Sub-store 1) to {destLoc?.name ?? "Sub-store 3"}. Move it to Sub-store 2 and portion it
+                first, then transfer from Sub-store 2 to {destLoc?.name ?? "Sub-store 3"}.
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
+                {subStore2Loc && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSourceLocationId(subStore2Loc.id)}
+                      style={{
+                        padding: "0.35rem 0.7rem",
+                        borderRadius: "0.4rem",
+                        border: "1px solid #991B1B",
+                        backgroundColor: "#FFFFFF",
+                        color: "#991B1B",
+                        fontWeight: 700,
+                        fontSize: "0.78rem",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Switch Source to Sub-store 2
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDestinationLocationId(subStore2Loc.id)}
+                      style={{
+                        padding: "0.35rem 0.7rem",
+                        borderRadius: "0.4rem",
+                        border: "1px solid #991B1B",
+                        backgroundColor: "#FFFFFF",
+                        color: "#991B1B",
+                        fontWeight: 700,
+                        fontSize: "0.78rem",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Switch Destination to Sub-store 2
+                    </button>
+                  </>
+                )}
+                <Link
+                  href="/tablet/portioning"
+                  style={{
+                    color: oystaTheme.colors.orange[600],
+                    textDecoration: "underline",
+                    fontWeight: 700,
+                    fontSize: "0.8rem",
+                  }}
+                >
+                  Open Portion / Break Down →
+                </Link>
+              </div>
+            </div>
+          )}
+
+          {isPassThroughSub2Block && selectedItem && (
+            <div
+              style={{
+                padding: "0.75rem 0.9rem",
+                borderRadius: "0.55rem",
+                backgroundColor: "#FEF2F2",
+                border: "1px solid #FECACA",
+                color: "#991B1B",
+                fontSize: "0.84rem",
+                display: "grid",
+                gap: "0.55rem",
+              }}
+            >
+              <div style={{ fontWeight: 700 }}>
+                Blocked: <strong>{selectedItem.name}</strong> is set to Pass-Through (Sub-store 1 → Sub-store 3) and
+                does not go through Sub-store 2.
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
+                {subStore3Loc && (
+                  <button
+                    type="button"
+                    onClick={() => setDestinationLocationId(subStore3Loc.id)}
+                    style={{
+                      padding: "0.35rem 0.7rem",
+                      borderRadius: "0.4rem",
+                      border: "1px solid #991B1B",
+                      backgroundColor: "#FFFFFF",
+                      color: "#991B1B",
+                      fontWeight: 700,
+                      fontSize: "0.78rem",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Switch Destination to Sub-store 3
+                  </button>
+                )}
+                <Link
+                  href="/inventory/items"
+                  style={{
+                    color: oystaTheme.colors.orange[600],
+                    textDecoration: "underline",
+                    fontWeight: 700,
+                    fontSize: "0.8rem",
+                  }}
+                >
+                  Change Flow in Stock Items →
+                </Link>
+              </div>
+            </div>
+          )}
+
+          <label style={{ display: "grid", gap: "0.25rem", opacity: transferBlocked && !exceedsSourceStock ? 0.6 : 1 }}>
             <span>Quantity ({activeUnitLabel})</span>
-            <input value={inputQty} onChange={(e) => setInputQty(e.target.value)} required inputMode="decimal" style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }} />
+            <input
+              value={inputQty}
+              onChange={(e) => setInputQty(e.target.value)}
+              disabled={isSameLocation || isProcessedDirectBlock || isPassThroughSub2Block || noSourceStock}
+              required
+              inputMode="decimal"
+              style={{
+                padding: "0.65rem",
+                border: exceedsSourceStock ? "1px solid #DC2626" : "1px solid #CBD5E1",
+                borderRadius: "0.5rem",
+                backgroundColor:
+                  isSameLocation || isProcessedDirectBlock || isPassThroughSub2Block || noSourceStock
+                    ? "#F1F5F9"
+                    : "#FFFFFF",
+                cursor:
+                  isSameLocation || isProcessedDirectBlock || isPassThroughSub2Block || noSourceStock
+                    ? "not-allowed"
+                    : "text",
+              }}
+            />
+            {exceedsSourceStock && requestedBaseQtyDec && selectedItem && (
+              <span style={{ fontSize: "0.78rem", color: "#991B1B", fontWeight: 700 }}>
+                Requested {fmtQtyCompact(requestedBaseQtyDec.toString(), 4)} {selectedItem.baseUnit} exceeds available
+                stock ({fmtQtyCompact(sourceUsableDec.toString(), 4)} {selectedItem.baseUnit}).
+              </span>
+            )}
           </label>
           <button
             type="submit"
-            disabled={submitting || !sourceLocationId || !destinationLocationId}
+            disabled={submitting || !sourceLocationId || !destinationLocationId || transferBlocked}
             style={{
               padding: "0.85rem",
               borderRadius: "0.5rem",
-              backgroundColor: oystaTheme.colors.navy[800],
+              backgroundColor: transferBlocked ? "#94A3B8" : oystaTheme.colors.navy[800],
               color: "#fff",
               fontWeight: 700,
               border: "none",
-              cursor: submitting || !sourceLocationId || !destinationLocationId ? "not-allowed" : "pointer",
-              opacity: submitting || !sourceLocationId || !destinationLocationId ? 0.6 : 1,
+              cursor:
+                submitting || !sourceLocationId || !destinationLocationId || transferBlocked
+                  ? "not-allowed"
+                  : "pointer",
+              opacity:
+                submitting || !sourceLocationId || !destinationLocationId || transferBlocked ? 0.65 : 1,
             }}
           >
-            {submitting ? "Submitting..." : "Submit Transfer"}
+            {submitting
+              ? "Submitting..."
+              : isProcessedDirectBlock
+                ? "Blocked: Portion in Sub-store 2 First"
+                : isPassThroughSub2Block
+                  ? "Blocked: Pass-Through Item (1 → 3 Only)"
+                  : isSameLocation
+                    ? "Choose Different Locations"
+                    : noSourceStock
+                      ? "No Stock at Source Location"
+                      : exceedsSourceStock
+                        ? "Quantity Exceeds Available Stock"
+                        : "Submit Transfer"}
           </button>
           {statusMsg && <p style={{ color: oystaTheme.colors.status.ok, fontWeight: 600 }}>{statusMsg}</p>}
           {errorMsg && <p style={{ color: oystaTheme.colors.status.danger, fontWeight: 600 }}>{errorMsg}</p>}
