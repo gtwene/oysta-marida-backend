@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   Decimal,
@@ -178,30 +179,53 @@ export default function PortioningPage() {
         fetch(`${getApiUrl()}/api/v1/inventory/breakdowns?limit=100`, { headers }),
       ]);
 
+      let loadedLocs: LocationOption[] = [];
+      let loadedItems: ItemOption[] = [];
+      let loadedBalances: BalanceRow[] = [];
+
       if (locRes.ok) {
         const d = (await locRes.json()) as { locations?: LocationOption[] };
-        const locs = d.locations ?? [];
-        setLocations(locs);
-        if (!silent) {
-          const s1 =
-            locs.find((l) => l.code === "CENTRAL-STORE") ??
-            locs.find((l) => inferStockStage(l) === "SUB_STORE_1_BULK") ??
-            locs[0];
-          const s2 =
-            locs.find((l) => l.code === "CENTRAL-PROCESSED") ??
-            locs.find((l) => inferStockStage(l) === "SUB_STORE_2_PROCESSED") ??
-            s1;
-          if (s1) setSourceLocationId((prev) => prev || s1.id);
-          if (s2) setDestinationLocationId((prev) => prev || s2.id);
-        }
+        loadedLocs = d.locations ?? [];
+        setLocations(loadedLocs);
       }
 
       if (itemRes.ok) {
         const d = (await itemRes.json()) as { items?: ItemOption[] };
-        const list = d.items ?? [];
-        setItems(list);
-        if (!silent && list.length > 0) {
-          const first = list.find((i) => i.handlingMode === "PROCESSED") ?? list[0]!;
+        loadedItems = d.items ?? [];
+        setItems(loadedItems);
+      }
+
+      if (balRes.ok) {
+        const d = (await balRes.json()) as { balances?: BalanceRow[] };
+        loadedBalances = Array.isArray(d.balances) ? d.balances : [];
+        setBalances(loadedBalances);
+      }
+
+      if (!silent) {
+        const s1 =
+          loadedLocs.find((l) => l.code === "CENTRAL-STORE") ??
+          loadedLocs.find((l) => inferStockStage(l) === "SUB_STORE_1_BULK") ??
+          loadedLocs[0];
+        const s2 =
+          loadedLocs.find((l) => l.code === "CENTRAL-PROCESSED") ??
+          loadedLocs.find((l) => inferStockStage(l) === "SUB_STORE_2_PROCESSED") ??
+          s1;
+        if (s1) setSourceLocationId((prev) => prev || s1.id);
+        if (s2) setDestinationLocationId((prev) => prev || s2.id);
+
+        if (loadedItems.length > 0) {
+          const defaultSub1Id = s1?.id ?? "";
+          const inStockIds = new Set(
+            loadedBalances
+              .filter((b) => b.locationId === defaultSub1Id && Number(b.usableQty) > 0)
+              .map((b) => b.itemId),
+          );
+          const inStockItems = loadedItems.filter((i) => inStockIds.has(i.id));
+          const first =
+            inStockItems.find((i) => i.handlingMode === "PROCESSED") ??
+            inStockItems[0] ??
+            loadedItems.find((i) => i.handlingMode === "PROCESSED") ??
+            loadedItems[0]!;
           setSourceItemId((prev) => prev || first.id);
           setSourcePackId((prev) => prev || getDefaultInputUnitValue(first.baseUnit));
           setSimpleOutputItemId((prev) => prev || first.id);
@@ -211,11 +235,6 @@ export default function PortioningPage() {
               : prev,
           );
         }
-      }
-
-      if (balRes.ok) {
-        const d = (await balRes.json()) as { balances?: BalanceRow[] };
-        setBalances(Array.isArray(d.balances) ? d.balances : []);
       }
 
       if (histRes.ok) {
@@ -280,6 +299,8 @@ export default function PortioningPage() {
       return new Decimal(0);
     }
   }, [sourceBalance]);
+
+  const noStock = !selectedSourceItem || usableQtyDec.lte(0);
 
   const avgUnitCostDec = useMemo(() => {
     const raw = sourceBalance?.avgUnitCost ?? selectedSourceItem?.latestCostPerBase ?? null;
@@ -375,6 +396,10 @@ export default function PortioningPage() {
     }
     if (!sourceItemId) {
       setErrorMsg("Please select the bulk item to portion.");
+      return;
+    }
+    if (noStock) {
+      setErrorMsg("No stock available in this Main Store section to portion. Receive goods first or switch Main Store section.");
       return;
     }
     const srcNum = Number(sourceQty);
@@ -684,52 +709,83 @@ export default function PortioningPage() {
             {selectedSourceItem && (
               <div
                 style={{
-                  padding: "0.5rem 0.75rem",
+                  padding: "0.55rem 0.75rem",
                   borderRadius: "0.45rem",
-                  backgroundColor: usableQtyDec.gt(0) ? "#F0FDF4" : "#FFFBEB",
-                  border: usableQtyDec.gt(0) ? "1px solid #BBF7D0" : "1px solid #FDE68A",
-                  color: usableQtyDec.gt(0) ? "#166534" : "#92400E",
+                  backgroundColor: noStock ? "#FFFBEB" : "#F0FDF4",
+                  border: noStock ? "1px solid #FDE68A" : "1px solid #BBF7D0",
+                  color: noStock ? "#92400E" : "#166534",
                   fontSize: "0.82rem",
                   fontWeight: 600,
                   display: "flex",
                   justifyContent: "space-between",
+                  alignItems: "center",
                   flexWrap: "wrap",
                   gap: "0.4rem",
                 }}
               >
-                <span>
-                  Available in {sourceLocObj?.name ?? "Main Store"}:{" "}
-                  <strong>
-                    {fmtQtyCompact(usableQtyDec.toString(), 4)} {selectedSourceItem.baseUnit}
-                  </strong>
-                </span>
-                <span>
-                  Avg Cost:{" "}
-                  <strong>
-                    {avgUnitCostDec ? `${fmtUnitCost(avgUnitCostDec)} / ${selectedSourceItem.baseUnit}` : "UNCOSTED"}
-                  </strong>
-                </span>
+                {noStock ? (
+                  <>
+                    <span>
+                      Available in {sourceLocObj?.name ?? "Main Store"}:{" "}
+                      <strong>0 {selectedSourceItem.baseUnit}</strong> — No stock to portion. Receive goods first or choose another Main Store section/item.
+                    </span>
+                    <Link
+                      href="/tablet/receive"
+                      style={{
+                        color: oystaTheme.colors.orange[600],
+                        textDecoration: "underline",
+                        fontWeight: 700,
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Receive Goods (GRN) →
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      Available in {sourceLocObj?.name ?? "Main Store"}:{" "}
+                      <strong>
+                        {fmtQtyCompact(usableQtyDec.toString(), 4)} {selectedSourceItem.baseUnit}
+                      </strong>
+                    </span>
+                    <span>
+                      Avg Cost:{" "}
+                      <strong>
+                        {avgUnitCostDec ? `${fmtUnitCost(avgUnitCostDec)} / ${selectedSourceItem.baseUnit}` : "UNCOSTED"}
+                      </strong>
+                    </span>
+                  </>
+                )}
               </div>
             )}
 
             <div className="oysta-grid-2">
-              <label style={{ display: "grid", gap: "0.25rem" }}>
+              <label style={{ display: "grid", gap: "0.25rem", opacity: noStock ? 0.6 : 1 }}>
                 <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>Quantity Taken ({activeUnitLabel})</span>
                 <input
                   value={sourceQty}
                   onChange={(e) => setSourceQty(e.target.value)}
+                  disabled={noStock}
                   required
                   inputMode="decimal"
                   placeholder="e.g. 1 or 4"
-                  style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
+                  style={{
+                    padding: "0.65rem",
+                    border: "1px solid #CBD5E1",
+                    borderRadius: "0.5rem",
+                    backgroundColor: noStock ? "#F1F5F9" : "#FFFFFF",
+                    cursor: noStock ? "not-allowed" : "text",
+                  }}
                 />
               </label>
 
-              <label style={{ display: "grid", gap: "0.25rem" }}>
+              <label style={{ display: "grid", gap: "0.25rem", opacity: noStock ? 0.6 : 1 }}>
                 <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>Unit / Pack</span>
                 <SearchableSelect
                   value={sourcePackId}
                   onChange={setSourcePackId}
+                  disabled={noStock}
                   placeholder={`Base Unit (${selectedSourceItem?.baseUnit ?? "PIECE"})`}
                   searchPlaceholder="Search pack, kg, L..."
                   options={[
@@ -757,6 +813,7 @@ export default function PortioningPage() {
               padding: "0.9rem",
               display: "grid",
               gap: "0.75rem",
+              opacity: noStock ? 0.55 : 1,
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.5rem" }}>
@@ -765,21 +822,22 @@ export default function PortioningPage() {
               </span>
               <button
                 type="button"
+                disabled={noStock}
                 onClick={() => setShowAddItem((v) => !v)}
                 style={{
                   background: "none",
                   border: "none",
-                  color: oystaTheme.colors.orange[600],
+                  color: noStock ? "#94A3B8" : oystaTheme.colors.orange[600],
                   fontWeight: 700,
                   fontSize: "0.8rem",
-                  cursor: "pointer",
+                  cursor: noStock ? "not-allowed" : "pointer",
                 }}
               >
                 + New Portioned Item
               </button>
             </div>
 
-            {showAddItem && (
+            {showAddItem && !noStock && (
               <QuickAddItemForm
                 onCancel={() => setShowAddItem(false)}
                 onCreated={(created: CreatedItemOption) => {
@@ -801,9 +859,16 @@ export default function PortioningPage() {
                     step="1"
                     value={simplePortionCount}
                     onChange={(e) => setSimplePortionCount(e.target.value)}
+                    disabled={noStock}
                     required
                     placeholder="e.g. 20 or 80"
-                    style={{ padding: "0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
+                    style={{
+                      padding: "0.65rem",
+                      border: "1px solid #CBD5E1",
+                      borderRadius: "0.5rem",
+                      backgroundColor: noStock ? "#F1F5F9" : "#FFFFFF",
+                      cursor: noStock ? "not-allowed" : "text",
+                    }}
                   />
                 </label>
 
@@ -815,6 +880,7 @@ export default function PortioningPage() {
                       setSimpleOutputItemId(val);
                       setCustomOutputChosen(val !== sourceItemId);
                     }}
+                    disabled={noStock}
                     required
                     placeholder="Same item (default)"
                     searchPlaceholder="Search item..."
@@ -843,6 +909,7 @@ export default function PortioningPage() {
                       <SearchableSelect
                         value={row.outputItemId}
                         onChange={(val) => updateOutputRow(idx, { outputItemId: val })}
+                        disabled={noStock}
                         required
                         placeholder="Select output item..."
                         searchPlaceholder="Search item..."
@@ -860,9 +927,16 @@ export default function PortioningPage() {
                         min="1"
                         value={row.portionCount}
                         onChange={(e) => updateOutputRow(idx, { portionCount: e.target.value })}
+                        disabled={noStock}
                         required
                         placeholder="e.g. 20"
-                        style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
+                        style={{
+                          padding: "0.55rem",
+                          border: "1px solid #CBD5E1",
+                          borderRadius: "0.45rem",
+                          backgroundColor: noStock ? "#F1F5F9" : "#FFFFFF",
+                          cursor: noStock ? "not-allowed" : "text",
+                        }}
                       />
                     </label>
                     <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
@@ -871,14 +945,21 @@ export default function PortioningPage() {
                         inputMode="decimal"
                         value={row.weightPerPortionBase}
                         onChange={(e) => updateOutputRow(idx, { weightPerPortionBase: e.target.value })}
+                        disabled={noStock}
                         placeholder="Auto"
-                        style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
+                        style={{
+                          padding: "0.55rem",
+                          border: "1px solid #CBD5E1",
+                          borderRadius: "0.45rem",
+                          backgroundColor: noStock ? "#F1F5F9" : "#FFFFFF",
+                          cursor: noStock ? "not-allowed" : "text",
+                        }}
                       />
                     </label>
                     <button
                       type="button"
                       onClick={() => removeOutputRow(idx)}
-                      disabled={outputs.length <= 1}
+                      disabled={noStock || outputs.length <= 1}
                       style={{
                         padding: "0.55rem 0.7rem",
                         borderRadius: "0.45rem",
@@ -886,7 +967,7 @@ export default function PortioningPage() {
                         color: "#991B1B",
                         border: "none",
                         fontWeight: 700,
-                        cursor: outputs.length <= 1 ? "not-allowed" : "pointer",
+                        cursor: noStock || outputs.length <= 1 ? "not-allowed" : "pointer",
                       }}
                     >
                       Remove
@@ -896,6 +977,7 @@ export default function PortioningPage() {
                 <div>
                   <button
                     type="button"
+                    disabled={noStock}
                     onClick={addOutputRow}
                     style={{
                       padding: "0.35rem 0.7rem",
@@ -904,7 +986,7 @@ export default function PortioningPage() {
                       border: "none",
                       fontSize: "0.8rem",
                       fontWeight: 700,
-                      cursor: "pointer",
+                      cursor: noStock ? "not-allowed" : "pointer",
                     }}
                   >
                     + Add Another Cut
@@ -914,7 +996,7 @@ export default function PortioningPage() {
             )}
 
             {/* Live Cost Preview */}
-            {livePreview && (
+            {livePreview && !noStock && (
               <div
                 style={{
                   padding: "0.65rem 0.85rem",
@@ -948,58 +1030,61 @@ export default function PortioningPage() {
           </div>
 
           {/* Optional Toggles */}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", opacity: noStock ? 0.55 : 1 }}>
             <button
               type="button"
+              disabled={noStock}
               onClick={() => setMultiCutOpen((v) => !v)}
               style={{
                 padding: "0.35rem 0.75rem",
                 borderRadius: "999px",
                 border: multiCutOpen ? `1px solid ${oystaTheme.colors.navy[900]}` : "1px solid #CBD5E1",
-                backgroundColor: multiCutOpen ? "#EEF2FF" : "#FFFFFF",
-                color: oystaTheme.colors.navy[900],
+                backgroundColor: noStock ? "#F1F5F9" : multiCutOpen ? "#EEF2FF" : "#FFFFFF",
+                color: noStock ? "#94A3B8" : oystaTheme.colors.navy[900],
                 fontSize: "0.78rem",
                 fontWeight: 700,
-                cursor: "pointer",
+                cursor: noStock ? "not-allowed" : "pointer",
               }}
             >
               {multiCutOpen ? "− Hide multiple cuts" : "+ Split into multiple cuts"}
             </button>
             <button
               type="button"
+              disabled={noStock}
               onClick={() => setWasteOpen((v) => !v)}
               style={{
                 padding: "0.35rem 0.75rem",
                 borderRadius: "999px",
                 border: wasteOpen ? "1px solid #DC2626" : "1px solid #CBD5E1",
-                backgroundColor: wasteOpen ? "#FEF2F2" : "#FFFFFF",
-                color: wasteOpen ? "#991B1B" : oystaTheme.colors.navy[900],
+                backgroundColor: noStock ? "#F1F5F9" : wasteOpen ? "#FEF2F2" : "#FFFFFF",
+                color: noStock ? "#94A3B8" : wasteOpen ? "#991B1B" : oystaTheme.colors.navy[900],
                 fontSize: "0.78rem",
                 fontWeight: 700,
-                cursor: "pointer",
+                cursor: noStock ? "not-allowed" : "pointer",
               }}
             >
               {wasteOpen ? "− Hide spoiled stock" : "+ Record spoiled stock"}
             </button>
             <button
               type="button"
+              disabled={noStock}
               onClick={() => setNotesOpen((v) => !v)}
               style={{
                 padding: "0.35rem 0.75rem",
                 borderRadius: "999px",
                 border: notesOpen ? `1px solid ${oystaTheme.colors.navy[900]}` : "1px solid #CBD5E1",
-                backgroundColor: notesOpen ? "#EEF2FF" : "#FFFFFF",
-                color: oystaTheme.colors.navy[900],
+                backgroundColor: noStock ? "#F1F5F9" : notesOpen ? "#EEF2FF" : "#FFFFFF",
+                color: noStock ? "#94A3B8" : oystaTheme.colors.navy[900],
                 fontSize: "0.78rem",
                 fontWeight: 700,
-                cursor: "pointer",
+                cursor: noStock ? "not-allowed" : "pointer",
               }}
             >
               {notesOpen ? "− Hide note" : "+ Add note"}
             </button>
           </div>
 
-          {wasteOpen && (
+          {wasteOpen && !noStock && (
             <div style={{ backgroundColor: "#FEF2F2", border: "1px solid #FECACA", borderRadius: "0.6rem", padding: "0.8rem", display: "grid", gap: "0.55rem" }}>
               <strong style={{ color: "#991B1B", fontSize: "0.84rem" }}>
                 Spoiled / Bad Stock Loss (optional)
@@ -1011,6 +1096,7 @@ export default function PortioningPage() {
                     inputMode="decimal"
                     value={wasteQtyBase}
                     onChange={(e) => setWasteQtyBase(e.target.value)}
+                    disabled={noStock}
                     placeholder="0"
                     style={{ padding: "0.5rem", border: "1px solid #FCA5A5", borderRadius: "0.4rem", backgroundColor: "#fff" }}
                   />
@@ -1019,6 +1105,7 @@ export default function PortioningPage() {
                   <span>Loss Type</span>
                   <SearchableSelect
                     value={wasteType}
+                    disabled={noStock}
                     onChange={(v) => setWasteType(v as "SPOILAGE" | "PREP_LOSS" | "REJECT")}
                     options={[
                       { value: "SPOILAGE", label: "Spoilage / Gone Bad" },
@@ -1032,6 +1119,7 @@ export default function PortioningPage() {
                   <input
                     value={wasteReason}
                     onChange={(e) => setWasteReason(e.target.value)}
+                    disabled={noStock}
                     placeholder="e.g. Rotten / damaged"
                     style={{ padding: "0.5rem", border: "1px solid #FCA5A5", borderRadius: "0.4rem", backgroundColor: "#fff" }}
                   />
@@ -1040,12 +1128,13 @@ export default function PortioningPage() {
             </div>
           )}
 
-          {notesOpen && (
+          {notesOpen && !noStock && (
             <label style={{ display: "grid", gap: "0.25rem" }}>
               <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>Notes (optional)</span>
               <input
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
+                disabled={noStock}
                 placeholder="e.g. Portioned half box gizzard into 80 pieces"
                 style={{ padding: "0.6rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
               />
@@ -1054,20 +1143,47 @@ export default function PortioningPage() {
 
           <button
             type="submit"
-            disabled={submitting || !sourceLocationId || !destinationLocationId || !sourceItemId}
+            disabled={
+              submitting ||
+              noStock ||
+              !sourceLocationId ||
+              !destinationLocationId ||
+              !sourceItemId ||
+              Boolean(livePreview?.exceedsStock)
+            }
             style={{
               padding: "0.85rem",
               borderRadius: "0.5rem",
-              backgroundColor: oystaTheme.colors.orange[500],
+              backgroundColor: noStock ? "#94A3B8" : oystaTheme.colors.orange[500],
               color: "#FFFFFF",
               fontWeight: 800,
               fontSize: "0.95rem",
               border: "none",
-              cursor: submitting ? "wait" : "pointer",
-              opacity: submitting || !sourceLocationId || !destinationLocationId || !sourceItemId ? 0.65 : 1,
+              cursor:
+                submitting ||
+                noStock ||
+                !sourceLocationId ||
+                !destinationLocationId ||
+                !sourceItemId ||
+                Boolean(livePreview?.exceedsStock)
+                  ? "not-allowed"
+                  : "pointer",
+              opacity:
+                submitting ||
+                noStock ||
+                !sourceLocationId ||
+                !destinationLocationId ||
+                !sourceItemId ||
+                Boolean(livePreview?.exceedsStock)
+                  ? 0.65
+                  : 1,
             }}
           >
-            {submitting ? "Moving to Sub-store 2..." : "Portion & Move to Sub-store 2"}
+            {submitting
+              ? "Moving to Sub-store 2..."
+              : noStock
+                ? "No Stock Available to Portion"
+                : "Portion & Move to Sub-store 2"}
           </button>
 
           {statusMsg && <p style={{ margin: 0, color: oystaTheme.colors.status.ok, fontWeight: 700 }}>{statusMsg}</p>}
