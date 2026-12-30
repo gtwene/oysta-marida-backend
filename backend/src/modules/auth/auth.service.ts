@@ -77,11 +77,7 @@ export async function resolveEffectiveAuthScope(
   auth: AuthContext,
   db: PrismaClient = prisma,
 ): Promise<AuthContext> {
-  if (
-    auth.hasGlobalScope ||
-    !auth.roles.includes("BAR_ATTENDANT") ||
-    (auth.outletIds.length > 0 && auth.locationIds.length > 0)
-  ) {
+  if (auth.hasGlobalScope) {
     return auth;
   }
 
@@ -91,7 +87,7 @@ export async function resolveEffectiveAuthScope(
   const canQueryOutlet = typeof db.outlet?.findFirst === "function";
   const canQueryLocation = typeof db.location?.findMany === "function";
 
-  // If locationIds are set but outletIds are missing, infer outletIds from those locations
+  // 1. If locationIds are set but outletIds are missing, infer outletIds from those locations
   if (locationIds.length > 0 && outletIds.length === 0 && canQueryLocation) {
     const locs = await db.location.findMany({
       where: { id: { in: locationIds }, isActive: true },
@@ -102,8 +98,21 @@ export async function resolveEffectiveAuthScope(
     );
   }
 
-  // Default unscoped BAR_ATTENDANT to Hooch Bar
-  if (outletIds.length === 0 && locationIds.length === 0) {
+  // 2. For any outlet-scoped user (e.g. CHEF, OUTLET_SUPERVISOR, CASHIER), expand outletIds -> locationIds
+  if (outletIds.length > 0 && canQueryLocation) {
+    const outletLocs = await db.location.findMany({
+      where: { outletId: { in: outletIds }, isActive: true },
+      select: { id: true },
+    });
+    const mergedLocs = new Set(locationIds);
+    for (const loc of outletLocs) {
+      mergedLocs.add(loc.id);
+    }
+    locationIds = Array.from(mergedLocs);
+  }
+
+  // 3. Default unscoped BAR_ATTENDANT to Hooch Bar
+  if (auth.roles.includes("BAR_ATTENDANT") && outletIds.length === 0 && locationIds.length === 0) {
     const hoochOutlet = canQueryOutlet
       ? await db.outlet.findFirst({
           where: { code: "HOOCH", isActive: true },

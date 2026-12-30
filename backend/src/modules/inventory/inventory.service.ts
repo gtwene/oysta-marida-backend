@@ -12,7 +12,7 @@ import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
 import { assertLocationScope } from "../auth/auth.middleware.js";
-import type { AuthContext } from "../auth/auth.service.js";
+import { resolveEffectiveAuthScope, type AuthContext } from "../auth/auth.service.js";
 import { executeIdempotent } from "../ledger/idempotency.service.js";
 import { postLedgerEntries } from "../ledger/ledger.service.js";
 
@@ -420,8 +420,9 @@ export async function getBalances(
   filters: { locationId?: string; itemId?: string },
   db: PrismaClient = prisma,
 ) {
+  const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
   if (filters.locationId) {
-    assertLocationScope(auth, filters.locationId);
+    assertLocationScope(effectiveAuth, filters.locationId);
   }
 
   const rows = await db.stockBalance.findMany({
@@ -429,9 +430,14 @@ export async function getBalances(
       item: { isActive: true },
       ...(filters.locationId
         ? { locationId: filters.locationId }
-        : auth.hasGlobalScope
+        : effectiveAuth.hasGlobalScope
           ? {}
-          : { locationId: { in: auth.locationIds } }),
+          : {
+              OR: [
+                { locationId: { in: effectiveAuth.locationIds } },
+                { location: { outletId: { in: effectiveAuth.outletIds } } },
+              ],
+            }),
       ...(filters.itemId ? { itemId: filters.itemId } : {}),
     },
     include: { item: true, location: true },
@@ -1150,13 +1156,19 @@ export async function getStockChain(
   filters: { q?: string; category?: string; handlingMode?: "PASS_THROUGH" | "PROCESSED" },
   db: PrismaClient = prisma,
 ) {
-  const [locations, items, balances] = await Promise.all([
+  const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
+  const [locations, items] = await Promise.all([
     db.location.findMany({
       where: {
         isActive: true,
-        ...(auth.hasGlobalScope
+        ...(effectiveAuth.hasGlobalScope
           ? {}
-          : { OR: [{ id: { in: auth.locationIds } }, { outletId: { in: auth.outletIds } }] }),
+          : {
+              OR: [
+                { id: { in: effectiveAuth.locationIds } },
+                { outletId: { in: effectiveAuth.outletIds } },
+              ],
+            }),
       },
       orderBy: { code: "asc" },
     }),
@@ -1183,12 +1195,17 @@ export async function getStockChain(
       },
       orderBy: { name: "asc" },
     }),
-    db.stockBalance.findMany({
-      where: {
-        ...(auth.hasGlobalScope ? {} : { locationId: { in: auth.locationIds } }),
-      },
-    }),
   ]);
+
+  const locIds = locations.map((l) => l.id);
+  const balances =
+    !effectiveAuth.hasGlobalScope && locIds.length === 0
+      ? []
+      : await db.stockBalance.findMany({
+          where: {
+            ...(effectiveAuth.hasGlobalScope ? {} : { locationId: { in: locIds } }),
+          },
+        });
 
   const locById = new Map(locations.map((l) => [l.id, l]));
   const balancesByItem = new Map<string, typeof balances>();
@@ -1331,8 +1348,9 @@ export async function getDailyStockSummary(
   filters: { date: string; locationId?: string },
   db: PrismaClient = prisma,
 ) {
+  const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
   if (filters.locationId) {
-    assertLocationScope(auth, filters.locationId);
+    assertLocationScope(effectiveAuth, filters.locationId);
   }
   const dayStart = new Date(`${filters.date}T00:00:00.000Z`);
   const dayEnd = new Date(`${filters.date}T23:59:59.999Z`);
@@ -1342,9 +1360,14 @@ export async function getDailyStockSummary(
       isActive: true,
       ...(filters.locationId
         ? { id: filters.locationId }
-        : auth.hasGlobalScope
+        : effectiveAuth.hasGlobalScope
           ? {}
-          : { OR: [{ id: { in: auth.locationIds } }, { outletId: { in: auth.outletIds } }] }),
+          : {
+              OR: [
+                { id: { in: effectiveAuth.locationIds } },
+                { outletId: { in: effectiveAuth.outletIds } },
+              ],
+            }),
     },
   });
   const locIds = locations.map((l) => l.id);

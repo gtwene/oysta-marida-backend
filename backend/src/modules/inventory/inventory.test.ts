@@ -4,6 +4,8 @@ import type { AuthContext } from "../auth/auth.service.js";
 import {
   adjustItemBalanceAndCost,
   clearAllBookQuantities,
+  getBalances,
+  getStockChain,
   listStockBreakdowns,
   listTransfers,
   postStockBreakdown,
@@ -952,5 +954,122 @@ describe("3-Stage Stock Flow Validation (1 → 2 → 3 vs 1 → 3)", () => {
       statusCode: 400,
       message: expect.stringContaining("not directly in Tayiba Kitchen (Sub-store 3)"),
     });
+  });
+});
+
+describe("Outlet-scoped stock visibility (CHEF)", () => {
+  it("shows non-zero Sub-store 3 balances in getStockChain when CHEF has outletIds but empty locationIds", async () => {
+    const chefAuth: AuthContext = {
+      userId: "user-chef-1",
+      username: "chef_tay",
+      fullName: "Tayiba Chef",
+      roles: ["CHEF"],
+      permissions: ["recipes:write", "transfers:create", "waste:create", "stockouts:create", "availability:read"],
+      outletIds: ["outlet-tayiba"],
+      locationIds: [],
+      hasGlobalScope: false,
+    };
+
+    const tayLoc = {
+      id: "loc-tay-kitchen",
+      code: "TAY-KITCHEN",
+      name: "Tayiba Kitchen",
+      outletId: "outlet-tayiba",
+      stockStage: "SUB_STORE_3_OPERATING",
+      isActive: true,
+    };
+
+    const mockDb = {
+      location: {
+        findMany: vi.fn().mockResolvedValue([tayLoc]),
+      },
+      item: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "item-akyeke",
+            code: "000001",
+            name: "Akyeke",
+            category: "Dry Foods",
+            baseUnit: "PIECE",
+            handlingMode: "PASS_THROUGH",
+            isActive: true,
+            packConversions: [],
+          },
+        ]),
+      },
+      stockBalance: {
+        findMany: vi.fn().mockImplementation(async ({ where }: { where: { locationId?: { in: string[] } } }) => {
+          const allowed = where.locationId?.in ?? [];
+          if (allowed.includes("loc-tay-kitchen")) {
+            return [
+              {
+                itemId: "item-akyeke",
+                locationId: "loc-tay-kitchen",
+                bookQty: "10.000000",
+                usableQty: "10.000000",
+                avgUnitCost: "7.00000000",
+              },
+            ];
+          }
+          return [];
+        }),
+      },
+    } as unknown as Parameters<typeof getStockChain>[2];
+
+    const chain = await getStockChain(chefAuth, {}, mockDb);
+    expect(chain.summary.stage3ValueGhs).toBe("70.00");
+    expect(chain.summary.totalValueGhs).toBe("70.00");
+    expect(chain.rows[0]?.stage3.qty).toBe("10.00");
+    expect(chain.rows[0]?.totalQty).toBe("10.00");
+  });
+
+  it("queries balances by OR(locationId, location.outletId) in getBalances for outlet-scoped users", async () => {
+    const chefAuth: AuthContext = {
+      userId: "user-chef-1",
+      username: "chef_tay",
+      fullName: "Tayiba Chef",
+      roles: ["CHEF"],
+      permissions: ["availability:read"],
+      outletIds: ["outlet-tayiba"],
+      locationIds: [],
+      hasGlobalScope: false,
+    };
+
+    const findManyBalances = vi.fn().mockResolvedValue([
+      {
+        itemId: "item-akyeke",
+        locationId: "loc-tay-kitchen",
+        bookQty: "10.000000",
+        usableQty: "10.000000",
+        reservedQty: "0.000000",
+        avgUnitCost: "7.00000000",
+        lastEventAt: new Date("2027-01-08T12:00:00.000Z"),
+        item: { code: "000001", name: "Akyeke", category: "Dry Foods", baseUnit: "PIECE" },
+        location: { code: "TAY-KITCHEN", stockStage: "SUB_STORE_3_OPERATING" },
+      },
+    ]);
+
+    const mockDb = {
+      location: {
+        findMany: vi.fn().mockResolvedValue([{ id: "loc-tay-kitchen" }]),
+      },
+      stockBalance: {
+        findMany: findManyBalances,
+      },
+    } as unknown as Parameters<typeof getBalances>[2];
+
+    const balances = await getBalances(chefAuth, {}, mockDb);
+    expect(balances).toHaveLength(1);
+    expect(balances[0]?.bookQty).toBe("10.000000");
+    expect(findManyBalances).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [
+            { locationId: { in: ["loc-tay-kitchen"] } },
+            { location: { outletId: { in: ["outlet-tayiba"] } } },
+          ],
+        }),
+      }),
+    );
   });
 });

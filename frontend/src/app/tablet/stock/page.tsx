@@ -368,6 +368,14 @@ export default function TabletStockPage() {
             <p style={{ margin: "0.15rem 0 0", color: oystaTheme.colors.status.neutral, fontSize: "0.84rem" }}>
               Sub-store 1 (Bulk/Receiving) → Sub-store 2 (Processed/Portioned) → Sub-store 3 (Operating Units) with zero double counting.
             </p>
+            {locations.length > 0 && (
+              <p style={{ margin: "0.25rem 0 0", color: oystaTheme.colors.navy[700], fontSize: "0.78rem", fontWeight: 600 }}>
+                Viewing stock for:{" "}
+                {locations.length <= 3
+                  ? locations.map((l) => l.name).join(", ")
+                  : `All ${fmtInt(locations.length)} locations in your scope`}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -385,6 +393,23 @@ export default function TabletStockPage() {
             Refresh
           </button>
         </div>
+
+        {!loading && locations.length === 0 && (
+          <div
+            style={{
+              padding: "0.75rem 0.95rem",
+              borderRadius: "0.55rem",
+              backgroundColor: "#FFFBEB",
+              border: "1px solid #FDE68A",
+              color: "#92400E",
+              fontSize: "0.85rem",
+              fontWeight: 700,
+            }}
+          >
+            No store or kitchen locations are assigned to your account yet. Ask Super Admin to assign your Outlet or
+            Location Scope under Users &amp; Locations, then sign out and sign back in.
+          </div>
+        )}
 
         {/* Clickable Store Stage KPI Cards */}
         {chainSummary && (
