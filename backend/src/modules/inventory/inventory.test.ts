@@ -534,4 +534,109 @@ describe("Slices 4 & 5: Atomic Transfers (T03)", () => {
       totalValueGhs: "50.00",
     });
   });
+
+  it("supports the 2-step Move-to-Sub-store-2 then Portion-in-Sub-store-2 flow with exact value conservation", async () => {
+    const balances = new Map<string, { id: string; itemId: string; locationId: string; bookQty: string; usableQty: string; avgUnitCost: string }>([
+      [
+        "item-gizzard:loc-sub1",
+        {
+          id: "bal-g1",
+          itemId: "item-gizzard",
+          locationId: "loc-sub1",
+          bookQty: "4.000000",
+          usableQty: "4.000000",
+          avgUnitCost: "12.50000000",
+        },
+      ],
+    ]);
+
+    const mockTx = {
+      idempotencyRecord: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      item: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
+          if (where.id === "item-gizzard") {
+            return { id: "item-gizzard", code: "000010", name: "Gizzard", baseUnit: "PIECE", isActive: true };
+          }
+          if (where.id === "item-gizzard-portion") {
+            return { id: "item-gizzard-portion", code: "000011", name: "Gizzard (Portion)", baseUnit: "PIECE", isActive: true };
+          }
+          return null;
+        }),
+      },
+      location: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
+          id: where.id,
+          code: where.id === "loc-sub1" ? "CENTRAL-STORE" : "CENTRAL-PROCESSED",
+          isActive: true,
+          allowNegativeStock: false,
+        })),
+      },
+      stockBalance: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { itemId_locationId: { itemId: string; locationId: string } } }) => {
+          return balances.get(`${where.itemId_locationId.itemId}:${where.itemId_locationId.locationId}`) ?? null;
+        }),
+        create: vi.fn().mockImplementation(async ({ data }: { data: { id: string; itemId: string; locationId: string; bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          balances.set(`${data.itemId}:${data.locationId}`, data);
+          return data;
+        }),
+        update: vi.fn().mockImplementation(async ({ where, data }: { where: { id: string }; data: { bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          for (const [k, v] of balances.entries()) {
+            if (v.id === where.id) {
+              balances.set(k, { ...v, ...data });
+              return balances.get(k);
+            }
+          }
+          return null;
+        }),
+      },
+      transfer: { create: vi.fn().mockImplementation(async ({ data }: { data: unknown }) => data) },
+      ledgerEvent: { create: vi.fn().mockImplementation(async ({ data }: { data: unknown }) => ({ ...(data as object), postedAt: new Date() })) },
+      auditEvent: { create: vi.fn() },
+    };
+
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof postTransfer>[2];
+
+    const scopedAuth = { ...adminAuth, locationIds: ["loc-sub1", "loc-sub2"] };
+
+    // Step 1: Move 4 packs from Main Store (loc-sub1) -> Sub-store 2 (loc-sub2)
+    const trf = await postTransfer(
+      {
+        requestId: "0194-step1-move-sub2",
+        businessDate: "2027-01-08",
+        sourceLocationId: "loc-sub1",
+        destinationLocationId: "loc-sub2",
+        transferType: "TRANSFER",
+        reason: "Moved to Sub-store 2 for portioning",
+        lines: [{ itemId: "item-gizzard", inputQty: "4" }],
+      },
+      scopedAuth,
+      mockDb,
+    );
+    expect(trf.statusCode).toBe(201);
+    expect(new Decimal(balances.get("item-gizzard:loc-sub1")!.bookQty).toNumber()).toBe(0);
+    expect(new Decimal(balances.get("item-gizzard:loc-sub2")!.bookQty).toNumber()).toBe(4);
+    expect(new Decimal(balances.get("item-gizzard:loc-sub2")!.avgUnitCost).toNumber()).toBe(12.5);
+
+    // Step 2: Portion in-place inside Sub-store 2 (loc-sub2 -> loc-sub2)
+    const bd = await postStockBreakdown(
+      {
+        requestId: "0194-step2-portion-sub2",
+        businessDate: "2027-01-08",
+        sourceLocationId: "loc-sub2",
+        destinationLocationId: "loc-sub2",
+        sourceItemId: "item-gizzard",
+        sourceQty: "4",
+        outputs: [{ outputItemId: "item-gizzard-portion", portionCount: 80 }],
+      },
+      scopedAuth,
+      mockDb as unknown as Parameters<typeof postStockBreakdown>[2],
+    );
+    expect(bd.statusCode).toBe(201);
+    expect((bd.body as { transferredValueGhs: string }).transferredValueGhs).toBe("50.00");
+    expect(new Decimal(balances.get("item-gizzard:loc-sub2")!.bookQty).toNumber()).toBe(0);
+    expect(new Decimal(balances.get("item-gizzard-portion:loc-sub2")!.bookQty).toNumber()).toBe(80);
+    expect(new Decimal(balances.get("item-gizzard-portion:loc-sub2")!.avgUnitCost).toNumber()).toBe(0.625);
+  });
 });
