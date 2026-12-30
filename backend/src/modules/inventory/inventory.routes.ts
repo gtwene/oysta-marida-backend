@@ -12,6 +12,7 @@ import {
   getDailyStockSummary,
   getStockChain,
   listRequisitions,
+  listStockBreakdowns,
   postStockBreakdown,
   postTransfer,
 } from "./inventory.service.js";
@@ -166,6 +167,25 @@ inventoryRouter.get(
   },
 );
 
+inventoryRouter.get(
+  "/breakdowns",
+  authenticate,
+  requirePermission("transfers:create"),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const query = z
+        .object({
+          limit: z.coerce.number().int().min(1).max(200).optional(),
+        })
+        .parse(req.query);
+      const result = await listStockBreakdowns(query, req.auth!);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 inventoryRouter.post(
   "/breakdown",
   authenticate,
@@ -191,7 +211,7 @@ inventoryRouter.post(
               z.object({
                 outputItemId: z.string().uuid(),
                 portionCount: z.number().int().positive(),
-                weightPerPortionBase: z.string(),
+                weightPerPortionBase: z.string().optional(),
               }),
             )
             .min(1),

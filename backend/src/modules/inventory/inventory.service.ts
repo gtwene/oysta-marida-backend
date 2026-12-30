@@ -409,7 +409,7 @@ export interface StockBreakdownInput {
   outputs: Array<{
     outputItemId: string;
     portionCount: number;
-    weightPerPortionBase: string;
+    weightPerPortionBase?: string;
   }>;
 }
 
@@ -505,13 +505,22 @@ export async function postStockBreakdown(
         if (out.portionCount <= 0) {
           throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Portion count must be positive");
         }
-        const weightPerPortion = new Decimal(out.weightPerPortionBase);
-        if (weightPerPortion.lte(0)) {
-          throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Weight per portion must be positive");
-        }
         const outItem = await tx.item.findUnique({ where: { id: out.outputItemId } });
         if (!outItem || !outItem.isActive) {
           throw new AppError(404, ErrorCode.NOT_FOUND, `Output item ${out.outputItemId} not found or inactive`);
+        }
+
+        const rawWeight = out.weightPerPortionBase?.trim();
+        let weightPerPortion: Decimal;
+        if (rawWeight && rawWeight.length > 0) {
+          weightPerPortion = new Decimal(rawWeight);
+          if (weightPerPortion.lte(0)) {
+            throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Weight per portion must be positive");
+          }
+        } else if (outItem.baseUnit !== "PIECE" && input.outputs.length === 1) {
+          weightPerPortion = goodConsumedQty.div(out.portionCount);
+        } else {
+          weightPerPortion = new Decimal(1);
         }
 
         const outputWeight = weightPerPortion.mul(out.portionCount);
@@ -672,6 +681,198 @@ export async function postStockBreakdown(
       };
     },
   );
+}
+
+export interface StockBreakdownOutputRow {
+  itemName: string;
+  itemCode: string;
+  baseUnit: string;
+  portionCount: string;
+  outputBaseQty: string;
+  unitCostGhs: string;
+  totalValueGhs: string;
+}
+
+export interface StockBreakdownHistoryRow {
+  id: string;
+  businessDate: string;
+  postedAt: string;
+  sourceLocationName: string;
+  sourceLocationCode: string;
+  destinationLocationName: string;
+  destinationLocationCode: string;
+  sourceItemName: string;
+  sourceItemCode: string;
+  sourceBaseUnit: string;
+  sourcePackName: string | null;
+  sourceQty: string;
+  sourceBaseQty: string;
+  sourceValueGhs: string;
+  wasteQtyBase: string;
+  wasteValueGhs: string;
+  outputs: StockBreakdownOutputRow[];
+  reason: string | null;
+  postedByName: string;
+}
+
+export async function listStockBreakdowns(
+  query: { limit?: number },
+  auth: AuthContext,
+  db: PrismaClient = prisma,
+): Promise<{ rows: StockBreakdownHistoryRow[] }> {
+  if (!auth.hasGlobalScope && auth.locationIds.length === 0) {
+    return { rows: [] };
+  }
+
+  const limit = Math.min(Math.max(1, query.limit ?? 50), 200);
+  const events = await db.ledgerEvent.findMany({
+    where: {
+      refType: "BREAKDOWN",
+      ...(auth.hasGlobalScope ? {} : { locationId: { in: auth.locationIds } }),
+    },
+    orderBy: [{ postedAt: "desc" }, { createdAt: "desc" }],
+    take: limit * 4,
+    include: {
+      item: { select: { id: true, code: true, name: true, baseUnit: true } },
+      location: { select: { id: true, code: true, name: true, stockStage: true } },
+      packConversion: { select: { id: true, packName: true, baseUnitsPerPack: true } },
+    },
+  });
+
+  if (events.length === 0) {
+    return { rows: [] };
+  }
+
+  const grouped = new Map<string, typeof events>();
+  for (const ev of events) {
+    const existing = grouped.get(ev.refId);
+    if (existing) {
+      existing.push(ev);
+    } else if (grouped.size < limit) {
+      grouped.set(ev.refId, [ev]);
+    }
+  }
+
+  const requestIds = Array.from(
+    new Set(
+      Array.from(grouped.values())
+        .map((list) => list[0]?.requestId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+
+  const wasteByRequest = new Map<string, { qty: Decimal; value: Decimal }>();
+  if (requestIds.length > 0) {
+    const wasteEvents = await db.ledgerEvent.findMany({
+      where: {
+        eventType: "WASTE",
+        requestId: { in: requestIds },
+        ...(auth.hasGlobalScope ? {} : { locationId: { in: auth.locationIds } }),
+      },
+      select: {
+        requestId: true,
+        baseQtyDelta: true,
+        totalCost: true,
+      },
+    });
+    for (const w of wasteEvents) {
+      const prev = wasteByRequest.get(w.requestId) ?? {
+        qty: new Decimal(0),
+        value: new Decimal(0),
+      };
+      wasteByRequest.set(w.requestId, {
+        qty: prev.qty.plus(new Decimal(w.baseQtyDelta.toString()).abs()),
+        value: prev.value.plus(new Decimal(w.totalCost.toString()).abs()),
+      });
+    }
+  }
+
+  const actorIds = Array.from(
+    new Set(
+      Array.from(grouped.values())
+        .map((list) => list[0]?.postedById)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+
+  const userMap = new Map<string, string>();
+  if (actorIds.length > 0) {
+    const users = await db.user.findMany({
+      where: { id: { in: actorIds } },
+      select: { id: true, fullName: true, username: true },
+    });
+    for (const u of users) {
+      userMap.set(u.id, u.fullName || u.username);
+    }
+  }
+
+  const rows: StockBreakdownHistoryRow[] = [];
+  for (const [refId, list] of grouped.entries()) {
+    const consume = list.find((e) => e.eventType === "PRODUCTION_CONSUME");
+    const outputEvents = list.filter((e) => e.eventType === "PRODUCTION_OUTPUT");
+    const anchor = consume ?? outputEvents[0] ?? list[0]!;
+    const waste = wasteByRequest.get(anchor.requestId);
+
+    const consumeBaseQty = consume
+      ? new Decimal(consume.baseQtyDelta.toString()).abs()
+      : new Decimal(0);
+    const consumeValue = consume
+      ? new Decimal(consume.totalCost.toString()).abs()
+      : new Decimal(0);
+    const wasteQty = waste?.qty ?? new Decimal(0);
+    const wasteValue = waste?.value ?? new Decimal(0);
+    const totalSourceBaseQty = consumeBaseQty.plus(wasteQty);
+    const totalSourceValue = consumeValue.plus(wasteValue);
+
+    const sourceQtyDec = consume?.inputQty
+      ? new Decimal(consume.inputQty.toString())
+      : totalSourceBaseQty;
+
+    const firstOutput = outputEvents[0];
+    const outputs: StockBreakdownOutputRow[] = outputEvents.map((ev) => {
+      const outBaseQty = new Decimal(ev.baseQtyDelta.toString()).abs();
+      const portionCountDec = ev.inputQty ? new Decimal(ev.inputQty.toString()).abs() : outBaseQty;
+      const outValue = new Decimal(ev.totalCost.toString()).abs();
+      const unitCostDec = portionCountDec.gt(0) ? outValue.div(portionCountDec) : new Decimal(0);
+      const unitCostGhs =
+        unitCostDec.gt(0) && unitCostDec.lt("0.01")
+          ? unitCostDec.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4)
+          : unitCostDec.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
+      return {
+        itemName: ev.item.name,
+        itemCode: ev.item.code,
+        baseUnit: ev.item.baseUnit,
+        portionCount: portionCountDec.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toString(),
+        outputBaseQty: outBaseQty.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+        unitCostGhs,
+        totalValueGhs: outValue.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+      };
+    });
+
+    rows.push({
+      id: refId,
+      businessDate: anchor.businessDate.toISOString().slice(0, 10),
+      postedAt: anchor.postedAt.toISOString(),
+      sourceLocationName: consume?.location.name ?? anchor.location.name,
+      sourceLocationCode: consume?.location.code ?? anchor.location.code,
+      destinationLocationName: firstOutput?.location.name ?? anchor.location.name,
+      destinationLocationCode: firstOutput?.location.code ?? anchor.location.code,
+      sourceItemName: consume?.item.name ?? anchor.item.name,
+      sourceItemCode: consume?.item.code ?? anchor.item.code,
+      sourceBaseUnit: consume?.item.baseUnit ?? anchor.item.baseUnit,
+      sourcePackName: consume?.packConversion?.packName ?? null,
+      sourceQty: sourceQtyDec.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+      sourceBaseQty: totalSourceBaseQty.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+      sourceValueGhs: totalSourceValue.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+      wasteQtyBase: wasteQty.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+      wasteValueGhs: wasteValue.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2),
+      outputs,
+      reason: consume?.reason ?? anchor.reason ?? null,
+      postedByName: userMap.get(anchor.postedById) ?? "Unknown",
+    });
+  }
+
+  return { rows };
 }
 
 export async function getStockChain(

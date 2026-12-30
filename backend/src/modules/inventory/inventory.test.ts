@@ -1,7 +1,13 @@
 import { Decimal } from "@oysta/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "../auth/auth.service.js";
-import { adjustItemBalanceAndCost, clearAllBookQuantities, postStockBreakdown, postTransfer } from "./inventory.service.js";
+import {
+  adjustItemBalanceAndCost,
+  clearAllBookQuantities,
+  listStockBreakdowns,
+  postStockBreakdown,
+  postTransfer,
+} from "./inventory.service.js";
 
 const adminAuth: AuthContext = {
   userId: "00000000-0000-4000-8000-000000000099",
@@ -374,5 +380,158 @@ describe("Slices 4 & 5: Atomic Transfers (T03)", () => {
 
     expect(createAudit).toHaveBeenCalledTimes(1);
     expect(createAudit.mock.calls[0]![0].data.action).toBe("BULK_CLEAR_BOOK_QTY");
+  });
+
+  it("supports simplified portioning with omitted weightPerPortionBase (4 packs @ GHS 12.50 -> 80 portions @ GHS 0.625)", async () => {
+    const balances = new Map<string, { id: string; bookQty: string; usableQty: string; avgUnitCost: string }>([
+      ["item-gizzard:loc-sub1", { id: "bal-g1", bookQty: "4.000000", usableQty: "4.000000", avgUnitCost: "12.50000000" }],
+    ]);
+
+    const mockTx = {
+      idempotencyRecord: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      item: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
+          if (where.id === "item-gizzard") {
+            return { id: "item-gizzard", code: "000010", name: "Gizzard", baseUnit: "PIECE", isActive: true };
+          }
+          if (where.id === "item-gizzard-portion") {
+            return { id: "item-gizzard-portion", code: "000011", name: "Gizzard (Portion)", baseUnit: "PIECE", isActive: true };
+          }
+          return null;
+        }),
+      },
+      location: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
+          id: where.id,
+          code: where.id === "loc-sub1" ? "CENTRAL-STORE" : "CENTRAL-PROCESSED",
+          isActive: true,
+          allowNegativeStock: false,
+        })),
+      },
+      stockBalance: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { itemId_locationId: { itemId: string; locationId: string } } }) => {
+          return balances.get(`${where.itemId_locationId.itemId}:${where.itemId_locationId.locationId}`) ?? null;
+        }),
+        create: vi.fn().mockImplementation(async ({ data }: { data: { id: string; itemId: string; locationId: string; bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          balances.set(`${data.itemId}:${data.locationId}`, data);
+          return data;
+        }),
+        update: vi.fn().mockImplementation(async ({ where, data }: { where: { id: string }; data: { bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          for (const [k, v] of balances.entries()) {
+            if (v.id === where.id) {
+              balances.set(k, { ...v, ...data });
+              return balances.get(k);
+            }
+          }
+          return null;
+        }),
+      },
+      ledgerEvent: { create: vi.fn().mockImplementation(async ({ data }: { data: unknown }) => ({ ...(data as object), postedAt: new Date() })) },
+      auditEvent: { create: vi.fn() },
+    };
+
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof postStockBreakdown>[2];
+
+    const res = await postStockBreakdown(
+      {
+        requestId: "0194-gizzard-simple-01",
+        businessDate: "2027-01-08",
+        sourceLocationId: "loc-sub1",
+        destinationLocationId: "loc-sub2",
+        sourceItemId: "item-gizzard",
+        sourceQty: "4",
+        outputs: [{ outputItemId: "item-gizzard-portion", portionCount: 80 }],
+      },
+      { ...adminAuth, locationIds: ["loc-sub1", "loc-sub2"] },
+      mockDb,
+    );
+
+    expect(res.statusCode).toBe(201);
+    const body = res.body as { transferredValueGhs: string };
+    expect(body.transferredValueGhs).toBe("50.00");
+    expect(new Decimal(balances.get("item-gizzard:loc-sub1")!.bookQty).toNumber()).toBe(0);
+    expect(new Decimal(balances.get("item-gizzard-portion:loc-sub2")!.bookQty).toNumber()).toBe(80);
+    expect(new Decimal(balances.get("item-gizzard-portion:loc-sub2")!.avgUnitCost).toNumber()).toBe(0.625);
+  });
+
+  it("groups BREAKDOWN ledger events and optional WASTE events in listStockBreakdowns with exact Decimal values", async () => {
+    const findManyLedger = vi
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          id: "ev-out",
+          refId: "bd-1",
+          requestId: "req-bd-1",
+          businessDate: new Date("2027-01-08T00:00:00.000Z"),
+          postedAt: new Date("2027-01-08T10:30:00.000Z"),
+          eventType: "PRODUCTION_OUTPUT",
+          baseQtyDelta: "80.000000",
+          inputQty: "80.000000",
+          totalCost: "50.0000",
+          reason: "Portioned gizzard",
+          postedById: "user-1",
+          item: { id: "item-2", code: "000011", name: "Gizzard (Portion)", baseUnit: "PIECE" },
+          location: { id: "loc-s2", code: "CENTRAL-PROCESSED", name: "Main Store — Processed & Portioned", stockStage: "SUB_STORE_2_PROCESSED" },
+          packConversion: null,
+        },
+        {
+          id: "ev-in",
+          refId: "bd-1",
+          requestId: "req-bd-1",
+          businessDate: new Date("2027-01-08T00:00:00.000Z"),
+          postedAt: new Date("2027-01-08T10:30:00.000Z"),
+          eventType: "PRODUCTION_CONSUME",
+          baseQtyDelta: "-4.000000",
+          inputQty: "0.500000",
+          totalCost: "-50.0000",
+          reason: "Portioned gizzard",
+          postedById: "user-1",
+          item: { id: "item-1", code: "000010", name: "Gizzard", baseUnit: "PIECE" },
+          location: { id: "loc-s1", code: "CENTRAL-STORE", name: "Central Stores", stockStage: "SUB_STORE_1_BULK" },
+          packConversion: { id: "pk-1", packName: "Full Box (8 packs)", baseUnitsPerPack: "8.000000" },
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          requestId: "req-bd-1",
+          baseQtyDelta: "-1.000000",
+          totalCost: "-12.5000",
+        },
+      ]);
+
+    const findManyUsers = vi.fn().mockResolvedValue([
+      { id: "user-1", fullName: "Kwame Mensah", username: "kwame" },
+    ]);
+
+    const mockDb = {
+      ledgerEvent: { findMany: findManyLedger },
+      user: { findMany: findManyUsers },
+    } as unknown as Parameters<typeof listStockBreakdowns>[2];
+
+    const res = await listStockBreakdowns({ limit: 20 }, adminAuth, mockDb);
+
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0]).toMatchObject({
+      id: "bd-1",
+      businessDate: "2027-01-08",
+      sourceLocationName: "Central Stores",
+      destinationLocationName: "Main Store — Processed & Portioned",
+      sourceItemName: "Gizzard",
+      sourcePackName: "Full Box (8 packs)",
+      sourceQty: "0.5",
+      sourceBaseQty: "5",
+      sourceValueGhs: "62.50",
+      wasteQtyBase: "1",
+      wasteValueGhs: "12.50",
+      postedByName: "Kwame Mensah",
+    });
+    expect(res.rows[0]!.outputs[0]).toMatchObject({
+      itemName: "Gizzard (Portion)",
+      portionCount: "80",
+      unitCostGhs: "0.63",
+      totalValueGhs: "50.00",
+    });
   });
 });
