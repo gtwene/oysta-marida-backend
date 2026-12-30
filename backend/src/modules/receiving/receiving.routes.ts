@@ -22,7 +22,7 @@ const postReceiptSchema = z.object({
       orderedQty: z.string().optional(),
       acceptedQty: z.string(),
       rejectedQty: z.string().optional(),
-      unitCost: z.string(),
+      unitCost: z.string().optional(),
       lotNumber: z.string().optional(),
       expiryDate: z.string().optional(),
       rejectReason: z.string().optional(),

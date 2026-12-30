@@ -15,7 +15,7 @@ export interface ReceiptLineInput {
   orderedQty?: string;
   acceptedQty: string;
   rejectedQty?: string;
-  unitCost: string; // Cost per pack (if packConversionId) or per base unit
+  unitCost?: string; // Optional: if omitted, server resolves latest CostVersion per base unit
   lotNumber?: string;
   expiryDate?: string;
   rejectReason?: string;
@@ -86,16 +86,36 @@ export async function postGoodsReceipt(
         }
 
         let baseAccepted = accepted;
-        let unitCostPerBase = new Decimal(line.unitCost);
+        let packFactor: Decimal | null = null;
 
         if (line.packConversionId) {
           const pack = await tx.packConversion.findUnique({ where: { id: line.packConversionId } });
           if (!pack || pack.itemId !== item.id || !pack.isActive) {
             throw new AppError(400, ErrorCode.INVALID_UNIT, `Invalid pack conversion for ${item.code}`);
           }
-          const factor = new Decimal(pack.baseUnitsPerPack.toString());
-          baseAccepted = convertPackToBase(accepted, factor);
-          unitCostPerBase = unitCostPerBase.div(factor);
+          packFactor = new Decimal(pack.baseUnitsPerPack.toString());
+          baseAccepted = convertPackToBase(accepted, packFactor);
+        }
+
+        let unitCostPerBase: Decimal;
+        if (line.unitCost !== undefined && line.unitCost.trim() !== "") {
+          unitCostPerBase = new Decimal(line.unitCost);
+          if (packFactor) {
+            unitCostPerBase = unitCostPerBase.div(packFactor);
+          }
+        } else {
+          const latestCost = await tx.costVersion.findFirst({
+            where: { itemId: item.id, status: { not: "SUPERSEDED" } },
+            orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
+          });
+          if (!latestCost) {
+            throw new AppError(
+              400,
+              ErrorCode.VALIDATION_ERROR,
+              `${item.name} (${item.code}) has no unit cost set in Stock Items yet. Set its cost under Stock Items (Add/Edit) before receiving.`,
+            );
+          }
+          unitCostPerBase = new Decimal(latestCost.unitCostPerBase.toString());
         }
 
         let lotId: string | null = null;
