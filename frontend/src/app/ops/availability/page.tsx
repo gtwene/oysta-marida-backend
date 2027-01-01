@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { oystaTheme } from "@oysta/ui";
+import { AuthGuard } from "../../../components/AuthGuard";
 import { Modal } from "../../../components/Modal";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
@@ -338,7 +339,8 @@ export default function CashierAvailabilityPage() {
   const mainStoreCount = (summary?.inMainStoreReady ?? 0) + (summary?.inMainStoreBulk ?? 0);
 
   return (
-    <div style={{ display: "grid", gap: "1.2rem" }}>
+    <AuthGuard requiredPermission="availability:read">
+      <div style={{ display: "grid", gap: "1.2rem" }}>
       {/* Header */}
       <div className="oysta-page-header">
         <div>
@@ -917,6 +919,7 @@ export default function CashierAvailabilityPage() {
           </div>
         )}
       </Modal>
-    </div>
+      </div>
+    </AuthGuard>
   );
 }

@@ -8,6 +8,7 @@ import {
   HorizontalRankChart,
   StackedActivityChart,
 } from "../../components/AnalyticsCharts";
+import { AuthGuard } from "../../components/AuthGuard";
 import { PageLoader } from "../../components/PageLoader";
 import { useRealtimeRefresh } from "../../hooks/useRealtimeRefresh";
 import type { MyAnalyticsResponse } from "../../lib/analytics-types";
@@ -122,7 +123,8 @@ export default function TabletHomePage() {
   const ops = analytics?.operations;
 
   return (
-    <div style={{ display: "grid", gap: "1.2rem" }}>
+    <AuthGuard>
+      <div style={{ display: "grid", gap: "1.2rem" }}>
       <header style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.75rem" }}>
         <div>
           <h1 style={{ color: oystaTheme.colors.navy[900], fontSize: "1.5rem", fontWeight: 800, margin: 0 }}>
@@ -527,6 +529,7 @@ export default function TabletHomePage() {
           </section>
         </>
       )}
-    </div>
+      </div>
+    </AuthGuard>
   );
 }
