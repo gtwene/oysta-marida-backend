@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { inferStockStage } from "../../../components/LocationPicker";
+import { Modal } from "../../../components/Modal";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
@@ -203,7 +204,7 @@ export default function TabletSalesClosePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [cartQty, setCartQty] = useState<Record<string, number>>({});
-  const [expandedRecipeVariantId, setExpandedRecipeVariantId] = useState<string | null>(null);
+  const [ingredientsModalVariantId, setIngredientsModalVariantId] = useState<string | null>(null);
   const [insufficientStockError, setInsufficientStockError] = useState<InsufficientStockState | null>(null);
   const [requestingKey, setRequestingKey] = useState<string | null>(null);
   const [requestedByItemId, setRequestedByItemId] = useState<Record<string, { reqNumber: string; requestedAt: string }>>({});
@@ -527,6 +528,10 @@ export default function TabletSalesClosePage() {
     () => new Map(allPunchItems.map((i) => [i.variantId, i])),
     [allPunchItems],
   );
+
+  const ingredientsModalItem = ingredientsModalVariantId
+    ? punchItemByVariantId.get(ingredientsModalVariantId) ?? null
+    : null;
 
   // Live cross-item ingredient consumption from the current ticket
   const consumedByLocItem = useMemo(() => {
@@ -1990,7 +1995,6 @@ export default function TabletSalesClosePage() {
                     {filteredPunchItems.map((item) => {
                       const qty = cartQty[item.variantId] ?? 0;
                       const isSelected = qty > 0;
-                      const isExpanded = expandedRecipeVariantId === item.variantId;
                       const stockState = getLiveStockState(item);
                       const isOos = stockState.isOutOfStock;
                       const cardLocId =
@@ -2173,83 +2177,41 @@ export default function TabletSalesClosePage() {
                                 </span>
                               )}
 
-                              {item.recipeLineCount > 0 && (
+                              {(item.recipeLineCount > 0 ||
+                                item.missingIngredients.length > 0 ||
+                                item.requiredIngredients.length > 0) && (
                                 <button
                                   type="button"
-                                  title={item.recipeIngredients
-                                    .map((ri) => `${ri.itemName} ${ri.quantity}${ri.unit}`)
-                                    .join(", ")}
-                                  onClick={() =>
-                                    setExpandedRecipeVariantId(isExpanded ? null : item.variantId)
-                                  }
+                                  title="View ingredients and Sub-store 3 stock status"
+                                  onClick={() => setIngredientsModalVariantId(item.variantId)}
                                   style={{
-                                    border: "none",
-                                    background: isExpanded ? "#E2E8F0" : "#F1F5F9",
-                                    color: "#475569",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "0.24rem",
+                                    border: isOos ? "1px solid #FECACA" : "1px solid #E2E8F0",
+                                    background: isOos ? "#FEE2E2" : "#F1F5F9",
+                                    color: isOos ? "#991B1B" : "#475569",
                                     borderRadius: "999px",
-                                    padding: "0.16rem 0.5rem",
+                                    padding: "0.18rem 0.54rem",
                                     fontSize: "0.68rem",
-                                    fontWeight: 600,
+                                    fontWeight: 700,
                                     cursor: "pointer",
+                                    whiteSpace: "nowrap",
                                   }}
                                 >
-                                  {fmtInt(item.recipeLineCount)} ingredients
+                                  <span>
+                                    {item.recipeLineCount > 0
+                                      ? `${fmtInt(item.recipeLineCount)} ingredients`
+                                      : isOos && item.missingIngredients.length > 0
+                                        ? `${fmtInt(item.missingIngredients.length)} missing`
+                                        : `${fmtInt(item.requiredIngredients.length)} ingredients`}
+                                  </span>
+                                  <span aria-hidden="true" style={{ fontSize: "0.72rem", lineHeight: 1 }}>
+                                    ›
+                                  </span>
                                 </button>
                               )}
                             </div>
-
-                            {isOos && item.missingIngredients.length > 0 && (
-                              <div
-                                style={{
-                                  padding: "0.45rem 0.55rem",
-                                  borderRadius: "0.45rem",
-                                  backgroundColor: "#FEF2F2",
-                                  border: "1px solid #FECACA",
-                                  fontSize: "0.71rem",
-                                  color: "#991B1B",
-                                  fontWeight: 600,
-                                  lineHeight: 1.35,
-                                }}
-                              >
-                                Missing:{" "}
-                                {item.missingIngredients
-                                  .map((m) => `${m.itemName} (${fmtCompactQty(m.availableQty)} ${m.baseUnit})`)
-                                  .join(", ")}
-                              </div>
-                            )}
-
-                            {isExpanded && item.recipeIngredients.length > 0 && (
-                              <div
-                                style={{
-                                  marginTop: "0.15rem",
-                                  padding: "0.5rem 0.6rem",
-                                  borderRadius: "0.5rem",
-                                  backgroundColor: "#F8FAFC",
-                                  border: "1px solid #E2E8F0",
-                                  fontSize: "0.72rem",
-                                  color: "#475569",
-                                  display: "grid",
-                                  gap: "0.16rem",
-                                }}
-                              >
-                                {item.recipeIngredients.map((ri, idx) => (
-                                  <div
-                                    key={idx}
-                                    style={{
-                                      color: ri.isOutOfStock ? "#B91C1C" : "#475569",
-                                      fontWeight: ri.isOutOfStock ? 700 : 400,
-                                    }}
-                                  >
-                                    • {ri.itemName} ({ri.quantity}
-                                    {ri.unit}
-                                    {ri.isOptionalGarnish ? ", garnish" : ""})
-                                    {ri.availableQty !== null && ri.availableQty !== undefined
-                                      ? ` — ${fmtCompactQty(ri.availableQty)} ${ri.baseUnit ?? ri.unit} in stock`
-                                      : ""}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
                           </div>
 
                           {/* Out-of-stock cards block punch-in completely and show immediate Request Stock Now */}
@@ -2527,10 +2489,12 @@ export default function TabletSalesClosePage() {
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
+                    gap: "0.5rem",
+                    minWidth: 0,
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                    <h2 style={{ margin: 0, fontSize: "0.96rem", fontWeight: 800, color: "#FFFFFF" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0 }}>
+                    <h2 style={{ margin: 0, fontSize: "0.96rem", fontWeight: 800, color: "#FFFFFF", whiteSpace: "nowrap" }}>
                       Shift Order Ticket
                     </h2>
                     <span
@@ -2542,84 +2506,14 @@ export default function TabletSalesClosePage() {
                         fontSize: "0.72rem",
                         fontWeight: 800,
                         fontVariantNumeric: "tabular-nums",
+                        flexShrink: 0,
                       }}
                     >
                       {fmtInt(ticketTotalUnits)}
                     </span>
                   </div>
-                  <div
-                  role="group"
-                  aria-label="Filter by stock availability"
-                  style={{
-                    display: "inline-flex",
-                    backgroundColor: "#F1F5F9",
-                    border: "1px solid #E2E8F0",
-                    padding: "0.18rem",
-                    borderRadius: "0.55rem",
-                    gap: "0.16rem",
-                  }}
-                >
-                  {(
-                    [
-                      { key: "ALL", label: "All" },
-                      { key: "IN_STOCK", label: "In Stock" },
-                      { key: "OUT_OF_STOCK", label: `Out of Stock (${fmtInt(outOfStockPunchItems.length)})` },
-                    ] as const
-                  ).map((opt) => {
-                    const active = stockFilter === opt.key;
-                    const isOos = opt.key === "OUT_OF_STOCK" && outOfStockPunchItems.length > 0;
-                    return (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        onClick={() => setStockFilter(opt.key)}
-                        style={{
-                          padding: "0.35rem 0.65rem",
-                          borderRadius: "0.42rem",
-                          border: "none",
-                          fontSize: "0.75rem",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                          whiteSpace: "nowrap",
-                          backgroundColor: active
-                            ? isOos
-                              ? "#DC2626"
-                              : oystaTheme.colors.navy[900]
-                            : "transparent",
-                          color: active ? "#FFFFFF" : isOos ? "#B91C1C" : "#475569",
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
 
-                {totalUniqueMissingCount > 0 && (
-                  <button
-                    type="button"
-                    disabled={requestingKey === "ALL_OOS"}
-                    onClick={() => void requestAllOutOfStock()}
-                    style={{
-                      height: "36px",
-                      padding: "0 0.85rem",
-                      borderRadius: "0.5rem",
-                      border: "1px solid #DC2626",
-                      backgroundColor: "#FEF2F2",
-                      color: "#991B1B",
-                      fontSize: "0.76rem",
-                      fontWeight: 800,
-                      cursor: requestingKey === "ALL_OOS" ? "wait" : "pointer",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    {requestingKey === "ALL_OOS"
-                      ? "Sending Request..."
-                      : `Request All Out-of-Stock (${fmtInt(totalUniqueMissingCount)} item${totalUniqueMissingCount === 1 ? "" : "s"})`}
-                  </button>
-                )}
-
-                {ticketLines.length > 0 && (
+                  {ticketLines.length > 0 && (
                     <button
                       type="button"
                       onClick={() => {
@@ -2636,6 +2530,7 @@ export default function TabletSalesClosePage() {
                         cursor: "pointer",
                         padding: "0.2rem 0.55rem",
                         borderRadius: "0.35rem",
+                        flexShrink: 0,
                       }}
                     >
                       Clear
@@ -3403,6 +3298,419 @@ export default function TabletSalesClosePage() {
             <Pagination totalItems={reports.length} page={page} pageSize={pageSize} onPageChange={setPage} onPageSizeChange={setPageSize} />
           </div>
         </section>
+
+        {/* Ingredients & Stock Details Modal */}
+        <Modal
+          open={Boolean(ingredientsModalItem)}
+          onClose={() => setIngredientsModalVariantId(null)}
+          maxWidth="540px"
+          ariaLabel="Ingredients and stock status"
+        >
+          {ingredientsModalItem &&
+            (() => {
+              const modalLocId =
+                ingredientsModalItem.stockLocationId ??
+                (outletId !== "ALL" && locationId
+                  ? locationId
+                  : findLocationForOutlet(ingredientsModalItem.outletId)?.id ?? null);
+              const modalLocName = modalLocId
+                ? locations.find((l) => l.id === modalLocId)?.name ?? "Sub-store 3"
+                : "Sub-store 3";
+              const missingIds = new Set(ingredientsModalItem.missingIngredients.map((m) => m.itemId));
+              const reqNamesLower = new Set(
+                ingredientsModalItem.requiredIngredients.map((ri) => ri.itemName.trim().toLowerCase()),
+              );
+
+              const rows: Array<{
+                key: string;
+                name: string;
+                neededLabel: string;
+                availableLabel: string;
+                status: "OUT" | "SHORT" | "OK" | "OPTIONAL";
+              }> = [];
+
+              if (ingredientsModalItem.requiredIngredients.length > 0) {
+                for (const ri of ingredientsModalItem.requiredIngredients) {
+                  const availNum = Number(ri.availableQty) || 0;
+                  const isMissing = missingIds.has(ri.itemId) || availNum < (Number(ri.qtyPerServing) || 0);
+                  rows.push({
+                    key: `req-${ri.itemId}`,
+                    name: ri.itemName,
+                    neededLabel: `${fmtCompactQty(ri.qtyPerServing)} ${ri.baseUnit}`,
+                    availableLabel: `${fmtCompactQty(ri.availableQty)} ${ri.baseUnit}`,
+                    status: isMissing ? (availNum <= 0 ? "OUT" : "SHORT") : "OK",
+                  });
+                }
+                for (let idx = 0; idx < ingredientsModalItem.recipeIngredients.length; idx++) {
+                  const rg = ingredientsModalItem.recipeIngredients[idx]!;
+                  if (!rg.isOptionalGarnish) continue;
+                  if (reqNamesLower.has(rg.itemName.trim().toLowerCase())) continue;
+                  rows.push({
+                    key: `opt-${idx}`,
+                    name: rg.itemName,
+                    neededLabel: `${fmtCompactQty(rg.quantity)} ${rg.unit}`,
+                    availableLabel:
+                      rg.availableQty !== null && rg.availableQty !== undefined
+                        ? `${fmtCompactQty(rg.availableQty)} ${rg.baseUnit ?? rg.unit}`
+                        : "—",
+                    status: "OPTIONAL",
+                  });
+                }
+              } else if (ingredientsModalItem.recipeIngredients.length > 0) {
+                for (let idx = 0; idx < ingredientsModalItem.recipeIngredients.length; idx++) {
+                  const rg = ingredientsModalItem.recipeIngredients[idx]!;
+                  const availNum =
+                    rg.availableQty !== null && rg.availableQty !== undefined ? Number(rg.availableQty) : null;
+                  rows.push({
+                    key: `rec-${idx}`,
+                    name: rg.itemName,
+                    neededLabel: `${fmtCompactQty(rg.quantity)} ${rg.unit}`,
+                    availableLabel:
+                      availNum !== null ? `${fmtCompactQty(rg.availableQty)} ${rg.baseUnit ?? rg.unit}` : "—",
+                    status: rg.isOptionalGarnish
+                      ? "OPTIONAL"
+                      : rg.isOutOfStock
+                        ? availNum === 0
+                          ? "OUT"
+                          : "SHORT"
+                        : "OK",
+                  });
+                }
+              } else {
+                for (const m of ingredientsModalItem.missingIngredients) {
+                  const availNum = Number(m.availableQty) || 0;
+                  rows.push({
+                    key: `miss-${m.itemId}`,
+                    name: m.itemName,
+                    neededLabel: m.requiredPerServing
+                      ? `${fmtCompactQty(m.requiredPerServing)} ${m.baseUnit}`
+                      : "—",
+                    availableLabel: `${fmtCompactQty(m.availableQty)} ${m.baseUnit}`,
+                    status: availNum <= 0 ? "OUT" : "SHORT",
+                  });
+                }
+              }
+
+              const modalMissing = ingredientsModalItem.missingIngredients;
+              const allModalRequested =
+                modalMissing.length > 0 &&
+                modalMissing.every((m) => Boolean(requestedByItemId[m.itemId]));
+              const modalReqInfo =
+                modalMissing.map((m) => requestedByItemId[m.itemId]).find(Boolean) ?? null;
+
+              return (
+                <div style={{ display: "grid" }}>
+                  {/* Modal Header */}
+                  <div
+                    style={{
+                      backgroundColor: oystaTheme.colors.navy[900],
+                      color: "#FFFFFF",
+                      padding: "1rem 1.15rem",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "flex-start",
+                      gap: "0.75rem",
+                    }}
+                  >
+                    <div style={{ display: "grid", gap: "0.35rem", minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+                        <span
+                          style={{
+                            fontSize: "0.66rem",
+                            fontWeight: 700,
+                            padding: "0.12rem 0.48rem",
+                            borderRadius: "999px",
+                            backgroundColor: "rgba(255,255,255,0.16)",
+                            color: "#E2E8F0",
+                          }}
+                        >
+                          {ingredientsModalItem.category}
+                        </span>
+                        {ingredientsModalItem.outletCode && (
+                          <span
+                            style={{
+                              fontSize: "0.66rem",
+                              fontWeight: 700,
+                              padding: "0.12rem 0.48rem",
+                              borderRadius: "999px",
+                              backgroundColor: "rgba(255,255,255,0.12)",
+                              color: oystaTheme.colors.gold[400],
+                            }}
+                          >
+                            {ingredientsModalItem.outletCode}
+                          </span>
+                        )}
+                        {ingredientsModalItem.isOutOfStock ? (
+                          <span
+                            style={{
+                              fontSize: "0.66rem",
+                              fontWeight: 800,
+                              padding: "0.12rem 0.5rem",
+                              borderRadius: "999px",
+                              backgroundColor: "#FEE2E2",
+                              color: "#991B1B",
+                            }}
+                          >
+                            Out of Stock
+                          </span>
+                        ) : ingredientsModalItem.availableServings !== null ? (
+                          <span
+                            style={{
+                              fontSize: "0.66rem",
+                              fontWeight: 800,
+                              padding: "0.12rem 0.5rem",
+                              borderRadius: "999px",
+                              backgroundColor: "#DCFCE7",
+                              color: "#166534",
+                            }}
+                          >
+                            {fmtInt(ingredientsModalItem.availableServings)} left
+                          </span>
+                        ) : null}
+                      </div>
+                      <h2 style={{ margin: 0, fontSize: "1.08rem", fontWeight: 800, color: "#FFFFFF", lineHeight: 1.25 }}>
+                        {ingredientsModalItem.productName}
+                        {ingredientsModalItem.variantName !== "Standard"
+                          ? ` — ${ingredientsModalItem.variantName}`
+                          : ""}
+                      </h2>
+                      <div style={{ fontSize: "0.82rem", color: "#CBD5E1", fontWeight: 600 }}>
+                        {ingredientsModalItem.netPrice > 0
+                          ? fmtGhs(ingredientsModalItem.netPrice)
+                          : "Price not set"}
+                        {" · "}
+                        Stock location: <strong style={{ color: "#FFFFFF" }}>{modalLocName}</strong>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Close ingredients modal"
+                      onClick={() => setIngredientsModalVariantId(null)}
+                      style={{
+                        width: "32px",
+                        height: "32px",
+                        borderRadius: "999px",
+                        border: "1px solid rgba(255,255,255,0.24)",
+                        backgroundColor: "rgba(255,255,255,0.08)",
+                        color: "#FFFFFF",
+                        fontSize: "1.05rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        flexShrink: 0,
+                        display: "grid",
+                        placeItems: "center",
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  {/* Modal Body */}
+                  <div style={{ padding: "1rem 1.15rem", display: "grid", gap: "0.6rem" }}>
+                    <div
+                      style={{
+                        fontSize: "0.75rem",
+                        fontWeight: 700,
+                        color: "#64748B",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.05em",
+                      }}
+                    >
+                      Ingredients &amp; Live Stock ({fmtInt(rows.length)})
+                    </div>
+
+                    {rows.length === 0 ? (
+                      <div style={{ padding: "1rem", textAlign: "center", color: "#64748B", fontSize: "0.85rem" }}>
+                        No recipe ingredients linked to this item.
+                      </div>
+                    ) : (
+                      <div style={{ display: "grid", gap: "0.45rem", maxHeight: "52dvh", overflowY: "auto", paddingRight: "0.15rem" }}>
+                        {rows.map((row) => {
+                          const bad = row.status === "OUT" || row.status === "SHORT";
+                          return (
+                            <div
+                              key={row.key}
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: "0.75rem",
+                                padding: "0.62rem 0.78rem",
+                                borderRadius: "0.6rem",
+                                backgroundColor: bad ? "#FEF2F2" : "#F8FAFC",
+                                border: `1px solid ${bad ? "#FECACA" : "#E2E8F0"}`,
+                              }}
+                            >
+                              <div style={{ minWidth: 0, display: "grid", gap: "0.15rem" }}>
+                                <div
+                                  style={{
+                                    fontWeight: 700,
+                                    fontSize: "0.86rem",
+                                    color: bad ? "#7F1D1D" : oystaTheme.colors.navy[900],
+                                  }}
+                                >
+                                  {row.name}
+                                  {row.status === "OPTIONAL" && (
+                                    <span style={{ marginLeft: "0.4rem", fontSize: "0.68rem", fontWeight: 700, color: "#64748B" }}>
+                                      (Optional garnish)
+                                    </span>
+                                  )}
+                                </div>
+                                <div style={{ fontSize: "0.74rem", color: bad ? "#991B1B" : "#64748B" }}>
+                                  Per serving: <strong>{row.neededLabel}</strong>
+                                  {" · "}
+                                  In stock:{" "}
+                                  <strong style={{ color: bad ? "#DC2626" : "#047857" }}>
+                                    {row.availableLabel}
+                                  </strong>
+                                </div>
+                              </div>
+                              <span
+                                style={{
+                                  flexShrink: 0,
+                                  fontSize: "0.66rem",
+                                  fontWeight: 800,
+                                  padding: "0.18rem 0.52rem",
+                                  borderRadius: "999px",
+                                  backgroundColor:
+                                    row.status === "OUT"
+                                      ? "#DC2626"
+                                      : row.status === "SHORT"
+                                        ? "#FEF3C7"
+                                        : row.status === "OPTIONAL"
+                                          ? "#E2E8F0"
+                                          : "#DCFCE7",
+                                  color:
+                                    row.status === "OUT"
+                                      ? "#FFFFFF"
+                                      : row.status === "SHORT"
+                                        ? "#92400E"
+                                        : row.status === "OPTIONAL"
+                                          ? "#475569"
+                                          : "#166534",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {row.status === "OUT"
+                                  ? "Out of Stock"
+                                  : row.status === "SHORT"
+                                    ? "Short"
+                                    : row.status === "OPTIONAL"
+                                      ? "Optional"
+                                      : "In Stock"}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Modal Footer */}
+                  <div
+                    style={{
+                      padding: "0.85rem 1.15rem",
+                      borderTop: "1px solid #E2E8F0",
+                      backgroundColor: "#F8FAFC",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: "0.6rem",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setIngredientsModalVariantId(null)}
+                      style={{
+                        padding: "0.52rem 1rem",
+                        borderRadius: "0.5rem",
+                        border: "1px solid #CBD5E1",
+                        backgroundColor: "#FFFFFF",
+                        color: "#334155",
+                        fontSize: "0.82rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Close
+                    </button>
+
+                    {modalMissing.length > 0 && modalLocId && (
+                      allModalRequested && modalReqInfo ? (
+                        <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
+                          <span
+                            style={{
+                              padding: "0.42rem 0.72rem",
+                              borderRadius: "0.48rem",
+                              border: "1px solid #86EFAC",
+                              backgroundColor: "#ECFDF5",
+                              color: "#166534",
+                              fontSize: "0.78rem",
+                              fontWeight: 800,
+                            }}
+                          >
+                            Requested · {modalReqInfo.reqNumber}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={requestingKey === `MODAL-${ingredientsModalItem.variantId}`}
+                            onClick={() =>
+                              void requestMissingIngredients(
+                                modalLocId,
+                                modalMissing,
+                                ingredientsModalItem.productName,
+                                `MODAL-${ingredientsModalItem.variantId}`,
+                              )
+                            }
+                            style={{
+                              padding: "0.45rem 0.78rem",
+                              borderRadius: "0.48rem",
+                              border: "1px solid #16A34A",
+                              backgroundColor: "#FFFFFF",
+                              color: "#15803D",
+                              fontSize: "0.78rem",
+                              fontWeight: 800,
+                              cursor: "pointer",
+                            }}
+                          >
+                            Request Again
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={requestingKey === `MODAL-${ingredientsModalItem.variantId}`}
+                          onClick={() =>
+                            void requestMissingIngredients(
+                              modalLocId,
+                              modalMissing,
+                              ingredientsModalItem.productName,
+                              `MODAL-${ingredientsModalItem.variantId}`,
+                            )
+                          }
+                          style={{
+                            padding: "0.55rem 1rem",
+                            borderRadius: "0.5rem",
+                            border: "none",
+                            backgroundColor: "#DC2626",
+                            color: "#FFFFFF",
+                            fontSize: "0.82rem",
+                            fontWeight: 800,
+                            cursor: requestingKey === `MODAL-${ingredientsModalItem.variantId}` ? "wait" : "pointer",
+                          }}
+                        >
+                          {requestingKey === `MODAL-${ingredientsModalItem.variantId}`
+                            ? "Sending Request..."
+                            : `Request Missing Stock Now (${fmtInt(modalMissing.length)})`}
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+        </Modal>
       </div>
     </AuthGuard>
   );
