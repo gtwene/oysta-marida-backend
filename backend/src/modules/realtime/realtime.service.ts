@@ -46,6 +46,7 @@ export function classifyMutationTopics(rawPath: string): RealtimeTopic[] {
   }
   if (
     path.startsWith("/api/v1/inventory") ||
+    path.startsWith("/api/v1/alerts") ||
     path.startsWith("/api/v1/receipts") ||
     path.startsWith("/api/v1/counts") ||
     path.startsWith("/api/v1/stockouts") ||

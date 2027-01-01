@@ -4,8 +4,11 @@ import type { AuthContext } from "../auth/auth.service.js";
 import {
   adjustItemBalanceAndCost,
   clearAllBookQuantities,
+  createRequisition,
+  fulfillRequisition,
   getBalances,
   getStockChain,
+  listRequisitions,
   listStockBreakdowns,
   listTransfers,
   postStockBreakdown,
@@ -1071,5 +1074,255 @@ describe("Outlet-scoped stock visibility (CHEF)", () => {
         }),
       }),
     );
+  });
+});
+
+describe("Storekeeper Stock Request Notifications & Fulfillment", () => {
+  it("createRequisition creates a STOCK_REQUESTED AlertEvent referencing the requisition and location", async () => {
+    const chefAuth: AuthContext = {
+      userId: "chef-user-1",
+      username: "chef",
+      fullName: "Head Chef",
+      roles: ["CHEF"],
+      permissions: ["stockouts:create"],
+      outletIds: ["outlet-tay"],
+      locationIds: ["loc-tay-kitchen"],
+      hasGlobalScope: false,
+    };
+    const createAlert = vi.fn().mockResolvedValue({ id: "alert-1" });
+    const mockTx = {
+      idempotencyRecord: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      location: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "loc-tay-kitchen",
+          code: "TAY-KITCHEN",
+          name: "Tayiba Kitchen",
+          outletId: "outlet-tay",
+          isActive: true,
+        }),
+      },
+      item: {
+        findMany: vi.fn().mockResolvedValue([{ id: "item-rice", code: "RICE", name: "Jasmine Rice" }]),
+      },
+      purchaseRequisition: {
+        create: vi.fn().mockImplementation(async ({ data }: { data: { id: string; requisitionNumber: string; status: string; lines: { create: unknown[] } } }) => ({
+          ...data,
+          lines: data.lines.create,
+        })),
+      },
+      alertEvent: { create: createAlert },
+      auditEvent: { create: vi.fn() },
+    };
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+      user: { findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as Parameters<typeof createRequisition>[2];
+
+    const res = await createRequisition(
+      {
+        requestId: "req-notify-001",
+        locationId: "loc-tay-kitchen",
+        neededByDate: "2027-01-09",
+        reason: "Urgent lunch prep",
+        lines: [{ itemId: "item-rice", requestedQty: "5000", unit: "G" }],
+      },
+      chefAuth,
+      mockDb,
+    );
+
+    expect(res.statusCode).toBe(201);
+    expect(createAlert).toHaveBeenCalledTimes(1);
+    expect(createAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          alertType: "STOCK_REQUESTED",
+          severity: "WARNING",
+          outletId: "outlet-tay",
+          entityType: "PurchaseRequisition",
+          entityId: (res.body as { requisitionId: string }).requisitionId,
+          title: expect.stringContaining("Tayiba Kitchen"),
+          message: expect.stringContaining("Jasmine Rice"),
+        }),
+      }),
+    );
+  });
+
+  it("listRequisitions lets a Central-Stores-scoped STOREKEEPER see incoming Sub-store 3 requests with live sub1/sub2/dest balances", async () => {
+    const skAuth: AuthContext = {
+      userId: "sk-1",
+      username: "storekeeper",
+      fullName: "Storekeeper",
+      roles: ["STOREKEEPER"],
+      permissions: ["transfers:create", "receipts:create"],
+      outletIds: [],
+      locationIds: ["loc-central"],
+      hasGlobalScope: false,
+    };
+
+    const findManyReq = vi.fn().mockResolvedValue([
+      {
+        id: "pr-1",
+        requisitionNumber: "REQ-1001",
+        locationId: "loc-tay-kitchen",
+        neededByDate: new Date("2027-01-09T00:00:00.000Z"),
+        status: "SUBMITTED",
+        reason: "Dinner service",
+        requestedById: "chef-1",
+        createdAt: new Date("2027-01-09T09:00:00.000Z"),
+        lines: [{ id: "prl-1", itemId: "item-wings", requestedQty: "10", unit: "PIECE" }],
+      },
+    ]);
+
+    const mockDb = {
+      purchaseRequisition: { findMany: findManyReq },
+      location: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "loc-central", code: "CENTRAL-STORE", name: "Central Stores", stockStage: "SUB_STORE_1_BULK", outletId: null },
+          { id: "loc-sub2", code: "CENTRAL-PROCESSED", name: "Sub-store 2", stockStage: "SUB_STORE_2_PROCESSED", outletId: null },
+          { id: "loc-tay-kitchen", code: "TAY-KITCHEN", name: "Tayiba Kitchen", stockStage: "SUB_STORE_3_OPERATING", outletId: "outlet-tay" },
+        ]),
+      },
+      item: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "item-wings", code: "00010", name: "Chicken Wings", baseUnit: "PIECE", handlingMode: "PROCESSED" },
+        ]),
+      },
+      user: {
+        findMany: vi.fn().mockResolvedValue([{ id: "chef-1", fullName: "Head Chef" }]),
+      },
+      stockBalance: {
+        findMany: vi.fn().mockResolvedValue([
+          { itemId: "item-wings", locationId: "loc-central", usableQty: "40.000000" },
+          { itemId: "item-wings", locationId: "loc-sub2", usableQty: "15.000000" },
+          { itemId: "item-wings", locationId: "loc-tay-kitchen", usableQty: "2.000000" },
+        ]),
+      },
+      costVersion: {
+        findMany: vi.fn().mockResolvedValue([{ itemId: "item-wings", unitCostPerBase: "12.50000000" }]),
+      },
+    } as unknown as Parameters<typeof listRequisitions>[1];
+
+    const list = await listRequisitions(skAuth, mockDb);
+    expect(findManyReq).toHaveBeenCalledWith(expect.objectContaining({ where: {} }));
+    expect(list).toHaveLength(1);
+    expect(list[0]?.requestedByName).toBe("Head Chef");
+    expect(list[0]?.lines[0]).toMatchObject({
+      itemCode: "00010",
+      handlingMode: "PROCESSED",
+      unitCostGhs: "12.50000000",
+      sub1Qty: "40",
+      sub2Qty: "15",
+      destQty: "2",
+    });
+  });
+
+  it("fulfillRequisition posts transfer, marks requisition CONVERTED, and resolves matching STOCK_REQUESTED alerts", async () => {
+    const skAuth: AuthContext = {
+      userId: "sk-1",
+      username: "storekeeper",
+      fullName: "Storekeeper",
+      roles: ["STOREKEEPER"],
+      permissions: ["transfers:create", "receipts:create"],
+      outletIds: [],
+      locationIds: ["loc-central"],
+      hasGlobalScope: true,
+    };
+
+    const balances = new Map<string, { id: string; bookQty: string; usableQty: string; avgUnitCost: string }>([
+      ["item-rice:loc-central", { id: "bal-c", bookQty: "50.000000", usableQty: "50.000000", avgUnitCost: "10.00000000" }],
+    ]);
+
+    const updateReq = vi.fn().mockResolvedValue({ id: "pr-99", status: "CONVERTED" });
+    const updateManyAlerts = vi.fn().mockResolvedValue({ count: 1 });
+
+    const mockTx = {
+      idempotencyRecord: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      item: { findUnique: vi.fn().mockResolvedValue({ id: "item-rice", code: "RICE", name: "Rice", baseUnit: "G", handlingMode: "PASS_THROUGH", isActive: true }) },
+      location: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => ({
+          id: where.id,
+          code: where.id === "loc-central" ? "CENTRAL-STORE" : "TAY-KITCHEN",
+          name: where.id === "loc-central" ? "Central Stores" : "Tayiba Kitchen",
+          stockStage: where.id === "loc-central" ? "SUB_STORE_1_BULK" : "SUB_STORE_3_OPERATING",
+          isActive: true,
+          allowNegativeStock: false,
+        })),
+      },
+      stockBalance: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { itemId_locationId: { itemId: string; locationId: string } } }) => {
+          return balances.get(`${where.itemId_locationId.itemId}:${where.itemId_locationId.locationId}`) ?? null;
+        }),
+        create: vi.fn().mockImplementation(async ({ data }: { data: { itemId: string; locationId: string; bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          const row = { id: "bal-dest", ...data };
+          balances.set(`${data.itemId}:${data.locationId}`, row);
+          return row;
+        }),
+        update: vi.fn().mockImplementation(async ({ where, data }: { where: { id: string }; data: { bookQty: string; usableQty: string; avgUnitCost: string } }) => {
+          for (const [k, v] of balances.entries()) {
+            if (v.id === where.id) {
+              balances.set(k, { ...v, ...data });
+              return balances.get(k);
+            }
+          }
+          return null;
+        }),
+      },
+      transfer: { create: vi.fn().mockImplementation(async ({ data }: { data: { id: string; transferNumber: string; status: string } }) => data) },
+      ledgerEvent: { create: vi.fn().mockImplementation(async ({ data }: { data: unknown }) => ({ id: "ev-1", ...(data as object), postedAt: new Date() })) },
+      auditEvent: { create: vi.fn() },
+    };
+
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+      purchaseRequisition: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "pr-99",
+          requisitionNumber: "REQ-99",
+          locationId: "loc-tay-kitchen",
+          status: "SUBMITTED",
+          lines: [{ itemId: "item-rice", requestedQty: "10" }],
+        }),
+        update: updateReq,
+      },
+      location: {
+        findUnique: vi.fn().mockResolvedValue({ id: "loc-central", stockStage: "SUB_STORE_1_BULK" }),
+      },
+      item: {
+        findMany: vi.fn().mockResolvedValue([{ id: "item-rice", handlingMode: "PASS_THROUGH" }]),
+      },
+      alertEvent: { updateMany: updateManyAlerts },
+      auditEvent: { create: vi.fn() },
+    } as unknown as Parameters<typeof fulfillRequisition>[3];
+
+    const res = await fulfillRequisition(
+      "pr-99",
+      {
+        requestId: "fulfill-req-99",
+        sourceLocationId: "loc-central",
+        businessDate: "2027-01-09",
+      },
+      skAuth,
+      mockDb,
+    );
+
+    expect(res.statusCode).toBe(201);
+    expect(updateReq).toHaveBeenCalledWith({
+      where: { id: "pr-99" },
+      data: { status: "CONVERTED", approvedById: "sk-1" },
+    });
+    expect(updateManyAlerts).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          entityType: "PurchaseRequisition",
+          entityId: "pr-99",
+          resolvedAt: null,
+        },
+        data: expect.objectContaining({
+          isRead: true,
+        }),
+      }),
+    );
+    expect(new Decimal(balances.get("item-rice:loc-central")!.bookQty).toNumber()).toBe(40);
+    expect(new Decimal(balances.get("item-rice:loc-tay-kitchen")!.bookQty).toNumber()).toBe(10);
   });
 });

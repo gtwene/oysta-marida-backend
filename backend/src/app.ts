@@ -5,6 +5,7 @@ import helmet from "helmet";
 import { loadEnv, type AppEnv } from "./config/env.js";
 import { errorHandler, requestIdMiddleware } from "./lib/errors.js";
 import { adminRouter } from "./modules/admin/admin.routes.js";
+import { alertsRouter } from "./modules/alerts/alerts.routes.js";
 import { approvalsRouter } from "./modules/approvals/approvals.routes.js";
 import { auditContextMiddleware } from "./modules/audit/audit-context.js";
 import { auditRouter } from "./modules/audit/audit.routes.js";
@@ -58,6 +59,7 @@ export function createApp(env: AppEnv = loadEnv()): Express {
   app.use("/api/v1/auth", authRouter);
   app.use("/api/v1/events", realtimeRouter);
   app.use("/api/v1/admin", adminRouter);
+  app.use("/api/v1/alerts", alertsRouter);
   app.use("/api/v1/approvals", approvalsRouter);
   app.use("/api/v1/audit", auditRouter);
   app.use("/api/v1/masters", mastersRouter);

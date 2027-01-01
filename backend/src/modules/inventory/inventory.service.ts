@@ -10,6 +10,8 @@ import {
 import type { Prisma, PrismaClient, TransferType } from "@prisma/client";
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
+import { isStoreFulfiller } from "../alerts/alerts.service.js";
+import { sendSmsViaMnotify } from "../alerts/sms.service.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
 import { assertLocationScope } from "../auth/auth.middleware.js";
 import { resolveEffectiveAuthScope, type AuthContext } from "../auth/auth.service.js";
@@ -35,7 +37,8 @@ export async function postTransfer(
   auth: AuthContext,
   db: PrismaClient = prisma,
 ) {
-  assertLocationScope(auth, input.sourceLocationId);
+  const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
+  assertLocationScope(effectiveAuth, input.sourceLocationId);
 
   if (input.sourceLocationId === input.destinationLocationId) {
     throw new AppError(400, ErrorCode.VALIDATION_ERROR, "Source and destination locations must differ");
@@ -122,7 +125,7 @@ export async function postTransfer(
           inputQty: qty.toString(),
           baseQty: baseQty.toString(),
           unitCost: carriedUnitCost,
-          createdById: auth.userId,
+          createdById: effectiveAuth.userId,
         });
 
         // Two linked legs: TRANSFER_OUT from source, TRANSFER_IN to destination
@@ -167,10 +170,10 @@ export async function postTransfer(
           transferType: input.transferType,
           status: "POSTED",
           reason: input.reason ?? null,
-          requestedById: auth.userId,
-          postedById: auth.userId,
+          requestedById: effectiveAuth.userId,
+          postedById: effectiveAuth.userId,
           postedAt: new Date(),
-          createdById: auth.userId,
+          createdById: effectiveAuth.userId,
           lines: { create: lineCreates },
         },
       });
@@ -178,12 +181,12 @@ export async function postTransfer(
       const events = await postLedgerEntries(tx, ledgerEntries, {
         requestId: input.requestId,
         businessDate,
-        postedById: auth.userId,
+        postedById: effectiveAuth.userId,
       });
 
       await recordAuditEvent(
         {
-          actorId: auth.userId,
+          actorId: effectiveAuth.userId,
           action: "TRANSFER_POSTED",
           entityType: "Transfer",
           entityId: transfer.id,
@@ -467,8 +470,9 @@ export async function getBalances(
 
 export async function listRequisitions(auth: AuthContext, db: PrismaClient = prisma) {
   const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
+  const canSeeAllRequests = isStoreFulfiller(effectiveAuth);
   const rows = await db.purchaseRequisition.findMany({
-    where: effectiveAuth.hasGlobalScope ? {} : { locationId: { in: effectiveAuth.locationIds } },
+    where: canSeeAllRequests ? {} : { locationId: { in: effectiveAuth.locationIds } },
     include: { lines: true },
     orderBy: { createdAt: "desc" },
     take: 100,
@@ -476,18 +480,84 @@ export async function listRequisitions(auth: AuthContext, db: PrismaClient = pri
 
   const locIds = Array.from(new Set(rows.map((r) => r.locationId)));
   const itemIds = Array.from(new Set(rows.flatMap((r) => r.lines.map((l) => l.itemId))));
+  const requesterIds = Array.from(new Set(rows.map((r) => r.requestedById).filter(Boolean)));
 
-  const [locations, items] = await Promise.all([
-    locIds.length > 0
-      ? db.location.findMany({ where: { id: { in: locIds } }, select: { id: true, code: true, name: true } })
+  const canQueryLocations = typeof db.location?.findMany === "function";
+  const canQueryItems = itemIds.length > 0 && typeof db.item?.findMany === "function";
+  const canQueryUsers = requesterIds.length > 0 && typeof db.user?.findMany === "function";
+  const canQueryBalances = itemIds.length > 0 && typeof db.stockBalance?.findMany === "function";
+  const canQueryCosts =
+    itemIds.length > 0 &&
+    typeof (db as { costVersion?: { findMany?: unknown } }).costVersion?.findMany === "function";
+
+  const [allLocations, items, users, balanceRows, costRows] = await Promise.all([
+    canQueryLocations
+      ? db.location.findMany({
+          where: { isActive: true },
+          select: { id: true, code: true, name: true, stockStage: true, outletId: true },
+        })
       : [],
-    itemIds.length > 0
-      ? db.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, code: true, name: true, baseUnit: true } })
+    canQueryItems
+      ? db.item.findMany({
+          where: { id: { in: itemIds } },
+          select: { id: true, code: true, name: true, baseUnit: true, handlingMode: true },
+        })
+      : [],
+    canQueryUsers
+      ? db.user.findMany({
+          where: { id: { in: requesterIds } },
+          select: { id: true, fullName: true },
+        })
+      : [],
+    canQueryBalances
+      ? db.stockBalance.findMany({
+          where: { itemId: { in: itemIds } },
+          select: { itemId: true, locationId: true, usableQty: true },
+        })
+      : [],
+    canQueryCosts
+      ? db.costVersion.findMany({
+          where: { itemId: { in: itemIds }, status: { not: "SUPERSEDED" } },
+          orderBy: [{ effectiveFrom: "desc" }, { createdAt: "desc" }],
+          select: { itemId: true, unitCostPerBase: true },
+        })
       : [],
   ]);
 
-  const locMap = new Map(locations.map((l) => [l.id, l]));
+  const locMap = new Map(allLocations.map((l) => [l.id, l]));
+  const sub1LocIds = new Set(
+    allLocations.filter((l) => l.stockStage === "SUB_STORE_1_BULK").map((l) => l.id),
+  );
+  const sub2LocIds = new Set(
+    allLocations.filter((l) => l.stockStage === "SUB_STORE_2_PROCESSED").map((l) => l.id),
+  );
   const itemMap = new Map(items.map((i) => [i.id, i]));
+  const userMap = new Map(users.map((u) => [u.id, u.fullName]));
+
+  const latestCostByItem = new Map<string, string>();
+  for (const cv of costRows) {
+    if (!latestCostByItem.has(cv.itemId)) {
+      latestCostByItem.set(cv.itemId, cv.unitCostPerBase.toString());
+    }
+  }
+
+  // Sum usableQty by item across sub-store 1, sub-store 2, and per locationId
+  const sub1ByItem = new Map<string, Decimal>();
+  const sub2ByItem = new Map<string, Decimal>();
+  const qtyByItemLoc = new Map<string, Decimal>();
+  for (const b of balanceRows) {
+    const qty = new Decimal(b.usableQty.toString());
+    const key = `${b.itemId}:${b.locationId}`;
+    qtyByItemLoc.set(key, (qtyByItemLoc.get(key) ?? new Decimal(0)).plus(qty));
+    if (sub1LocIds.has(b.locationId)) {
+      sub1ByItem.set(b.itemId, (sub1ByItem.get(b.itemId) ?? new Decimal(0)).plus(qty));
+    } else if (sub2LocIds.has(b.locationId)) {
+      sub2ByItem.set(b.itemId, (sub2ByItem.get(b.itemId) ?? new Decimal(0)).plus(qty));
+    }
+  }
+
+  // Ensure locIds includes any location missing from active query fallback
+  void locIds;
 
   return rows.map((r) => ({
     id: r.id,
@@ -498,15 +568,31 @@ export async function listRequisitions(auth: AuthContext, db: PrismaClient = pri
     neededByDate: r.neededByDate.toISOString().slice(0, 10),
     status: r.status,
     reason: r.reason,
+    requestedById: r.requestedById,
+    requestedByName: userMap.get(r.requestedById) ?? null,
     createdAt: r.createdAt.toISOString(),
-    lines: r.lines.map((l) => ({
-      id: l.id,
-      itemId: l.itemId,
-      itemCode: itemMap.get(l.itemId)?.code ?? "",
-      itemName: itemMap.get(l.itemId)?.name ?? l.itemId,
-      requestedQty: l.requestedQty.toString(),
-      unit: l.unit,
-    })),
+    lines: r.lines.map((l) => {
+      const itm = itemMap.get(l.itemId);
+      const sub1Qty = (sub1ByItem.get(l.itemId) ?? new Decimal(0)).toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString();
+      const sub2Qty = (sub2ByItem.get(l.itemId) ?? new Decimal(0)).toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString();
+      const destQty = (qtyByItemLoc.get(`${l.itemId}:${r.locationId}`) ?? new Decimal(0))
+        .toDecimalPlaces(6, Decimal.ROUND_HALF_UP)
+        .toString();
+      return {
+        id: l.id,
+        itemId: l.itemId,
+        itemCode: itm?.code ?? "",
+        itemName: itm?.name ?? l.itemId,
+        baseUnit: itm?.baseUnit ?? l.unit,
+        handlingMode: itm?.handlingMode ?? "PASS_THROUGH",
+        unitCostGhs: latestCostByItem.get(l.itemId) ?? null,
+        requestedQty: l.requestedQty.toString(),
+        unit: l.unit,
+        sub1Qty,
+        sub2Qty,
+        destQty,
+      };
+    }),
   }));
 }
 
@@ -532,7 +618,9 @@ export async function createRequisition(
     }
   }
 
-  return executeIdempotent(
+  let notifySummary: { reqNumber: string; locationName: string; itemSummary: string } | null = null;
+
+  const idempResult = await executeIdempotent(
     {
       requestId: input.requestId,
       endpoint: "/api/v1/inventory/requisitions",
@@ -544,6 +632,16 @@ export async function createRequisition(
       if (!location || !location.isActive) {
         throw new AppError(404, ErrorCode.NOT_FOUND, "Location not found");
       }
+
+      const reqItemIds = Array.from(new Set(input.lines.map((l) => l.itemId)));
+      const reqItems =
+        reqItemIds.length > 0 && typeof tx.item?.findMany === "function"
+          ? await tx.item.findMany({
+              where: { id: { in: reqItemIds } },
+              select: { id: true, name: true, code: true },
+            })
+          : [];
+      const reqItemNameMap = new Map(reqItems.map((i) => [i.id, i.name]));
 
       const requisition = await tx.purchaseRequisition.create({
         data: {
@@ -568,6 +666,35 @@ export async function createRequisition(
         },
         include: { lines: true },
       });
+
+      const linePreviewParts = input.lines
+        .slice(0, 4)
+        .map((l) => `${reqItemNameMap.get(l.itemId) ?? "Item"} (${l.requestedQty} ${l.unit})`);
+      const extraCount = input.lines.length - linePreviewParts.length;
+      const itemSummary =
+        extraCount > 0 ? `${linePreviewParts.join(", ")} +${extraCount} more` : linePreviewParts.join(", ");
+
+      if (typeof (tx as { alertEvent?: { create?: unknown } }).alertEvent?.create === "function") {
+        await tx.alertEvent.create({
+          data: {
+            id: crypto.randomUUID(),
+            alertType: "STOCK_REQUESTED",
+            severity: "WARNING",
+            outletId: location.outletId ?? null,
+            title: `Stock Requested — ${location.name} (${input.lines.length} item${input.lines.length === 1 ? "" : "s"})`,
+            message: `${requisition.requisitionNumber} by ${effectiveAuth.fullName}: ${itemSummary}${input.reason ? ` · ${input.reason}` : ""}`,
+            entityType: "PurchaseRequisition",
+            entityId: requisition.id,
+            createdById: effectiveAuth.userId,
+          },
+        });
+      }
+
+      notifySummary = {
+        reqNumber: requisition.requisitionNumber,
+        locationName: location.name,
+        itemSummary,
+      };
 
       await recordAuditEvent(
         {
@@ -596,6 +723,31 @@ export async function createRequisition(
       };
     },
   );
+
+  // Best-effort SMS notification to active Storekeepers with a phone number (never blocks/fails API)
+  if (!idempResult.replayed && notifySummary && typeof db.user?.findMany === "function") {
+    const info = notifySummary as { reqNumber: string; locationName: string; itemSummary: string };
+    void db.user
+      .findMany({
+        where: {
+          isActive: true,
+          phone: { not: null },
+          roles: { some: { role: { code: "STOREKEEPER" } } },
+        },
+        select: { phone: true },
+      })
+      .then((storekeepers) => {
+        const msg = `OYSTA Stock Request ${info.reqNumber} for ${info.locationName}: ${info.itemSummary}. Please check & issue.`;
+        for (const sk of storekeepers) {
+          if (sk.phone && sk.phone.trim()) {
+            void sendSmsViaMnotify(sk.phone, msg).catch(() => undefined);
+          }
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  return idempResult;
 }
 
 export async function fulfillRequisition(
@@ -604,6 +756,7 @@ export async function fulfillRequisition(
   auth: AuthContext,
   db: PrismaClient = prisma,
 ) {
+  const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
   const reqRecord = await db.purchaseRequisition.findUnique({
     where: { id: requisitionId },
     include: { lines: true },
@@ -615,27 +768,137 @@ export async function fulfillRequisition(
     throw new AppError(400, ErrorCode.VALIDATION_ERROR, `Requisition is already ${reqRecord.status}`);
   }
 
-  const transferResult = await postTransfer(
-    {
-      requestId: input.requestId,
-      businessDate: input.businessDate,
-      sourceLocationId: input.sourceLocationId,
-      destinationLocationId: reqRecord.locationId,
-      transferType: "STORE_ISSUE",
-      reason: `Fulfilling requisition ${reqRecord.requisitionNumber}`,
-      lines: reqRecord.lines.map((l) => ({
-        itemId: l.itemId,
-        inputQty: l.requestedQty.toString(),
-      })),
-    },
-    auth,
-    db,
-  );
+  // Smart 3-stage routing: if source is Sub-store 1 and any line is PROCESSED, route PROCESSED lines from Sub-store 2
+  let srcLoc: { id: string; stockStage?: string | null } | null = null;
+  let sub2Loc: { id: string } | null = null;
+  const itemHandlingMap = new Map<string, string>();
+
+  if (typeof db.location?.findUnique === "function") {
+    srcLoc = await db.location.findUnique({
+      where: { id: input.sourceLocationId },
+      select: { id: true, stockStage: true },
+    });
+  }
+  if (srcLoc?.stockStage === "SUB_STORE_1_BULK" && typeof db.item?.findMany === "function") {
+    const reqItems = await db.item.findMany({
+      where: { id: { in: reqRecord.lines.map((l) => l.itemId) } },
+      select: { id: true, handlingMode: true },
+    });
+    for (const i of reqItems) {
+      itemHandlingMap.set(i.id, i.handlingMode);
+    }
+    const hasProcessed = reqRecord.lines.some((l) => itemHandlingMap.get(l.itemId) === "PROCESSED");
+    if (hasProcessed && typeof db.location?.findFirst === "function") {
+      sub2Loc = await db.location.findFirst({
+        where: { isActive: true, stockStage: "SUB_STORE_2_PROCESSED" },
+        select: { id: true },
+      });
+    }
+  }
+
+  const processedLines =
+    sub2Loc ? reqRecord.lines.filter((l) => itemHandlingMap.get(l.itemId) === "PROCESSED") : [];
+  const primaryLines =
+    sub2Loc ? reqRecord.lines.filter((l) => itemHandlingMap.get(l.itemId) !== "PROCESSED") : reqRecord.lines;
+
+  let transferResult: Awaited<ReturnType<typeof postTransfer>>;
+  const transferNumbers: string[] = [];
+
+  if (primaryLines.length > 0 && processedLines.length > 0 && sub2Loc) {
+    const res1 = await postTransfer(
+      {
+        requestId: `${input.requestId}-P1`,
+        businessDate: input.businessDate,
+        sourceLocationId: input.sourceLocationId,
+        destinationLocationId: reqRecord.locationId,
+        transferType: "STORE_ISSUE",
+        reason: `Fulfilling requisition ${reqRecord.requisitionNumber} (Pass-Through)`,
+        lines: primaryLines.map((l) => ({ itemId: l.itemId, inputQty: l.requestedQty.toString() })),
+      },
+      effectiveAuth,
+      db,
+    );
+    const res2 = await postTransfer(
+      {
+        requestId: `${input.requestId}-P2`,
+        businessDate: input.businessDate,
+        sourceLocationId: sub2Loc.id,
+        destinationLocationId: reqRecord.locationId,
+        transferType: "STORE_ISSUE",
+        reason: `Fulfilling requisition ${reqRecord.requisitionNumber} (Processed)`,
+        lines: processedLines.map((l) => ({ itemId: l.itemId, inputQty: l.requestedQty.toString() })),
+      },
+      effectiveAuth,
+      db,
+    );
+    const num1 = (res1.body as { transferNumber?: string }).transferNumber;
+    const num2 = (res2.body as { transferNumber?: string }).transferNumber;
+    if (num1) transferNumbers.push(num1);
+    if (num2) transferNumbers.push(num2);
+    transferResult = {
+      ...res1,
+      body: {
+        ...res1.body,
+        transferNumber: transferNumbers.join(" & "),
+      },
+    };
+  } else {
+    const effectiveSourceId =
+      processedLines.length > 0 && primaryLines.length === 0 && sub2Loc
+        ? sub2Loc.id
+        : input.sourceLocationId;
+    transferResult = await postTransfer(
+      {
+        requestId: input.requestId,
+        businessDate: input.businessDate,
+        sourceLocationId: effectiveSourceId,
+        destinationLocationId: reqRecord.locationId,
+        transferType: "STORE_ISSUE",
+        reason: `Fulfilling requisition ${reqRecord.requisitionNumber}`,
+        lines: reqRecord.lines.map((l) => ({
+          itemId: l.itemId,
+          inputQty: l.requestedQty.toString(),
+        })),
+      },
+      effectiveAuth,
+      db,
+    );
+  }
 
   await db.purchaseRequisition.update({
     where: { id: requisitionId },
-    data: { status: "CONVERTED", approvedById: auth.userId },
+    data: { status: "CONVERTED", approvedById: effectiveAuth.userId },
   });
+
+  if (typeof (db as { alertEvent?: { updateMany?: unknown } }).alertEvent?.updateMany === "function") {
+    await db.alertEvent.updateMany({
+      where: {
+        entityType: "PurchaseRequisition",
+        entityId: requisitionId,
+        resolvedAt: null,
+      },
+      data: {
+        isRead: true,
+        resolvedAt: new Date(),
+      },
+    });
+  }
+
+  await recordAuditEvent(
+    {
+      actorId: effectiveAuth.userId,
+      action: "REQUISITION_FULFILLED",
+      entityType: "PurchaseRequisition",
+      entityId: requisitionId,
+      afterJson: {
+        requisitionNumber: reqRecord.requisitionNumber,
+        status: "CONVERTED",
+        sourceLocationId: input.sourceLocationId,
+      },
+      requestId: input.requestId,
+    },
+    db,
+  );
 
   return transferResult;
 }

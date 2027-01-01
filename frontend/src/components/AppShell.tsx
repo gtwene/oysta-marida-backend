@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { oystaTheme } from "@oysta/ui";
 import { clearAuthSession, getApiUrl, getStoredToken, type ClientAuthUser } from "../lib/auth-client";
@@ -57,6 +57,32 @@ function hasAccess(user: ClientAuthUser | null, permission?: string): boolean {
   return user.permissions.includes(permission);
 }
 
+interface StockAlertItem {
+  id: string;
+  alertType: string;
+  severity: string;
+  outletId: string | null;
+  title: string;
+  message: string;
+  entityType: string | null;
+  entityId: string | null;
+  isRead: boolean;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+function isStockAlertRecipient(user: ClientAuthUser | null): boolean {
+  if (!user) return false;
+  if (user.roles.some((r) => ["STOREKEEPER", "PROCUREMENT", "ADMIN", "COO"].includes(r))) {
+    return true;
+  }
+  return (
+    user.permissions.includes("*") ||
+    user.permissions.includes("transfers:create") ||
+    user.permissions.includes("receipts:create")
+  );
+}
+
 interface AppShellProps {
   user: ClientAuthUser | null;
   headerRight?: ReactNode;
@@ -74,6 +100,120 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
   const [rtLastUpdate, setRtLastUpdate] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(true);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+
+  // Stock request notifications (Storekeeper & fulfillers)
+  const canReceiveStockAlerts = isStockAlertRecipient(user);
+  const [alerts, setAlerts] = useState<StockAlertItem[]>([]);
+  const [unreadAlertsCount, setUnreadAlertsCount] = useState(0);
+  const [pendingRequisitionsCount, setPendingRequisitionsCount] = useState(0);
+  const [bellOpen, setBellOpen] = useState(false);
+  const [toastAlert, setToastAlert] = useState<StockAlertItem | null>(null);
+  const seenAlertIdsRef = useRef<Set<string> | null>(null);
+  const bellWrapRef = useRef<HTMLDivElement>(null);
+
+  const loadStockAlerts = useCallback(async () => {
+    if (!canReceiveStockAlerts) return;
+    const token = getStoredToken();
+    if (!token) return;
+    try {
+      const res = await fetch(`${getApiUrl()}/api/v1/alerts?type=STOCK_REQUESTED&limit=20`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        alerts?: StockAlertItem[];
+        unreadCount?: number;
+        pendingRequisitionsCount?: number;
+      };
+      const incoming = data.alerts ?? [];
+      setAlerts(incoming);
+      setUnreadAlertsCount(data.unreadCount ?? 0);
+      setPendingRequisitionsCount(data.pendingRequisitionsCount ?? 0);
+
+      if (seenAlertIdsRef.current === null) {
+        seenAlertIdsRef.current = new Set(incoming.map((a) => a.id));
+      } else {
+        const freshUnread = incoming.find(
+          (a) => !a.isRead && !a.resolvedAt && !seenAlertIdsRef.current!.has(a.id),
+        );
+        for (const a of incoming) {
+          seenAlertIdsRef.current.add(a.id);
+        }
+        if (freshUnread) {
+          setToastAlert(freshUnread);
+        }
+      }
+    } catch {
+      // ignore transient network errors
+    }
+  }, [canReceiveStockAlerts]);
+
+  useEffect(() => {
+    if (!canReceiveStockAlerts) return;
+    void loadStockAlerts();
+  }, [canReceiveStockAlerts, loadStockAlerts]);
+
+  useRealtimeRefresh(
+    ["inventory", "stock", "exceptions", "dashboard"],
+    () => {
+      void loadStockAlerts();
+    },
+    { enabled: canReceiveStockAlerts, fallbackPollMs: 30000 },
+  );
+
+  useEffect(() => {
+    if (!toastAlert) return;
+    const timer = setTimeout(() => setToastAlert(null), 12000);
+    return () => clearTimeout(timer);
+  }, [toastAlert]);
+
+  useEffect(() => {
+    if (!bellOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (bellWrapRef.current && !bellWrapRef.current.contains(e.target as Node)) {
+        setBellOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setBellOpen(false);
+    };
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onEsc);
+    };
+  }, [bellOpen]);
+
+  async function handleOpenAlert(alert: StockAlertItem) {
+    setBellOpen(false);
+    setToastAlert((prev) => (prev?.id === alert.id ? null : prev));
+    const token = getStoredToken();
+    if (token && !alert.isRead) {
+      await fetch(`${getApiUrl()}/api/v1/alerts/${alert.id}/read`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
+      setAlerts((prev) => prev.map((a) => (a.id === alert.id ? { ...a, isRead: true } : a)));
+      setUnreadAlertsCount((prev) => Math.max(0, prev - 1));
+    }
+    const target = alert.entityId ? `/ops/requisitions?req=${alert.entityId}` : "/ops/requisitions";
+    router.push(target);
+  }
+
+  async function handleMarkAllRead() {
+    const token = getStoredToken();
+    if (!token) return;
+    const res = await fetch(`${getApiUrl()}/api/v1/alerts/read-all`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ alertType: "STOCK_REQUESTED" }),
+    }).catch(() => null);
+    if (res?.ok) {
+      setAlerts((prev) => prev.map((a) => ({ ...a, isRead: true })));
+      setUnreadAlertsCount(0);
+    }
+  }
 
   useEffect(() => {
     setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
@@ -257,7 +397,30 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                       }}
                     >
                       <NavIcon name={item.icon} />
-                      <span>{item.label}</span>
+                      <span style={{ flex: 1, minWidth: 0 }}>{item.label}</span>
+                      {canReceiveStockAlerts &&
+                        item.href === "/ops/requisitions" &&
+                        pendingRequisitionsCount > 0 && (
+                          <span
+                            style={{
+                              minWidth: "20px",
+                              height: "20px",
+                              padding: "0 0.35rem",
+                              borderRadius: "999px",
+                              backgroundColor: "#DC2626",
+                              color: "#FFFFFF",
+                              fontSize: "0.68rem",
+                              fontWeight: 800,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              fontVariantNumeric: "tabular-nums",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {pendingRequisitionsCount > 99 ? "99+" : pendingRequisitionsCount}
+                          </span>
+                        )}
                     </Link>
                   );
                 })}
@@ -294,7 +457,30 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                       }}
                     >
                       <NavIcon name={item.icon} />
-                      <span>{item.label}</span>
+                      <span style={{ flex: 1, minWidth: 0 }}>{item.label}</span>
+                      {canReceiveStockAlerts &&
+                        item.href === "/ops/requisitions" &&
+                        pendingRequisitionsCount > 0 && (
+                          <span
+                            style={{
+                              minWidth: "20px",
+                              height: "20px",
+                              padding: "0 0.35rem",
+                              borderRadius: "999px",
+                              backgroundColor: "#DC2626",
+                              color: "#FFFFFF",
+                              fontSize: "0.68rem",
+                              fontWeight: 800,
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              fontVariantNumeric: "tabular-nums",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {pendingRequisitionsCount > 99 ? "99+" : pendingRequisitionsCount}
+                          </span>
+                        )}
                     </Link>
                   );
                 })}
@@ -607,12 +793,310 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                     : "Connecting…"}
               </span>
             )}
+            {canReceiveStockAlerts && (
+              <div ref={bellWrapRef} style={{ position: "relative" }}>
+                <button
+                  type="button"
+                  aria-label="Stock request notifications"
+                  onClick={() => {
+                    setBellOpen((prev) => {
+                      const next = !prev;
+                      if (next) void loadStockAlerts();
+                      return next;
+                    });
+                  }}
+                  style={{
+                    position: "relative",
+                    width: "34px",
+                    height: "34px",
+                    borderRadius: "999px",
+                    border: "1px solid #CBD5E1",
+                    backgroundColor: unreadAlertsCount > 0 ? "#FEF2F2" : "#FFFFFF",
+                    color: unreadAlertsCount > 0 ? "#991B1B" : oystaTheme.colors.navy[900],
+                    display: "grid",
+                    placeItems: "center",
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                  </svg>
+                  {(unreadAlertsCount > 0 || pendingRequisitionsCount > 0) && (
+                    <span
+                      style={{
+                        position: "absolute",
+                        top: "-4px",
+                        right: "-4px",
+                        minWidth: "18px",
+                        height: "18px",
+                        padding: "0 0.28rem",
+                        borderRadius: "999px",
+                        backgroundColor: unreadAlertsCount > 0 ? "#DC2626" : "#D97706",
+                        color: "#FFFFFF",
+                        fontSize: "0.64rem",
+                        fontWeight: 800,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        border: "2px solid #FFFFFF",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {unreadAlertsCount > 0
+                        ? unreadAlertsCount > 99
+                          ? "99+"
+                          : unreadAlertsCount
+                        : pendingRequisitionsCount > 99
+                          ? "99+"
+                          : pendingRequisitionsCount}
+                    </span>
+                  )}
+                </button>
+
+                {bellOpen && (
+                  <div
+                    className="oysta-dropdown-menu"
+                    style={{
+                      position: "fixed",
+                      top: "3.35rem",
+                      right: "0.75rem",
+                      width: "min(360px, calc(100vw - 1.5rem))",
+                      backgroundColor: "#FFFFFF",
+                      border: "1px solid #CBD5E1",
+                      borderRadius: "0.85rem",
+                      boxShadow: "0 20px 45px rgba(15,23,42,0.22)",
+                      zIndex: 850,
+                      overflow: "hidden",
+                      display: "grid",
+                    }}
+                  >
+                    <div
+                      style={{
+                        padding: "0.75rem 0.95rem",
+                        backgroundColor: oystaTheme.colors.navy[900],
+                        color: "#FFFFFF",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "0.5rem",
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: "0.88rem", fontWeight: 800 }}>
+                          Stock Request Alerts
+                        </div>
+                        <div style={{ fontSize: "0.7rem", color: "#CBD5E1" }}>
+                          {unreadAlertsCount} unread · {pendingRequisitionsCount} pending request{pendingRequisitionsCount === 1 ? "" : "s"}
+                        </div>
+                      </div>
+                      {unreadAlertsCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleMarkAllRead()}
+                          style={{
+                            border: "1px solid rgba(255,255,255,0.25)",
+                            backgroundColor: "transparent",
+                            color: "#E2E8F0",
+                            fontSize: "0.68rem",
+                            fontWeight: 700,
+                            padding: "0.22rem 0.5rem",
+                            borderRadius: "0.38rem",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
+
+                    <div style={{ maxHeight: "340px", overflowY: "auto", display: "grid" }}>
+                      {alerts.length === 0 ? (
+                        <div style={{ padding: "1.5rem 1rem", textAlign: "center", color: "#64748B", fontSize: "0.82rem" }}>
+                          No stock request notifications yet.
+                        </div>
+                      ) : (
+                        alerts.map((alert) => {
+                          const isUnread = !alert.isRead && !alert.resolvedAt;
+                          return (
+                            <div
+                              key={alert.id}
+                              style={{
+                                padding: "0.72rem 0.9rem",
+                                borderBottom: "1px solid #F1F5F9",
+                                backgroundColor: isUnread ? "#FFFBEB" : "#FFFFFF",
+                                display: "grid",
+                                gap: "0.3rem",
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "flex-start", gap: "0.45rem", justifyContent: "space-between" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", minWidth: 0 }}>
+                                  {isUnread && (
+                                    <span
+                                      style={{
+                                        width: "7px",
+                                        height: "7px",
+                                        borderRadius: "999px",
+                                        backgroundColor: "#DC2626",
+                                        flexShrink: 0,
+                                      }}
+                                    />
+                                  )}
+                                  <span style={{ fontSize: "0.8rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
+                                    {alert.title}
+                                  </span>
+                                </div>
+                                {alert.resolvedAt && (
+                                  <span
+                                    style={{
+                                      fontSize: "0.62rem",
+                                      fontWeight: 800,
+                                      padding: "0.1rem 0.38rem",
+                                      borderRadius: "999px",
+                                      backgroundColor: "#DCFCE7",
+                                      color: "#166534",
+                                      whiteSpace: "nowrap",
+                                    }}
+                                  >
+                                    Issued
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: "0.74rem", color: "#475569", lineHeight: 1.35 }}>
+                                {alert.message}
+                              </div>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.15rem" }}>
+                                <span style={{ fontSize: "0.68rem", color: "#94A3B8" }}>
+                                  {new Date(alert.createdAt).toLocaleString([], {
+                                    month: "short",
+                                    day: "numeric",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenAlert(alert)}
+                                  style={{
+                                    border: "none",
+                                    backgroundColor: "transparent",
+                                    color: oystaTheme.colors.orange[600],
+                                    fontSize: "0.74rem",
+                                    fontWeight: 800,
+                                    cursor: "pointer",
+                                    padding: 0,
+                                  }}
+                                >
+                                  {alert.resolvedAt ? "View →" : "Stock & Issue →"}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    <div style={{ padding: "0.6rem 0.9rem", backgroundColor: "#F8FAFC", borderTop: "1px solid #E2E8F0", textAlign: "center" }}>
+                      <Link
+                        href="/ops/requisitions"
+                        onClick={() => setBellOpen(false)}
+                        style={{
+                          fontSize: "0.78rem",
+                          fontWeight: 800,
+                          color: oystaTheme.colors.navy[900],
+                          textDecoration: "none",
+                        }}
+                      >
+                        View all stock requests →
+                      </Link>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {headerRight}
           </div>
         </header>
 
         <div className="oysta-main-pad" style={{ flex: 1, width: "100%", minWidth: 0, maxWidth: "100%" }}>{children}</div>
       </div>
+
+      {mounted && toastAlert && createPortal(
+        <div
+          className="oysta-toast"
+          role="alert"
+          style={{
+            position: "fixed",
+            top: "1rem",
+            right: "1rem",
+            width: "min(380px, calc(100vw - 2rem))",
+            backgroundColor: "#FFFFFF",
+            border: "1px solid #FCA5A5",
+            borderLeft: "5px solid #DC2626",
+            borderRadius: "0.75rem",
+            boxShadow: "0 18px 40px rgba(15,23,42,0.22)",
+            padding: "0.85rem 1rem",
+            zIndex: 1100,
+            display: "grid",
+            gap: "0.45rem",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
+            <div style={{ fontWeight: 800, fontSize: "0.88rem", color: "#991B1B" }}>
+              {toastAlert.title}
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss notification"
+              onClick={() => setToastAlert(null)}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: "#94A3B8",
+                fontWeight: 800,
+                fontSize: "1rem",
+                cursor: "pointer",
+                padding: 0,
+                lineHeight: 1,
+              }}
+            >
+              ×
+            </button>
+          </div>
+          <div style={{ fontSize: "0.78rem", color: "#334155", lineHeight: 1.4 }}>
+            {toastAlert.message}
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem", marginTop: "0.15rem" }}>
+            <button
+              type="button"
+              onClick={() => void handleOpenAlert(toastAlert)}
+              style={{
+                padding: "0.4rem 0.78rem",
+                borderRadius: "0.45rem",
+                border: "none",
+                backgroundColor: oystaTheme.colors.orange[500],
+                color: "#FFFFFF",
+                fontSize: "0.76rem",
+                fontWeight: 800,
+                cursor: "pointer",
+              }}
+            >
+              View &amp; Stock Now →
+            </button>
+          </div>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }
