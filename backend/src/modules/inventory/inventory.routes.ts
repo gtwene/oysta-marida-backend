@@ -2,11 +2,13 @@ import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import { ErrorCode } from "@oysta/shared";
 import { AppError } from "../../lib/errors.js";
+import { getEscalationConfig } from "../admin/escalation-config.service.js";
 import { authenticate, requirePermission, type AuthenticatedRequest } from "../auth/auth.middleware.js";
 import {
   adjustItemBalanceAndCost,
   clearAllBookQuantities,
   createRequisition,
+  escalateRequisitionShortage,
   fulfillRequisition,
   getBalances,
   getDailyStockSummary,
@@ -126,6 +128,43 @@ inventoryRouter.post(
         })
         .parse(req.body);
       const result = await createRequisition(body, req.auth!);
+      res.status(result.statusCode).json(result.body);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+inventoryRouter.get(
+  "/escalation-targets",
+  authenticate,
+  async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const config = await getEscalationConfig();
+      res.json({
+        recipientRoleCodes: config.recipientRoleCodes,
+        recipientRoleNames: config.recipientRoleNames,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+inventoryRouter.post(
+  "/requisitions/:id/escalate",
+  authenticate,
+  requirePermission("transfers:create"),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const body = z
+        .object({
+          requestId: z.string().min(8),
+          itemIds: z.array(z.string().uuid()).optional(),
+          note: z.string().max(500).optional(),
+        })
+        .parse(req.body);
+      const result = await escalateRequisitionShortage(String(req.params.id), body, req.auth!);
       res.status(result.statusCode).json(result.body);
     } catch (err) {
       next(err);

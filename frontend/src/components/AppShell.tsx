@@ -71,15 +71,20 @@ interface StockAlertItem {
   createdAt: string;
 }
 
-function isStockAlertRecipient(user: ClientAuthUser | null): boolean {
+const OUTLET_REQUESTER_ROLES = [
+  "ADMIN",
+  "CHEF",
+  "CASHIER",
+  "BAR_ATTENDANT",
+  "OUTLET_SUPERVISOR",
+  "HOUSEKEEPING",
+];
+
+function isPureStorekeeperUser(user: ClientAuthUser | null): boolean {
   if (!user) return false;
-  if (user.roles.some((r) => ["STOREKEEPER", "PROCUREMENT", "ADMIN", "COO"].includes(r))) {
-    return true;
-  }
   return (
-    user.permissions.includes("*") ||
-    user.permissions.includes("transfers:create") ||
-    user.permissions.includes("receipts:create")
+    user.roles.includes("STOREKEEPER") &&
+    !user.roles.some((r) => OUTLET_REQUESTER_ROLES.includes(r))
   );
 }
 
@@ -101,8 +106,11 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
   const [isOnline, setIsOnline] = useState(true);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
 
-  // Stock request notifications (Storekeeper & fulfillers)
-  const canReceiveStockAlerts = isStockAlertRecipient(user);
+  // Notifications driven by server RBAC & Admin-configured escalation roles
+  const pureStorekeeper = isPureStorekeeperUser(user);
+  const [canReceiveStockAlerts, setCanReceiveStockAlerts] = useState(false);
+  const [canReceiveEscalationAlerts, setCanReceiveEscalationAlerts] = useState(false);
+  const showAlertsBell = canReceiveStockAlerts || canReceiveEscalationAlerts;
   const [alerts, setAlerts] = useState<StockAlertItem[]>([]);
   const [unreadAlertsCount, setUnreadAlertsCount] = useState(0);
   const [pendingRequisitionsCount, setPendingRequisitionsCount] = useState(0);
@@ -112,11 +120,11 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
   const bellWrapRef = useRef<HTMLDivElement>(null);
 
   const loadStockAlerts = useCallback(async () => {
-    if (!canReceiveStockAlerts) return;
+    if (!user) return;
     const token = getStoredToken();
     if (!token) return;
     try {
-      const res = await fetch(`${getApiUrl()}/api/v1/alerts?type=STOCK_REQUESTED&limit=20`, {
+      const res = await fetch(`${getApiUrl()}/api/v1/alerts?limit=25`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) return;
@@ -124,7 +132,11 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
         alerts?: StockAlertItem[];
         unreadCount?: number;
         pendingRequisitionsCount?: number;
+        canReceiveStockAlerts?: boolean;
+        canReceiveEscalationAlerts?: boolean;
       };
+      setCanReceiveStockAlerts(Boolean(data.canReceiveStockAlerts));
+      setCanReceiveEscalationAlerts(Boolean(data.canReceiveEscalationAlerts));
       const incoming = data.alerts ?? [];
       setAlerts(incoming);
       setUnreadAlertsCount(data.unreadCount ?? 0);
@@ -146,19 +158,19 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
     } catch {
       // ignore transient network errors
     }
-  }, [canReceiveStockAlerts]);
+  }, [user]);
 
   useEffect(() => {
-    if (!canReceiveStockAlerts) return;
+    if (!user) return;
     void loadStockAlerts();
-  }, [canReceiveStockAlerts, loadStockAlerts]);
+  }, [user, loadStockAlerts]);
 
   useRealtimeRefresh(
-    ["inventory", "stock", "exceptions", "dashboard"],
+    ["inventory", "stock", "exceptions", "dashboard", "admin"],
     () => {
       void loadStockAlerts();
     },
-    { enabled: canReceiveStockAlerts, fallbackPollMs: 30000 },
+    { enabled: Boolean(user), fallbackPollMs: 30000 },
   );
 
   useEffect(() => {
@@ -207,7 +219,7 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
     const res = await fetch(`${getApiUrl()}/api/v1/alerts/read-all`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ alertType: "STOCK_REQUESTED" }),
+      body: JSON.stringify({}),
     }).catch(() => null);
     if (res?.ok) {
       setAlerts((prev) => prev.map((a) => ({ ...a, isRead: true })));
@@ -397,8 +409,12 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                       }}
                     >
                       <NavIcon name={item.icon} />
-                      <span style={{ flex: 1, minWidth: 0 }}>{item.label}</span>
-                      {canReceiveStockAlerts &&
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        {pureStorekeeper && item.href === "/ops/requisitions"
+                          ? "Incoming Requests"
+                          : item.label}
+                      </span>
+                      {showAlertsBell &&
                         item.href === "/ops/requisitions" &&
                         pendingRequisitionsCount > 0 && (
                           <span
@@ -457,8 +473,12 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                       }}
                     >
                       <NavIcon name={item.icon} />
-                      <span style={{ flex: 1, minWidth: 0 }}>{item.label}</span>
-                      {canReceiveStockAlerts &&
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        {pureStorekeeper && item.href === "/ops/requisitions"
+                          ? "Incoming Requests"
+                          : item.label}
+                      </span>
+                      {showAlertsBell &&
                         item.href === "/ops/requisitions" &&
                         pendingRequisitionsCount > 0 && (
                           <span
@@ -793,11 +813,11 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                     : "Connecting…"}
               </span>
             )}
-            {canReceiveStockAlerts && (
+            {showAlertsBell && (
               <div ref={bellWrapRef} style={{ position: "relative" }}>
                 <button
                   type="button"
-                  aria-label="Stock request notifications"
+                  aria-label="Stock & escalation notifications"
                   onClick={() => {
                     setBellOpen((prev) => {
                       const next = !prev;
@@ -894,7 +914,9 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                     >
                       <div>
                         <div style={{ fontSize: "0.88rem", fontWeight: 800 }}>
-                          Stock Request Alerts
+                          {canReceiveEscalationAlerts && !canReceiveStockAlerts
+                            ? "Procurement Escalations"
+                            : "Stock & Escalation Alerts"}
                         </div>
                         <div style={{ fontSize: "0.7rem", color: "#CBD5E1" }}>
                           {unreadAlertsCount} unread · {pendingRequisitionsCount} pending request{pendingRequisitionsCount === 1 ? "" : "s"}
@@ -928,13 +950,18 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                       ) : (
                         alerts.map((alert) => {
                           const isUnread = !alert.isRead && !alert.resolvedAt;
+                          const isEscalation = alert.alertType === "PROCUREMENT_ESCALATION";
                           return (
                             <div
                               key={alert.id}
                               style={{
                                 padding: "0.72rem 0.9rem",
                                 borderBottom: "1px solid #F1F5F9",
-                                backgroundColor: isUnread ? "#FFFBEB" : "#FFFFFF",
+                                backgroundColor: isUnread
+                                  ? isEscalation
+                                    ? "#FEF2F2"
+                                    : "#FFFBEB"
+                                  : "#FFFFFF",
                                 display: "grid",
                                 gap: "0.3rem",
                               }}
@@ -952,11 +979,11 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                                       }}
                                     />
                                   )}
-                                  <span style={{ fontSize: "0.8rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
+                                  <span style={{ fontSize: "0.8rem", fontWeight: 800, color: isEscalation ? "#991B1B" : oystaTheme.colors.navy[900] }}>
                                     {alert.title}
                                   </span>
                                 </div>
-                                {alert.resolvedAt && (
+                                {alert.resolvedAt ? (
                                   <span
                                     style={{
                                       fontSize: "0.62rem",
@@ -970,7 +997,21 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                                   >
                                     Issued
                                   </span>
-                                )}
+                                ) : isEscalation ? (
+                                  <span
+                                    style={{
+                                      fontSize: "0.6rem",
+                                      fontWeight: 800,
+                                      padding: "0.1rem 0.38rem",
+                                      borderRadius: "999px",
+                                      backgroundColor: "#DC2626",
+                                      color: "#FFFFFF",
+                                      whiteSpace: "nowrap",
+                                    }}
+                                  >
+                                    UNAVAILABLE
+                                  </span>
+                                ) : null}
                               </div>
                               <div style={{ fontSize: "0.74rem", color: "#475569", lineHeight: 1.35 }}>
                                 {alert.message}

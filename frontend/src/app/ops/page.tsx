@@ -94,6 +94,11 @@ export default function TabletHomePage() {
   }
 
   const isBarAttendant = Boolean(user?.roles.includes("BAR_ATTENDANT"));
+  const isPureStorekeeper =
+    Boolean(user?.roles.includes("STOREKEEPER")) &&
+    !user?.roles.some((r) =>
+      ["ADMIN", "CHEF", "CASHIER", "BAR_ATTENDANT", "OUTLET_SUPERVISOR", "HOUSEKEEPING"].includes(r),
+    );
 
   const permittedActions = QUICK_ACTIONS.filter(
     (action) =>
@@ -107,6 +112,9 @@ export default function TabletHomePage() {
         return { ...action, label: "+ Punch In Bar Sales", primary: true };
       }
       return { ...action, primary: false };
+    }
+    if (isPureStorekeeper && action.href === "/ops/requisitions") {
+      return { ...action, label: "Incoming Stock Requests", primary: true };
     }
     return action;
   });

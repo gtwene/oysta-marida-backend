@@ -60,6 +60,9 @@ interface RequisitionDto {
   reason: string | null;
   requestedById?: string;
   requestedByName?: string | null;
+  escalatedAt?: string | null;
+  escalationMessage?: string | null;
+  escalationResolved?: boolean;
   createdAt: string;
   lines: RequisitionLineDto[];
 }
@@ -127,12 +130,24 @@ export default function RequisitionsPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [canFulfill, setCanFulfill] = useState(false);
   const [canReceive, setCanReceive] = useState(false);
+  const [canSubmitRequest, setCanSubmitRequest] = useState(true);
+  const [isPureStorekeeper, setIsPureStorekeeper] = useState(false);
+  const [escalationLabel, setEscalationLabel] = useState("CEO / COO");
   const [showNewForm, setShowNewForm] = useState(true);
   const [statusFilter, setStatusFilter] = useState<"PENDING" | "FULFILLED" | "ALL">("ALL");
   const [highlightReqId, setHighlightReqId] = useState<string | null>(null);
   const scrolledRef = useRef<string | null>(null);
   const [reqPage, setReqPage] = useState(1);
   const [reqPageSize, setReqPageSize] = useState(10);
+
+  // Escalate unavailable stock modal state
+  const [escalateTarget, setEscalateTarget] = useState<{
+    req: RequisitionDto;
+    shortLines: RequisitionLineDto[];
+    note: string;
+  } | null>(null);
+  const [escalating, setEscalating] = useState(false);
+  const [escalateErr, setEscalateErr] = useState<string | null>(null);
 
   // Quick Receive Stock (GRN) modal state
   const [receiveTarget, setReceiveTarget] = useState<{
@@ -147,7 +162,7 @@ export default function RequisitionsPage() {
   const [receiving, setReceiving] = useState(false);
   const [receiveErr, setReceiveErr] = useState<string | null>(null);
 
-  const isStorekeeperFlow = canFulfill || canReceive;
+  const isStorekeeperFlow = canFulfill || canReceive || !canSubmitRequest;
 
   const loadData = useCallback(async (silent = false) => {
     const token = getStoredToken();
@@ -159,11 +174,28 @@ export default function RequisitionsPage() {
     const headers = { Authorization: `Bearer ${token}` };
 
     try {
-      const [locRes, itemRes, reqRes] = await Promise.all([
+      const [locRes, itemRes, reqRes, escRes] = await Promise.all([
         fetch(`${getApiUrl()}/api/v1/masters/locations`, { headers }),
         fetch(`${getApiUrl()}/api/v1/masters/items`, { headers }),
         fetch(`${getApiUrl()}/api/v1/inventory/requisitions`, { headers }),
+        fetch(`${getApiUrl()}/api/v1/inventory/escalation-targets`, { headers }),
       ]);
+
+      if (escRes.ok) {
+        const d = (await escRes.json()) as {
+          recipientRoleNames?: string[];
+          recipientRoleCodes?: string[];
+        };
+        const labels =
+          d.recipientRoleCodes && d.recipientRoleCodes.length > 0
+            ? d.recipientRoleCodes
+            : d.recipientRoleNames && d.recipientRoleNames.length > 0
+              ? d.recipientRoleNames
+              : [];
+        if (labels.length > 0) {
+          setEscalationLabel(labels.join(" / "));
+        }
+      }
 
       if (locRes.ok) {
         const d = (await locRes.json()) as { locations?: LocationOption[] };
@@ -200,14 +232,25 @@ export default function RequisitionsPage() {
 
   useEffect(() => {
     const user = getStoredUser();
+    const roles = user?.roles ?? [];
     const isAdminOrAll =
-      Boolean(user?.roles.includes("ADMIN")) || Boolean(user?.permissions.includes("*"));
+      roles.includes("ADMIN") || Boolean(user?.permissions.includes("*"));
     const hasTransferPerm = isAdminOrAll || Boolean(user?.permissions.includes("transfers:create"));
     const hasReceivePerm = isAdminOrAll || Boolean(user?.permissions.includes("receipts:create"));
+    const isOutletRequester = roles.some((r) =>
+      ["ADMIN", "CHEF", "CASHIER", "BAR_ATTENDANT", "OUTLET_SUPERVISOR", "HOUSEKEEPING"].includes(r),
+    );
+    const pureSk = roles.includes("STOREKEEPER") && !isOutletRequester;
+    const isMgmtReviewer =
+      !isOutletRequester &&
+      roles.some((r) => ["CEO", "COO", "FINANCE", "PROCUREMENT", "AUDITOR"].includes(r));
+
     setCanFulfill(hasTransferPerm);
     setCanReceive(hasReceivePerm);
+    setIsPureStorekeeper(pureSk);
+    setCanSubmitRequest(!pureSk && !isMgmtReviewer);
 
-    if (hasTransferPerm || hasReceivePerm) {
+    if (hasTransferPerm || hasReceivePerm || pureSk || isMgmtReviewer) {
       setShowNewForm(false);
       setStatusFilter("PENDING");
     }
@@ -363,6 +406,53 @@ export default function RequisitionsPage() {
       setErrorMsg("Network error while issuing stock.");
     } finally {
       setFulfillingId(null);
+    }
+  }
+
+  async function handleEscalateSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!escalateTarget) return;
+    const token = getStoredToken();
+    if (!token) return;
+    setEscalateErr(null);
+    setEscalating(true);
+    try {
+      const res = await fetch(
+        `${getApiUrl()}/api/v1/inventory/requisitions/${escalateTarget.req.id}/escalate`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            requestId: crypto.randomUUID(),
+            itemIds: escalateTarget.shortLines.map((l) => l.itemId),
+            note: escalateTarget.note.trim() || undefined,
+          }),
+        },
+      );
+      const body = (await res.json().catch(() => ({}))) as {
+        recipientRoleCodes?: string[];
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setEscalateErr(body.error?.message ?? "Failed to report unavailable stock.");
+        return;
+      }
+      const who =
+        body.recipientRoleCodes && body.recipientRoleCodes.length > 0
+          ? body.recipientRoleCodes.join(" / ")
+          : escalationLabel;
+      setStatusMsg(
+        `Reported unavailable stock for ${escalateTarget.req.requisitionNumber} to ${who}. They have been notified immediately.`,
+      );
+      setEscalateTarget(null);
+      await loadData(true);
+    } catch {
+      setEscalateErr("Network error while reporting unavailable stock.");
+    } finally {
+      setEscalating(false);
     }
   }
 
@@ -609,14 +699,16 @@ export default function RequisitionsPage() {
             {isStorekeeperFlow ? "Incoming Stock Requests & Restock Queue" : `Recent Stock Requests (${fmtInt(requisitions.length)})`}
           </h2>
           <p style={{ margin: "0.2rem 0 0", fontSize: "0.84rem", color: "#64748B" }}>
-            {isStorekeeperFlow
-              ? "Receive any missing items into Main Store (GRN), portion if needed, then issue stock to the requesting unit."
-              : "Track the status of your stock requests sent to Central Stores."}
+            {isPureStorekeeper
+              ? `Main Store receives, stocks, and issues requested items only. If an item is unavailable in Main Store, report it directly to ${escalationLabel}.`
+              : isStorekeeperFlow
+                ? "Receive any missing items into Main Store (GRN), portion if needed, report shortages to management, and issue stock."
+                : "Track the status of your stock requests sent to Central Stores."}
           </p>
         </div>
 
         <div className="oysta-page-header-actions">
-          {isStorekeeperFlow && !showNewForm && (
+          {canSubmitRequest && isStorekeeperFlow && !showNewForm && (
             <button
               type="button"
               onClick={() => setShowNewForm(true)}
@@ -782,6 +874,20 @@ export default function RequisitionsPage() {
                         >
                           {badgeStyle.label}
                         </span>
+                        {r.escalatedAt && !r.escalationResolved && (
+                          <span
+                            style={{
+                              padding: "0.14rem 0.5rem",
+                              borderRadius: "999px",
+                              fontSize: "0.64rem",
+                              fontWeight: 800,
+                              backgroundColor: "#7F1D1D",
+                              color: "#FFFFFF",
+                            }}
+                          >
+                            REPORTED TO {escalationLabel}
+                          </span>
+                        )}
                       </div>
                       <div style={{ fontSize: "0.76rem", color: "#64748B" }}>
                         Needed by <strong>{r.neededByDate}</strong>
@@ -984,28 +1090,63 @@ export default function RequisitionsPage() {
                       <span style={{ fontSize: "0.75rem", color: "#64748B" }}>
                         {readiness === "READY"
                           ? "All items have enough stock and are ready to be issued."
-                          : "Restock or portion any short items above before issuing."}
+                          : r.escalatedAt && !r.escalationResolved
+                            ? `Reported to ${escalationLabel} on ${new Date(r.escalatedAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}.`
+                            : `Missing stock? Receive a GRN above or report unavailable items to ${escalationLabel}.`}
                       </span>
-                      <button
-                        type="button"
-                        disabled={fulfillingId === r.id}
-                        onClick={() => void handleFulfill(r)}
-                        style={{
-                          padding: "0.52rem 1rem",
-                          borderRadius: "0.5rem",
-                          backgroundColor: readiness === "READY" ? oystaTheme.colors.navy[900] : "#475569",
-                          color: "#fff",
-                          fontWeight: 700,
-                          fontSize: "0.82rem",
-                          border: "none",
-                          cursor: fulfillingId === r.id ? "wait" : "pointer",
-                          opacity: fulfillingId === r.id ? 0.65 : 1,
-                        }}
-                      >
-                        {fulfillingId === r.id
-                          ? "Issuing & Recording..."
-                          : `Issue & Record Stock to ${r.locationName}`}
-                      </button>
+                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                        {readiness === "NEEDS_RESTOCK" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const shortLines = r.lines.filter(
+                                (l) => getLineReadiness(l).status === "NEEDS_RESTOCK",
+                              );
+                              setEscalateErr(null);
+                              setEscalateTarget({
+                                req: r,
+                                shortLines: shortLines.length > 0 ? shortLines : r.lines,
+                                note: "",
+                              });
+                            }}
+                            style={{
+                              padding: "0.52rem 0.95rem",
+                              borderRadius: "0.5rem",
+                              border: "1px solid #DC2626",
+                              backgroundColor: "#FEF2F2",
+                              color: "#991B1B",
+                              fontWeight: 800,
+                              fontSize: "0.8rem",
+                              cursor: "pointer",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {r.escalatedAt && !r.escalationResolved
+                              ? `Notify ${escalationLabel} Again`
+                              : `Report Unavailable to ${escalationLabel}`}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={fulfillingId === r.id}
+                          onClick={() => void handleFulfill(r)}
+                          style={{
+                            padding: "0.52rem 1rem",
+                            borderRadius: "0.5rem",
+                            backgroundColor: readiness === "READY" ? oystaTheme.colors.navy[900] : "#475569",
+                            color: "#fff",
+                            fontWeight: 700,
+                            fontSize: "0.82rem",
+                            border: "none",
+                            cursor: fulfillingId === r.id ? "wait" : "pointer",
+                            opacity: fulfillingId === r.id ? 0.65 : 1,
+                          }}
+                        >
+                          {fulfillingId === r.id
+                            ? "Issuing & Recording..."
+                            : `Issue & Record Stock to ${r.locationName}`}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </article>
@@ -1065,14 +1206,170 @@ export default function RequisitionsPage() {
         {isStorekeeperFlow ? (
           <>
             {requestsWorkbenchSection}
-            {showNewForm && requestFormCard}
+            {canSubmitRequest && showNewForm && requestFormCard}
           </>
         ) : (
           <>
-            {requestFormCard}
+            {canSubmitRequest && requestFormCard}
             {requestsWorkbenchSection}
           </>
         )}
+
+        {/* Report Unavailable Stock to Management Modal */}
+        <Modal
+          open={Boolean(escalateTarget)}
+          onClose={() => {
+            if (!escalating) setEscalateTarget(null);
+          }}
+          disableClose={escalating}
+          maxWidth="480px"
+          ariaLabel="Report unavailable stock to management"
+        >
+          {escalateTarget && (
+            <form onSubmit={handleEscalateSubmit} style={{ display: "grid", border: "none", boxShadow: "none" }}>
+              <div
+                style={{
+                  backgroundColor: "#7F1D1D",
+                  color: "#FFFFFF",
+                  padding: "0.95rem 1.15rem",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "0.5rem",
+                }}
+              >
+                <div>
+                  <h3 style={{ margin: 0, fontSize: "1rem", fontWeight: 800 }}>
+                    Report Unavailable to {escalationLabel}
+                  </h3>
+                  <div style={{ fontSize: "0.74rem", color: "#FECACA" }}>
+                    {escalateTarget.req.requisitionNumber} · {escalateTarget.req.locationName}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={escalating}
+                  aria-label="Close modal"
+                  onClick={() => setEscalateTarget(null)}
+                  style={{
+                    width: "30px",
+                    height: "30px",
+                    borderRadius: "999px",
+                    border: "1px solid rgba(255,255,255,0.28)",
+                    backgroundColor: "rgba(255,255,255,0.1)",
+                    color: "#FFFFFF",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+
+              <div style={{ padding: "1.05rem 1.15rem", display: "grid", gap: "0.8rem" }}>
+                <div style={{ fontSize: "0.82rem", color: "#475569", lineHeight: 1.4 }}>
+                  Send an urgent notification &amp; SMS to <strong>{escalationLabel}</strong> so these unavailable item(s) can be procured and stocked in Main Store:
+                </div>
+
+                <div style={{ display: "grid", gap: "0.35rem" }}>
+                  {escalateTarget.shortLines.map((l) => (
+                    <div
+                      key={l.id}
+                      style={{
+                        padding: "0.5rem 0.7rem",
+                        borderRadius: "0.45rem",
+                        backgroundColor: "#FEF2F2",
+                        border: "1px solid #FECACA",
+                        fontSize: "0.8rem",
+                        color: "#7F1D1D",
+                        fontWeight: 700,
+                      }}
+                    >
+                      {l.itemName} — need {fmtQtyCompact(l.requestedQty)} {l.unit} (Main Store: {fmtQtyCompact(l.sub1Qty ?? "0")})
+                    </div>
+                  ))}
+                </div>
+
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
+                  <span>Note for {escalationLabel} (Optional)</span>
+                  <textarea
+                    rows={3}
+                    value={escalateTarget.note}
+                    onChange={(e) =>
+                      setEscalateTarget((prev) =>
+                        prev ? { ...prev, note: e.target.value } : prev,
+                      )
+                    }
+                    placeholder="e.g. Regular supplier is out of stock — urgent purchase needed before dinner service."
+                    style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem", resize: "vertical" }}
+                  />
+                </label>
+
+                {escalateErr && (
+                  <div
+                    role="alert"
+                    style={{
+                      padding: "0.55rem 0.75rem",
+                      borderRadius: "0.45rem",
+                      backgroundColor: "#FEF2F2",
+                      border: "1px solid #FCA5A5",
+                      color: "#991B1B",
+                      fontSize: "0.8rem",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {escalateErr}
+                  </div>
+                )}
+              </div>
+
+              <div
+                style={{
+                  padding: "0.8rem 1.15rem",
+                  backgroundColor: "#F8FAFC",
+                  borderTop: "1px solid #E2E8F0",
+                  display: "flex",
+                  justifyContent: "flex-end",
+                  gap: "0.55rem",
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={escalating}
+                  onClick={() => setEscalateTarget(null)}
+                  style={{
+                    padding: "0.5rem 0.9rem",
+                    borderRadius: "0.45rem",
+                    border: "1px solid #CBD5E1",
+                    backgroundColor: "#FFFFFF",
+                    color: "#334155",
+                    fontSize: "0.82rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={escalating}
+                  style={{
+                    padding: "0.5rem 1.05rem",
+                    borderRadius: "0.45rem",
+                    border: "none",
+                    backgroundColor: "#DC2626",
+                    color: "#FFFFFF",
+                    fontSize: "0.82rem",
+                    fontWeight: 800,
+                    cursor: escalating ? "wait" : "pointer",
+                  }}
+                >
+                  {escalating ? "Sending Alert..." : `Send Urgent Alert to ${escalationLabel}`}
+                </button>
+              </div>
+            </form>
+          )}
+        </Modal>
 
         {/* Quick Receive Stock (GRN) Modal */}
         <Modal

@@ -3,18 +3,26 @@ import { ErrorCode } from "@oysta/shared";
 import type { PrismaClient } from "@prisma/client";
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
+import { getEscalationConfig } from "../admin/escalation-config.service.js";
 import { resolveEffectiveAuthScope, type AuthContext } from "../auth/auth.service.js";
 
-const STORE_FULFILLER_ROLES = new Set(["STOREKEEPER", "PROCUREMENT", "ADMIN", "COO", "CEO"]);
+const STORE_FULFILLER_ROLES = new Set(["STOREKEEPER", "PROCUREMENT", "ADMIN", "COO"]);
 
 export function isStoreFulfiller(auth: AuthContext): boolean {
-  if (auth.hasGlobalScope) return true;
+  if (auth.hasGlobalScope && auth.roles.some((r) => r === "ADMIN" || r === "COO" || r === "STOREKEEPER" || r === "PROCUREMENT")) {
+    return true;
+  }
   if (auth.roles.some((r) => STORE_FULFILLER_ROLES.has(r))) return true;
   if (auth.permissions.includes("*")) return true;
   return (
     auth.permissions.includes("transfers:create") ||
     auth.permissions.includes("receipts:create")
   );
+}
+
+export function canReceiveEscalationAlert(auth: AuthContext, escalationRoleCodes: string[]): boolean {
+  if (auth.roles.includes("ADMIN") || auth.permissions.includes("*")) return true;
+  return auth.roles.some((r) => escalationRoleCodes.includes(r));
 }
 
 export interface NotificationChannel {
@@ -53,25 +61,48 @@ export async function listInAppAlerts(
   db: PrismaClient = prisma,
 ) {
   const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
-  const fulfiller = isStoreFulfiller(effectiveAuth);
+  const escalationConfig = await getEscalationConfig(db);
+  const canReceiveStockAlerts = isStoreFulfiller(effectiveAuth);
+  const canReceiveEscalationAlerts = canReceiveEscalationAlert(
+    effectiveAuth,
+    escalationConfig.recipientRoleCodes,
+  );
   const limit = Math.min(Math.max(options.limit ?? 20, 1), 100);
 
-  const scopeWhere =
-    fulfiller && (!options.alertType || options.alertType === "STOCK_REQUESTED")
-      ? {}
-      : effectiveAuth.hasGlobalScope
-        ? {}
-        : { outletId: { in: effectiveAuth.outletIds } };
+  const allowedTypes: string[] = [];
+  if (canReceiveStockAlerts) allowedTypes.push("STOCK_REQUESTED");
+  if (canReceiveEscalationAlerts) allowedTypes.push("PROCUREMENT_ESCALATION");
 
-  const baseWhere = {
-    ...(options.alertType ? { alertType: options.alertType } : {}),
-    ...scopeWhere,
-  };
+  if (options.alertType && !allowedTypes.includes(options.alertType)) {
+    return {
+      alerts: [],
+      unreadCount: 0,
+      pendingRequisitionsCount: 0,
+      canReceiveStockAlerts,
+      canReceiveEscalationAlerts,
+      escalationRoleCodes: escalationConfig.recipientRoleCodes,
+    };
+  }
+
+  if (allowedTypes.length === 0) {
+    return {
+      alerts: [],
+      unreadCount: 0,
+      pendingRequisitionsCount: 0,
+      canReceiveStockAlerts,
+      canReceiveEscalationAlerts,
+      escalationRoleCodes: escalationConfig.recipientRoleCodes,
+    };
+  }
+
+  const typeWhere = options.alertType
+    ? { alertType: options.alertType }
+    : { alertType: { in: allowedTypes } };
 
   const [alerts, unreadCount, pendingRequisitionsCount] = await Promise.all([
     db.alertEvent.findMany({
       where: {
-        ...baseWhere,
+        ...typeWhere,
         ...(options.unreadOnly ? { isRead: false, resolvedAt: null } : {}),
       },
       orderBy: { createdAt: "desc" },
@@ -79,7 +110,7 @@ export async function listInAppAlerts(
     }),
     db.alertEvent.count({
       where: {
-        ...baseWhere,
+        ...typeWhere,
         isRead: false,
         resolvedAt: null,
       },
@@ -88,7 +119,9 @@ export async function listInAppAlerts(
       ? db.purchaseRequisition.count({
           where: {
             status: { in: ["SUBMITTED", "APPROVED"] },
-            ...(fulfiller ? {} : { locationId: { in: effectiveAuth.locationIds } }),
+            ...(canReceiveStockAlerts || canReceiveEscalationAlerts
+              ? {}
+              : { locationId: { in: effectiveAuth.locationIds } }),
           },
         })
       : Promise.resolve(0),
@@ -110,6 +143,9 @@ export async function listInAppAlerts(
     })),
     unreadCount,
     pendingRequisitionsCount,
+    canReceiveStockAlerts,
+    canReceiveEscalationAlerts,
+    escalationRoleCodes: escalationConfig.recipientRoleCodes,
   };
 }
 
@@ -123,13 +159,15 @@ export async function markAlertRead(
   if (!existing) {
     throw new AppError(404, ErrorCode.NOT_FOUND, "Notification not found");
   }
-  const fulfiller = isStoreFulfiller(effectiveAuth);
-  if (
-    !fulfiller &&
-    !effectiveAuth.hasGlobalScope &&
-    existing.outletId &&
-    !effectiveAuth.outletIds.includes(existing.outletId)
-  ) {
+  const escalationConfig = await getEscalationConfig(db);
+  const canStock = isStoreFulfiller(effectiveAuth);
+  const canEsc = canReceiveEscalationAlert(effectiveAuth, escalationConfig.recipientRoleCodes);
+  const allowed =
+    (existing.alertType === "STOCK_REQUESTED" && canStock) ||
+    (existing.alertType === "PROCUREMENT_ESCALATION" && canEsc) ||
+    effectiveAuth.hasGlobalScope ||
+    (existing.outletId && effectiveAuth.outletIds.includes(existing.outletId));
+  if (!allowed) {
     throw new AppError(403, ErrorCode.FORBIDDEN, "Not authorized for this notification");
   }
 
@@ -146,18 +184,21 @@ export async function markAllAlertsRead(
   db: PrismaClient = prisma,
 ) {
   const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
-  const fulfiller = isStoreFulfiller(effectiveAuth);
-  const scopeWhere =
-    fulfiller && (!alertType || alertType === "STOCK_REQUESTED")
-      ? {}
-      : effectiveAuth.hasGlobalScope
-        ? {}
-        : { outletId: { in: effectiveAuth.outletIds } };
+  const escalationConfig = await getEscalationConfig(db);
+  const allowedTypes: string[] = [];
+  if (isStoreFulfiller(effectiveAuth)) allowedTypes.push("STOCK_REQUESTED");
+  if (canReceiveEscalationAlert(effectiveAuth, escalationConfig.recipientRoleCodes)) {
+    allowedTypes.push("PROCUREMENT_ESCALATION");
+  }
+
+  const targetTypes = alertType ? allowedTypes.filter((t) => t === alertType) : allowedTypes;
+  if (targetTypes.length === 0) {
+    return { updatedCount: 0 };
+  }
 
   const result = await db.alertEvent.updateMany({
     where: {
-      ...(alertType ? { alertType } : {}),
-      ...scopeWhere,
+      alertType: { in: targetTypes },
       isRead: false,
     },
     data: { isRead: true },

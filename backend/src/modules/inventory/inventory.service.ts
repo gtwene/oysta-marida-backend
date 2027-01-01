@@ -10,7 +10,8 @@ import {
 import type { Prisma, PrismaClient, TransferType } from "@prisma/client";
 import { AppError } from "../../lib/errors.js";
 import { prisma } from "../../lib/prisma.js";
-import { isStoreFulfiller } from "../alerts/alerts.service.js";
+import { getEscalationConfig } from "../admin/escalation-config.service.js";
+import { canReceiveEscalationAlert, isStoreFulfiller } from "../alerts/alerts.service.js";
 import { sendSmsViaMnotify } from "../alerts/sms.service.js";
 import { recordAuditEvent } from "../audit/audit.service.js";
 import { assertLocationScope } from "../auth/auth.middleware.js";
@@ -470,7 +471,11 @@ export async function getBalances(
 
 export async function listRequisitions(auth: AuthContext, db: PrismaClient = prisma) {
   const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
-  const canSeeAllRequests = isStoreFulfiller(effectiveAuth);
+  const escalationConfig = await getEscalationConfig(db);
+  const canSeeAllRequests =
+    effectiveAuth.hasGlobalScope ||
+    isStoreFulfiller(effectiveAuth) ||
+    canReceiveEscalationAlert(effectiveAuth, escalationConfig.recipientRoleCodes);
   const rows = await db.purchaseRequisition.findMany({
     where: canSeeAllRequests ? {} : { locationId: { in: effectiveAuth.locationIds } },
     include: { lines: true },
@@ -556,45 +561,90 @@ export async function listRequisitions(auth: AuthContext, db: PrismaClient = pri
     }
   }
 
+  // Load latest escalation alerts for these requisitions (if AlertEvent query available)
+  const reqIds = rows.map((r) => r.id);
+  const canQueryAlerts =
+    reqIds.length > 0 &&
+    typeof (db as { alertEvent?: { findMany?: unknown } }).alertEvent?.findMany === "function";
+  const escAlerts = canQueryAlerts
+    ? await db.alertEvent.findMany({
+        where: {
+          alertType: "PROCUREMENT_ESCALATION",
+          entityType: "PurchaseRequisition",
+          entityId: { in: reqIds },
+        },
+        orderBy: { createdAt: "desc" },
+        select: { entityId: true, createdAt: true, message: true, resolvedAt: true },
+      })
+    : [];
+  const latestEscByReqId = new Map<
+    string,
+    { createdAt: Date; message: string; resolvedAt: Date | null }
+  >();
+  for (const ea of escAlerts) {
+    if (ea.entityId && !latestEscByReqId.has(ea.entityId)) {
+      latestEscByReqId.set(ea.entityId, {
+        createdAt: ea.createdAt,
+        message: ea.message,
+        resolvedAt: ea.resolvedAt,
+      });
+    }
+  }
+
   // Ensure locIds includes any location missing from active query fallback
   void locIds;
 
-  return rows.map((r) => ({
-    id: r.id,
-    requisitionNumber: r.requisitionNumber,
-    locationId: r.locationId,
-    locationName: locMap.get(r.locationId)?.name ?? r.locationId,
-    locationCode: locMap.get(r.locationId)?.code ?? "",
-    neededByDate: r.neededByDate.toISOString().slice(0, 10),
-    status: r.status,
-    reason: r.reason,
-    requestedById: r.requestedById,
-    requestedByName: userMap.get(r.requestedById) ?? null,
-    createdAt: r.createdAt.toISOString(),
-    lines: r.lines.map((l) => {
-      const itm = itemMap.get(l.itemId);
-      const sub1Qty = (sub1ByItem.get(l.itemId) ?? new Decimal(0)).toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString();
-      const sub2Qty = (sub2ByItem.get(l.itemId) ?? new Decimal(0)).toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString();
-      const destQty = (qtyByItemLoc.get(`${l.itemId}:${r.locationId}`) ?? new Decimal(0))
-        .toDecimalPlaces(6, Decimal.ROUND_HALF_UP)
-        .toString();
-      return {
-        id: l.id,
-        itemId: l.itemId,
-        itemCode: itm?.code ?? "",
-        itemName: itm?.name ?? l.itemId,
-        baseUnit: itm?.baseUnit ?? l.unit,
-        handlingMode: itm?.handlingMode ?? "PASS_THROUGH",
-        unitCostGhs: latestCostByItem.get(l.itemId) ?? null,
-        requestedQty: l.requestedQty.toString(),
-        unit: l.unit,
-        sub1Qty,
-        sub2Qty,
-        destQty,
-      };
-    }),
-  }));
+  return rows.map((r) => {
+    const esc = latestEscByReqId.get(r.id);
+    return {
+      id: r.id,
+      requisitionNumber: r.requisitionNumber,
+      locationId: r.locationId,
+      locationName: locMap.get(r.locationId)?.name ?? r.locationId,
+      locationCode: locMap.get(r.locationId)?.code ?? "",
+      neededByDate: r.neededByDate.toISOString().slice(0, 10),
+      status: r.status,
+      reason: r.reason,
+      requestedById: r.requestedById,
+      requestedByName: userMap.get(r.requestedById) ?? null,
+      escalatedAt: esc ? esc.createdAt.toISOString() : null,
+      escalationMessage: esc ? esc.message : null,
+      escalationResolved: Boolean(esc?.resolvedAt),
+      createdAt: r.createdAt.toISOString(),
+      lines: r.lines.map((l) => {
+        const itm = itemMap.get(l.itemId);
+        const sub1Qty = (sub1ByItem.get(l.itemId) ?? new Decimal(0)).toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString();
+        const sub2Qty = (sub2ByItem.get(l.itemId) ?? new Decimal(0)).toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString();
+        const destQty = (qtyByItemLoc.get(`${l.itemId}:${r.locationId}`) ?? new Decimal(0))
+          .toDecimalPlaces(6, Decimal.ROUND_HALF_UP)
+          .toString();
+        return {
+          id: l.id,
+          itemId: l.itemId,
+          itemCode: itm?.code ?? "",
+          itemName: itm?.name ?? l.itemId,
+          baseUnit: itm?.baseUnit ?? l.unit,
+          handlingMode: itm?.handlingMode ?? "PASS_THROUGH",
+          unitCostGhs: latestCostByItem.get(l.itemId) ?? null,
+          requestedQty: l.requestedQty.toString(),
+          unit: l.unit,
+          sub1Qty,
+          sub2Qty,
+          destQty,
+        };
+      }),
+    };
+  });
 }
+
+const OUTLET_REQUESTER_ROLES = [
+  "ADMIN",
+  "CHEF",
+  "CASHIER",
+  "BAR_ATTENDANT",
+  "OUTLET_SUPERVISOR",
+  "HOUSEKEEPING",
+];
 
 export async function createRequisition(
   input: {
@@ -608,6 +658,16 @@ export async function createRequisition(
   db: PrismaClient = prisma,
 ) {
   const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
+  const isPureStorekeeper =
+    effectiveAuth.roles.includes("STOREKEEPER") &&
+    !effectiveAuth.roles.some((r) => OUTLET_REQUESTER_ROLES.includes(r));
+  if (isPureStorekeeper) {
+    throw new AppError(
+      403,
+      ErrorCode.FORBIDDEN,
+      "Main Store Storekeepers receive and fulfill incoming stock requests rather than submitting outlet requests. If Main Store is out of stock, report it to management from Incoming Requests.",
+    );
+  }
   assertLocationScope(effectiveAuth, input.locationId);
   if (input.lines.length === 0) {
     throw new AppError(400, ErrorCode.VALIDATION_ERROR, "At least one item line is required");
@@ -901,6 +961,174 @@ export async function fulfillRequisition(
   );
 
   return transferResult;
+}
+
+export async function escalateRequisitionShortage(
+  requisitionId: string,
+  input: { requestId: string; itemIds?: string[]; note?: string },
+  auth: AuthContext,
+  db: PrismaClient = prisma,
+) {
+  const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
+  const escalationConfig = await getEscalationConfig(db);
+  const recipientRoleCodes = escalationConfig.recipientRoleCodes;
+  const recipientRoleNames = escalationConfig.recipientRoleNames;
+
+  let smsSummary: {
+    reqNumber: string;
+    locationName: string;
+    itemSummary: string;
+    note?: string;
+  } | null = null;
+
+  const idempResult = await executeIdempotent(
+    {
+      requestId: input.requestId,
+      endpoint: `/api/v1/inventory/requisitions/${requisitionId}/escalate`,
+      payload: input,
+      db,
+    },
+    async (tx) => {
+      const reqRecord = await tx.purchaseRequisition.findUnique({
+        where: { id: requisitionId },
+        include: { lines: true },
+      });
+      if (!reqRecord) {
+        throw new AppError(404, ErrorCode.NOT_FOUND, "Requisition not found");
+      }
+      if (reqRecord.status !== "SUBMITTED" && reqRecord.status !== "APPROVED") {
+        throw new AppError(
+          400,
+          ErrorCode.VALIDATION_ERROR,
+          `Requisition is already ${reqRecord.status}`,
+        );
+      }
+
+      const location =
+        typeof tx.location?.findUnique === "function"
+          ? await tx.location.findUnique({
+              where: { id: reqRecord.locationId },
+              select: { id: true, name: true, outletId: true },
+            })
+          : null;
+
+      const filterSet = input.itemIds && input.itemIds.length > 0 ? new Set(input.itemIds) : null;
+      const targetLines = filterSet
+        ? reqRecord.lines.filter((l) => filterSet.has(l.itemId))
+        : reqRecord.lines;
+
+      if (targetLines.length === 0) {
+        throw new AppError(
+          400,
+          ErrorCode.VALIDATION_ERROR,
+          "No matching requested items found to report as unavailable.",
+        );
+      }
+
+      const targetItemIds = Array.from(new Set(targetLines.map((l) => l.itemId)));
+      const itemRows =
+        typeof tx.item?.findMany === "function"
+          ? await tx.item.findMany({
+              where: { id: { in: targetItemIds } },
+              select: { id: true, name: true, code: true, baseUnit: true },
+            })
+          : [];
+      const itemById = new Map(itemRows.map((i) => [i.id, i]));
+
+      const previewParts = targetLines
+        .slice(0, 5)
+        .map((l) => `${itemById.get(l.itemId)?.name ?? "Item"} (${l.requestedQty} ${l.unit})`);
+      const extraCount = targetLines.length - previewParts.length;
+      const itemSummary =
+        extraCount > 0 ? `${previewParts.join(", ")} +${extraCount} more` : previewParts.join(", ");
+
+      const alertId = crypto.randomUUID();
+      const recipientLabel = recipientRoleNames.join(" / ");
+      const noteClean = input.note?.trim();
+      const locationName = location?.name ?? "Outlet";
+
+      await tx.alertEvent.create({
+        data: {
+          id: alertId,
+          alertType: "PROCUREMENT_ESCALATION",
+          severity: "CRITICAL",
+          outletId: location?.outletId ?? null,
+          title: `Unavailable in Main Store — ${locationName} (${targetLines.length} item${targetLines.length === 1 ? "" : "s"})`,
+          message: `${reqRecord.requisitionNumber} reported by ${effectiveAuth.fullName} to ${recipientLabel}: ${itemSummary}${noteClean ? ` · ${noteClean}` : ""}`,
+          entityType: "PurchaseRequisition",
+          entityId: reqRecord.id,
+          createdById: effectiveAuth.userId,
+        },
+      });
+
+      await recordAuditEvent(
+        {
+          actorId: effectiveAuth.userId,
+          action: "REQUISITION_ESCALATED_TO_MANAGEMENT",
+          entityType: "PurchaseRequisition",
+          entityId: reqRecord.id,
+          afterJson: {
+            requisitionNumber: reqRecord.requisitionNumber,
+            recipientRoleCodes,
+            shortItemIds: targetItemIds,
+            itemSummary,
+            note: noteClean ?? null,
+          },
+          reason: noteClean || `Escalated unavailable stock to ${recipientLabel}`,
+          requestId: input.requestId,
+        },
+        tx,
+      );
+
+      smsSummary = {
+        reqNumber: reqRecord.requisitionNumber,
+        locationName,
+        itemSummary,
+        note: noteClean,
+      };
+
+      return {
+        statusCode: 201,
+        body: {
+          alertId,
+          requisitionNumber: reqRecord.requisitionNumber,
+          recipientRoleCodes,
+          recipientRoleNames,
+          reportedItemCount: targetLines.length,
+        },
+      };
+    },
+  );
+
+  // Best-effort SMS notification to all active users holding any assigned escalation role
+  if (!idempResult.replayed && smsSummary && typeof db.user?.findMany === "function") {
+    const info = smsSummary as {
+      reqNumber: string;
+      locationName: string;
+      itemSummary: string;
+      note?: string;
+    };
+    void db.user
+      .findMany({
+        where: {
+          isActive: true,
+          phone: { not: null },
+          roles: { some: { role: { code: { in: recipientRoleCodes } } } },
+        },
+        select: { phone: true },
+      })
+      .then((recipients) => {
+        const msg = `OYSTA URGENT: Unavailable in Main Store (${info.reqNumber} for ${info.locationName}): ${info.itemSummary}.${info.note ? ` Note: ${info.note}` : ""} Please arrange procurement.`;
+        for (const u of recipients) {
+          if (u.phone && u.phone.trim()) {
+            void sendSmsViaMnotify(u.phone, msg).catch(() => undefined);
+          }
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  return idempResult;
 }
 
 export interface StockBreakdownInput {

@@ -18,6 +18,10 @@ import {
   resolvePasswordResetRequestByReset,
 } from "./password-reset.service.js";
 import {
+  getEscalationConfig,
+  saveEscalationConfig,
+} from "./escalation-config.service.js";
+import {
   getSidebarConfig,
   resetSidebarConfig,
   saveSidebarConfig,
@@ -266,6 +270,34 @@ adminRouter.post("/sidebar-config/reset", async (req: AuthenticatedRequest, res:
   try {
     const reset = await resetSidebarConfig(req.auth!.userId);
     res.json(reset);
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.get("/escalation-config", async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const config = await getEscalationConfig();
+    res.json(config);
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.put("/escalation-config", async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const body = z
+      .object({
+        recipientRoleCodes: z.array(z.string().min(1)).min(1),
+        reason: z.string().max(300).optional(),
+      })
+      .parse(req.body);
+    const saved = await saveEscalationConfig(
+      body.recipientRoleCodes,
+      req.auth!.userId,
+      body.reason,
+    );
+    res.json(saved);
   } catch (err) {
     next(err);
   }

@@ -95,7 +95,14 @@ export default function AdminUsersPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"users" | "locations" | "sidebar">("users");
+  const [activeTab, setActiveTab] = useState<"users" | "locations" | "sidebar" | "escalation">("users");
+  const [escalationRoleCodes, setEscalationRoleCodes] = useState<string[]>(["CEO", "COO"]);
+  const [escalationRolesList, setEscalationRolesList] = useState<
+    Array<{ id: string; code: string; name: string; activeUserCount: number }>
+  >([]);
+  const [escalationReason, setEscalationReason] = useState("");
+  const [escalationUpdatedAt, setEscalationUpdatedAt] = useState<string | null>(null);
+  const [savingEscalation, setSavingEscalation] = useState(false);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editFullName, setEditFullName] = useState("");
   const [editPhone, setEditPhone] = useState("");
@@ -132,12 +139,23 @@ export default function AdminUsersPage() {
     if (!silent) setLoading(true);
     const headers = { Authorization: `Bearer ${token}` };
     try {
-      const [rolesRes, usersRes, locsRes, resetRes] = await Promise.all([
+      const [rolesRes, usersRes, locsRes, resetRes, escRes] = await Promise.all([
         fetch(`${getApiUrl()}/api/v1/admin/roles`, { headers }),
         fetch(`${getApiUrl()}/api/v1/admin/users`, { headers }),
         fetch(`${getApiUrl()}/api/v1/admin/locations`, { headers }),
         fetch(`${getApiUrl()}/api/v1/admin/password-reset-requests`, { headers }),
+        fetch(`${getApiUrl()}/api/v1/admin/escalation-config`, { headers }),
       ]);
+      if (escRes.ok) {
+        const eData = (await escRes.json()) as {
+          recipientRoleCodes?: string[];
+          updatedAt?: string | null;
+          roles?: Array<{ id: string; code: string; name: string; activeUserCount: number }>;
+        };
+        if (eData.recipientRoleCodes) setEscalationRoleCodes(eData.recipientRoleCodes);
+        if (eData.roles) setEscalationRolesList(eData.roles);
+        setEscalationUpdatedAt(eData.updatedAt ?? null);
+      }
       if (rolesRes.ok) {
         const rData = (await rolesRes.json()) as { roles: RoleDto[] };
         setRoles(rData.roles);
@@ -560,6 +578,21 @@ export default function AdminUsersPage() {
               }}
             >
               Sidebar &amp; Menus
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("escalation")}
+              style={{
+                padding: "0.55rem 1rem",
+                borderRadius: "0.5rem",
+                border: "none",
+                fontWeight: 700,
+                cursor: "pointer",
+                backgroundColor: activeTab === "escalation" ? oystaTheme.colors.navy[900] : "#E2E8F0",
+                color: activeTab === "escalation" ? "#FFFFFF" : oystaTheme.colors.navy[900],
+              }}
+            >
+              Stock Escalation
             </button>
           </div>
         </header>
@@ -1394,6 +1427,151 @@ export default function AdminUsersPage() {
                 </>
               );
             })()}
+          </section>
+        )}
+
+        {activeTab === "escalation" && (
+          <section
+            style={{
+              backgroundColor: "#FFFFFF",
+              borderRadius: "0.85rem",
+              border: "1px solid #E2E8F0",
+              padding: "1.35rem",
+              display: "grid",
+              gap: "1rem",
+            }}
+          >
+            <div>
+              <h2 style={{ margin: 0, color: oystaTheme.colors.navy[900], fontSize: "1.2rem", fontWeight: 800 }}>
+                Unavailable Stock Escalation Assignment
+              </h2>
+              <p style={{ margin: "0.25rem 0 0", fontSize: "0.86rem", color: "#64748B", lineHeight: 1.45 }}>
+                Main Store Storekeepers only receive and issue requested items. When Main Store does not have a requested item, the Storekeeper reports it from Incoming Requests — choose which roles receive the urgent real-time alert and SMS to get the item stocked.
+              </p>
+              {escalationUpdatedAt && (
+                <div style={{ marginTop: "0.35rem", fontSize: "0.75rem", color: "#64748B" }}>
+                  Last updated: {new Date(escalationUpdatedAt).toLocaleString()}
+                </div>
+              )}
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 240px), 1fr))",
+                gap: "0.7rem",
+              }}
+            >
+              {escalationRolesList.map((r) => {
+                const checked = escalationRoleCodes.includes(r.code);
+                return (
+                  <label
+                    key={r.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: "0.65rem",
+                      padding: "0.75rem 0.9rem",
+                      borderRadius: "0.65rem",
+                      border: checked ? `2px solid ${oystaTheme.colors.orange[500]}` : "1px solid #CBD5E1",
+                      backgroundColor: checked ? "#FFFBEB" : "#F8FAFC",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        setEscalationRoleCodes((prev) => {
+                          if (e.target.checked) {
+                            return Array.from(new Set([...prev, r.code]));
+                          }
+                          return prev.filter((c) => c !== r.code);
+                        });
+                      }}
+                    />
+                    <div style={{ display: "grid", gap: "0.15rem", minWidth: 0 }}>
+                      <span style={{ fontWeight: 800, fontSize: "0.86rem", color: oystaTheme.colors.navy[900] }}>
+                        {r.name}
+                      </span>
+                      <span style={{ fontSize: "0.72rem", color: "#64748B" }}>
+                        <code>{r.code}</code> · {r.activeUserCount} staff account{r.activeUserCount === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "end" }}>
+              <label style={{ display: "grid", gap: "0.25rem", flex: "1 1 260px", fontSize: "0.82rem", fontWeight: 600 }}>
+                <span>Change Reason / Audit Note (Optional)</span>
+                <input
+                  value={escalationReason}
+                  onChange={(e) => setEscalationReason(e.target.value)}
+                  placeholder="e.g. Assign CEO and COO to handle urgent store stockouts"
+                  style={{ padding: "0.55rem 0.7rem", border: "1px solid #CBD5E1", borderRadius: "0.5rem" }}
+                />
+              </label>
+
+              <button
+                type="button"
+                disabled={savingEscalation || escalationRoleCodes.length === 0}
+                onClick={async () => {
+                  const token = getStoredToken();
+                  if (!token) return;
+                  setError(null);
+                  setMessage(null);
+                  setSavingEscalation(true);
+                  try {
+                    const res = await fetch(`${getApiUrl()}/api/v1/admin/escalation-config`, {
+                      method: "PUT",
+                      headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${token}`,
+                      },
+                      body: JSON.stringify({
+                        recipientRoleCodes: escalationRoleCodes,
+                        reason: escalationReason.trim() || undefined,
+                      }),
+                    });
+                    const body = (await res.json().catch(() => ({}))) as {
+                      recipientRoleCodes?: string[];
+                      recipientRoleNames?: string[];
+                      updatedAt?: string | null;
+                      error?: { message?: string };
+                    };
+                    if (!res.ok) {
+                      setError(body.error?.message ?? "Failed to save escalation assignment.");
+                      return;
+                    }
+                    if (body.recipientRoleCodes) setEscalationRoleCodes(body.recipientRoleCodes);
+                    setEscalationUpdatedAt(body.updatedAt ?? new Date().toISOString());
+                    setEscalationReason("");
+                    setMessage(
+                      `Saved! Unavailable Main Store items will now be reported to: ${(body.recipientRoleNames ?? escalationRoleCodes).join(" / ")}.`,
+                    );
+                  } catch {
+                    setError("Network error while saving escalation assignment.");
+                  } finally {
+                    setSavingEscalation(false);
+                  }
+                }}
+                style={{
+                  padding: "0.62rem 1.25rem",
+                  borderRadius: "0.5rem",
+                  border: "none",
+                  backgroundColor: oystaTheme.colors.navy[900],
+                  color: "#FFFFFF",
+                  fontWeight: 800,
+                  fontSize: "0.86rem",
+                  cursor: savingEscalation || escalationRoleCodes.length === 0 ? "not-allowed" : "pointer",
+                  opacity: savingEscalation || escalationRoleCodes.length === 0 ? 0.6 : 1,
+                }}
+              >
+                {savingEscalation ? "Saving..." : "Save Escalation Assignment"}
+              </button>
+            </div>
           </section>
         )}
       </main>

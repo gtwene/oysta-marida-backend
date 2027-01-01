@@ -1,10 +1,12 @@
-import { Decimal } from "@oysta/shared";
+import { Decimal, ErrorCode } from "@oysta/shared";
 import { describe, expect, it, vi } from "vitest";
+import { AppError } from "../../lib/errors.js";
 import type { AuthContext } from "../auth/auth.service.js";
 import {
   adjustItemBalanceAndCost,
   clearAllBookQuantities,
   createRequisition,
+  escalateRequisitionShortage,
   fulfillRequisition,
   getBalances,
   getStockChain,
@@ -1324,5 +1326,135 @@ describe("Storekeeper Stock Request Notifications & Fulfillment", () => {
     );
     expect(new Decimal(balances.get("item-rice:loc-central")!.bookQty).toNumber()).toBe(40);
     expect(new Decimal(balances.get("item-rice:loc-tay-kitchen")!.bookQty).toNumber()).toBe(10);
+  });
+
+  it("createRequisition blocks a pure STOREKEEPER with 403 FORBIDDEN", async () => {
+    const pureSkAuth: AuthContext = {
+      userId: "sk-pure",
+      username: "storekeeper",
+      fullName: "Main Store Storekeeper",
+      roles: ["STOREKEEPER"],
+      permissions: ["transfers:create", "receipts:create", "stockouts:create"],
+      outletIds: [],
+      locationIds: ["loc-central"],
+      hasGlobalScope: false,
+    };
+
+    let thrown: unknown = null;
+    try {
+      await createRequisition(
+        {
+          requestId: "req-sk-blocked-01",
+          locationId: "loc-central",
+          neededByDate: "2027-01-10",
+          lines: [{ itemId: "item-rice", requestedQty: "5", unit: "G" }],
+        },
+        pureSkAuth,
+        {} as Parameters<typeof createRequisition>[2],
+      );
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).toBeInstanceOf(AppError);
+    expect((thrown as AppError).statusCode).toBe(403);
+    expect((thrown as AppError).code).toBe(ErrorCode.FORBIDDEN);
+  });
+
+  it("escalateRequisitionShortage creates CRITICAL PROCUREMENT_ESCALATION alert for configured roles", async () => {
+    const skAuth: AuthContext = {
+      userId: "sk-1",
+      username: "storekeeper",
+      fullName: "Main Storekeeper",
+      roles: ["STOREKEEPER"],
+      permissions: ["transfers:create", "receipts:create"],
+      outletIds: [],
+      locationIds: ["loc-central"],
+      hasGlobalScope: false,
+    };
+
+    const createAlert = vi.fn().mockResolvedValue({ id: "esc-alert-1" });
+    const createAudit = vi.fn().mockResolvedValue({ id: "aud-esc-1" });
+
+    const mockTx = {
+      idempotencyRecord: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      purchaseRequisition: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "pr-short-1",
+          requisitionNumber: "REQ-777",
+          locationId: "loc-tay-kitchen",
+          status: "SUBMITTED",
+          lines: [
+            { itemId: "item-gin", requestedQty: "750", unit: "ML" },
+            { itemId: "item-lime", requestedQty: "200", unit: "G" },
+          ],
+        }),
+      },
+      location: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "loc-tay-kitchen",
+          name: "Tayiba Kitchen",
+          outletId: "outlet-tay",
+        }),
+      },
+      item: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "item-gin", name: "Gin - Strettons", code: "GIN-1", baseUnit: "ML" },
+          { id: "item-lime", name: "Limes", code: "LIME-1", baseUnit: "G" },
+        ]),
+      },
+      alertEvent: { create: createAlert },
+      auditEvent: { create: createAudit },
+    };
+
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+      role: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "r-ceo", code: "CEO", name: "CEO / MD" },
+          { id: "r-coo", code: "COO", name: "COO / GM" },
+        ]),
+      },
+      auditEvent: { findFirst: vi.fn().mockResolvedValue(null) },
+      userRole: { groupBy: vi.fn().mockResolvedValue([]) },
+      user: { findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as Parameters<typeof escalateRequisitionShortage>[3];
+
+    const res = await escalateRequisitionShortage(
+      "pr-short-1",
+      {
+        requestId: "esc-req-777",
+        itemIds: ["item-gin"],
+        note: "Supplier out of stock today",
+      },
+      skAuth,
+      mockDb,
+    );
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body).toMatchObject({
+      requisitionNumber: "REQ-777",
+      recipientRoleCodes: ["CEO", "COO"],
+      recipientRoleNames: ["CEO / MD", "COO / GM"],
+      reportedItemCount: 1,
+    });
+    expect(createAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          alertType: "PROCUREMENT_ESCALATION",
+          severity: "CRITICAL",
+          entityType: "PurchaseRequisition",
+          entityId: "pr-short-1",
+          message: expect.stringContaining("Gin - Strettons"),
+        }),
+      }),
+    );
+    expect(createAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: "REQUISITION_ESCALATED_TO_MANAGEMENT",
+        }),
+      }),
+    );
   });
 });
