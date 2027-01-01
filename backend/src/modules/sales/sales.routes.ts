@@ -8,7 +8,11 @@ export const salesRouter: Router = Router();
 salesRouter.get("/catalog", authenticate, async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const outletId = typeof req.query.outletId === "string" ? req.query.outletId : undefined;
-    const products = await listSalesCatalog(outletId, req.auth!);
+    const locationId =
+      typeof req.query.locationId === "string" && req.query.locationId.trim()
+        ? req.query.locationId.trim()
+        : undefined;
+    const products = await listSalesCatalog(outletId, req.auth!, undefined, locationId);
     res.json({ products });
   } catch (err) {
     next(err);

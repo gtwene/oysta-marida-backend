@@ -43,9 +43,34 @@ export interface SubmitSalesReportInput {
   lines: SalesLineInput[];
 }
 
-export async function listSalesCatalog(outletId: string | undefined, auth: AuthContext, db: PrismaClient = prisma) {
+export interface MissingIngredientInfo {
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  baseUnit: string;
+  requiredPerServing: string;
+  availableQty: string;
+  shortageQty: string;
+}
+
+export interface RequiredIngredientInfo {
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  baseUnit: string;
+  qtyPerServing: string;
+  availableQty: string;
+}
+
+export async function listSalesCatalog(
+  outletId: string | undefined,
+  auth: AuthContext,
+  db: PrismaClient = prisma,
+  locationId?: string,
+) {
   const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
   if (outletId) assertOutletScope(effectiveAuth, outletId);
+  if (locationId) assertLocationScope(effectiveAuth, locationId);
 
   const targetOutletIds = outletId
     ? [outletId]
@@ -65,6 +90,32 @@ export async function listSalesCatalog(outletId: string | undefined, auth: AuthC
       })
     : [];
   const outletMap = new Map(allOutlets.map((o) => [o.id, o]));
+
+  const canQueryLocations = typeof db.location?.findMany === "function";
+  const allLocations = canQueryLocations
+    ? await db.location.findMany({
+        where: { isActive: true },
+        select: { id: true, code: true, name: true, outletId: true, stockStage: true },
+      })
+    : [];
+  const locationById = new Map(allLocations.map((l) => [l.id, l]));
+
+  const resolveStockLocationId = (productOutletId: string, inheritedFromParent: boolean): string | null => {
+    if (locationId) {
+      const explicitLoc = locationById.get(locationId);
+      if (outletId || explicitLoc?.outletId === productOutletId) {
+        return locationId;
+      }
+    }
+    const targetOid = inheritedFromParent && outletId ? outletId : productOutletId;
+    const sub3 = allLocations.find(
+      (l) => l.outletId === targetOid && l.stockStage === "SUB_STORE_3_OPERATING",
+    );
+    if (sub3) return sub3.id;
+    const fallback = allLocations.find((l) => l.outletId === targetOid);
+    if (fallback) return fallback.id;
+    return locationId ?? null;
+  };
 
   const parentOutletIds = targetOutletIds
     ? Array.from(
@@ -129,35 +180,101 @@ export async function listSalesCatalog(outletId: string | undefined, auth: AuthC
     ...inheritedProducts.map((p) => ({ product: p, inheritedFromParent: true })),
   ];
 
-  // Batch-load item names for recipe ingredient previews
-  const referencedItemIds = new Set<string>();
+  // Collect 1-level sub-recipes
+  const subRecipeIds = new Set<string>();
   for (const { product } of combined) {
     for (const rl of product.recipes[0]?.versions[0]?.lines ?? []) {
-      if (rl.itemId) referencedItemIds.add(rl.itemId);
+      if (rl.subRecipeId) subRecipeIds.add(rl.subRecipeId);
     }
   }
-  const canQueryItems = referencedItemIds.size > 0 && typeof db.item?.findMany === "function";
+  const subRecipes =
+    subRecipeIds.size > 0 && typeof db.recipe?.findMany === "function"
+      ? await db.recipe.findMany({
+          where: { id: { in: Array.from(subRecipeIds) } },
+          include: {
+            versions: {
+              orderBy: { versionNumber: "desc" },
+              take: 1,
+              include: { lines: true },
+            },
+          },
+        })
+      : [];
+  const subRecipeMap = new Map(subRecipes.map((sr) => [sr.id, sr]));
+
+  // Load active items for recipe ingredient previews and direct finished-good mapping
+  const canQueryItems = typeof db.item?.findMany === "function";
   const items = canQueryItems
     ? await db.item.findMany({
-        where: { id: { in: Array.from(referencedItemIds) } },
-        select: { id: true, name: true, baseUnit: true },
+        where: { isActive: true },
+        select: { id: true, code: true, name: true, baseUnit: true },
       })
     : [];
   const itemById = new Map(items.map((i) => [i.id, i]));
+  const itemByCode = new Map(
+    items
+      .filter((i): i is typeof i & { code: string } => typeof i.code === "string" && i.code.length > 0)
+      .map((i) => [i.code.toLowerCase(), i]),
+  );
+  const itemByName = new Map(items.map((i) => [i.name.trim().toLowerCase(), i]));
+
+  // Resolve stock locations & batch-load StockBalances
+  const resolvedLocByProduct = new Map<string, string | null>();
+  const resolvedLocationIdSet = new Set<string>();
+  for (const { product, inheritedFromParent } of combined) {
+    const locId = resolveStockLocationId(product.outletId, inheritedFromParent);
+    resolvedLocByProduct.set(product.id, locId);
+    if (locId) resolvedLocationIdSet.add(locId);
+  }
+  const resolvedLocationIds = Array.from(resolvedLocationIdSet);
+
+  const canQueryBalances = typeof db.stockBalance?.findMany === "function";
+  const balanceMap = new Map<string, Decimal>();
+  if (canQueryBalances && resolvedLocationIds.length > 0) {
+    const balances = await db.stockBalance.findMany({
+      where: { locationId: { in: resolvedLocationIds } },
+      select: { itemId: true, locationId: true, usableQty: true },
+    });
+    for (const b of balances) {
+      balanceMap.set(`${b.itemId}:${b.locationId}`, new Decimal(b.usableQty.toString()));
+    }
+  }
 
   return combined.map(({ product: p, inheritedFromParent }) => {
     const rcp = p.recipes[0] ?? null;
     const rcpVer = rcp?.versions[0] ?? null;
+    const recipeType: RecipeType = (rcp as { recipeType?: RecipeType } | null)?.recipeType ?? "DISH";
     const outlet = outletMap.get(p.outletId);
+    const stockLocId = resolvedLocByProduct.get(p.id) ?? null;
+
     const recipeIngredients = (rcpVer?.lines ?? [])
       .filter((rl) => Boolean(rl.itemId))
       .map((rl) => {
         const itm = rl.itemId ? itemById.get(rl.itemId) : undefined;
+        const isOptional = Boolean(rl.isOptionalGarnish);
+        const qtyDec = new Decimal(rl.quantity.toString());
+        const hasBalanceCheck = canQueryBalances && Boolean(stockLocId) && Boolean(rl.itemId);
+        const availDec =
+          hasBalanceCheck && rl.itemId && stockLocId
+            ? balanceMap.get(`${rl.itemId}:${stockLocId}`) ?? new Decimal(0)
+            : null;
         return {
+          itemId: rl.itemId ?? null,
           itemName: itm?.name ?? "Ingredient",
-          quantity: new Decimal(rl.quantity.toString()).toString(),
+          quantity: qtyDec.toString(),
           unit: rl.unit,
-          isOptionalGarnish: Boolean(rl.isOptionalGarnish),
+          baseUnit: itm?.baseUnit ?? rl.unit,
+          isOptionalGarnish: isOptional,
+          availableQty: availDec ? availDec.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toString() : null,
+          isOutOfStock:
+            !isOptional && availDec !== null
+              ? (() => {
+                  const batchYieldRaw = (rcpVer as { batchYieldQty?: Decimal.Value | null } | null)?.batchYieldQty;
+                  const batchYield = batchYieldRaw ? new Decimal(batchYieldRaw.toString()) : new Decimal(1);
+                  const factor = batchYield.gt(0) ? new Decimal(1).div(batchYield) : new Decimal(1);
+                  return availDec.lt(qtyDec.mul(factor));
+                })()
+              : false,
         };
       });
 
@@ -176,13 +293,114 @@ export async function listSalesCatalog(outletId: string | undefined, auth: AuthC
       recipeLineCount: rcpVer?.lines.length ?? 0,
       recipeType: rcp?.recipeType ?? null,
       recipeIngredients,
-      variants: p.variants.map((v) => ({
-        id: v.id,
-        code: v.code,
-        name: v.name,
-        netPrice: v.prices[0]?.netPrice.toString() ?? "0.00",
-        grossPrice: v.prices[0]?.grossPrice.toString() ?? "0.00",
-      })),
+      variants: p.variants.map((v) => {
+        const requiredByItem = new Map<string, Decimal>();
+        const addReq = (itemId: string, qty: Decimal) => {
+          if (qty.lte(0)) return;
+          requiredByItem.set(itemId, (requiredByItem.get(itemId) ?? new Decimal(0)).plus(qty));
+        };
+
+        if (rcpVer && rcpVer.lines.length > 0) {
+          const batchYieldRaw = (rcpVer as { batchYieldQty?: Decimal.Value | null }).batchYieldQty;
+          const batchYield = batchYieldRaw ? new Decimal(batchYieldRaw.toString()) : new Decimal(1);
+          const factor = batchYield.gt(0) ? new Decimal(1).div(batchYield) : new Decimal(1);
+          for (const rl of rcpVer.lines) {
+            if (Boolean(rl.isOptionalGarnish)) continue;
+            const rawLineQty = new Decimal(rl.quantity.toString());
+            const scale = getBeverageScaleFactor(
+              recipeType,
+              v.code,
+              rl.unit ?? "",
+              rawLineQty.toString(),
+            );
+            const lineQty = rawLineQty.mul(scale.factor).mul(factor);
+            if (rl.itemId) {
+              addReq(rl.itemId, lineQty);
+            } else if (rl.subRecipeId) {
+              const sr = subRecipeMap.get(rl.subRecipeId);
+              const srVer = sr?.versions[0];
+              if (srVer) {
+                const srYield = new Decimal(srVer.batchYieldQty.toString());
+                const srFactor = srYield.gt(0) ? lineQty.div(srYield) : lineQty;
+                for (const srl of srVer.lines) {
+                  if (Boolean((srl as { isOptionalGarnish?: boolean }).isOptionalGarnish)) continue;
+                  if (srl.itemId) {
+                    addReq(srl.itemId, new Decimal(srl.quantity.toString()).mul(srFactor));
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          const matchedItem =
+            itemByName.get(p.name.trim().toLowerCase()) ??
+            itemByCode.get(p.code.toLowerCase()) ??
+            itemByCode.get(`dr-${p.name.split(" ")[0]?.toLowerCase() ?? ""}`);
+          if (matchedItem) {
+            addReq(matchedItem.id, new Decimal(1));
+          }
+        }
+
+        const requiredIngredients: RequiredIngredientInfo[] = [];
+        const missingIngredients: MissingIngredientInfo[] = [];
+        let availableServings: number | null = null;
+        let isOutOfStock = false;
+
+        if (canQueryBalances && stockLocId && requiredByItem.size > 0) {
+          let minServings = Number.POSITIVE_INFINITY;
+          for (const [reqItemId, reqPerServing] of requiredByItem.entries()) {
+            const itm = itemById.get(reqItemId);
+            const usableQty = balanceMap.get(`${reqItemId}:${stockLocId}`) ?? new Decimal(0);
+            const servingsForItem = usableQty.lte(0)
+              ? 0
+              : usableQty.div(reqPerServing).floor().toNumber();
+            if (servingsForItem < minServings) {
+              minServings = servingsForItem;
+            }
+            const itemCode = (itm as { code?: string } | undefined)?.code ?? "";
+            const itemName = itm?.name ?? reqItemId;
+            const baseUnit = itm?.baseUnit ?? "PIECE";
+            const availStr = usableQty.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString();
+            const reqStr = reqPerServing.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString();
+
+            requiredIngredients.push({
+              itemId: reqItemId,
+              itemCode,
+              itemName,
+              baseUnit,
+              qtyPerServing: reqStr,
+              availableQty: availStr,
+            });
+
+            if (usableQty.lt(reqPerServing)) {
+              missingIngredients.push({
+                itemId: reqItemId,
+                itemCode,
+                itemName,
+                baseUnit,
+                requiredPerServing: reqStr,
+                availableQty: availStr,
+                shortageQty: reqPerServing.minus(usableQty).toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+              });
+            }
+          }
+          availableServings = Number.isFinite(minServings) ? Math.max(0, minServings) : 0;
+          isOutOfStock = availableServings <= 0;
+        }
+
+        return {
+          id: v.id,
+          code: v.code,
+          name: v.name,
+          netPrice: v.prices[0]?.netPrice.toString() ?? "0.00",
+          grossPrice: v.prices[0]?.grossPrice.toString() ?? "0.00",
+          stockLocationId: stockLocId,
+          availableServings,
+          isOutOfStock,
+          missingIngredients,
+          requiredIngredients,
+        };
+      }),
     };
   });
 }
@@ -339,7 +557,7 @@ export async function submitDailySalesReport(
         );
       }
 
-      const shouldDeduct = Boolean(input.locationId) && input.deductStock !== false;
+      const shouldDeduct = Boolean(input.locationId);
       const needsServerCost = input.lines.some(
         (l) => l.unitStandardCost === null || l.unitStandardCost === undefined,
       );
@@ -509,6 +727,169 @@ export async function submitDailySalesReport(
         };
       };
 
+      // Pre-compute and strictly validate Sub-store 3 stock BEFORE creating the sales report
+      const unmappedProducts: string[] = [];
+      const deductionsByItem = new Map<string, Decimal>();
+      const optionalGarnishByItem = new Map<string, Decimal>();
+
+      if (shouldDeduct && input.locationId) {
+        const activeItems = await tx.item.findMany({
+          where: { isActive: true },
+          select: { id: true, code: true, name: true, baseUnit: true },
+        });
+        const itemById = new Map(activeItems.map((i) => [i.id, i]));
+        const itemByCode = new Map(activeItems.map((i) => [i.code.toLowerCase(), i]));
+        const itemByName = new Map(activeItems.map((i) => [i.name.trim().toLowerCase(), i]));
+
+        const addToMap = (map: Map<string, Decimal>, itemId: string, qty: Decimal) => {
+          if (qty.lte(0)) return;
+          map.set(itemId, (map.get(itemId) ?? new Decimal(0)).plus(qty));
+        };
+
+        for (const line of input.lines) {
+          const qtySold = new Decimal(line.quantitySold);
+          if (qtySold.lte(0)) continue;
+          const variant = variantMap.get(line.variantId);
+          if (!variant) continue;
+          const product = variant.product;
+          const recipe = product.recipes[0] ?? null;
+          const recipeVer = recipe?.versions[0] ?? null;
+          const recipeType: RecipeType = (recipe as { recipeType?: RecipeType } | null)?.recipeType ?? "DISH";
+
+          if (recipeVer && recipeVer.lines.length > 0) {
+            const batchYield = new Decimal(recipeVer.batchYieldQty.toString());
+            const factor = batchYield.gt(0) ? qtySold.div(batchYield) : qtySold;
+            for (const rl of recipeVer.lines) {
+              const rawLineQty = new Decimal(rl.quantity.toString());
+              const scale = getBeverageScaleFactor(
+                recipeType,
+                variant.code,
+                rl.unit ?? "",
+                rawLineQty.toString(),
+              );
+              const lineQty = rawLineQty.mul(scale.factor).mul(factor);
+              const targetMap = Boolean((rl as { isOptionalGarnish?: boolean }).isOptionalGarnish)
+                ? optionalGarnishByItem
+                : deductionsByItem;
+
+              if (rl.itemId) {
+                addToMap(targetMap, rl.itemId, lineQty);
+              } else if (rl.subRecipeId) {
+                const sr = subRecipeMap.get(rl.subRecipeId);
+                const srVer = sr?.versions[0];
+                if (srVer) {
+                  const srYield = new Decimal(srVer.batchYieldQty.toString());
+                  const srFactor = srYield.gt(0) ? lineQty.div(srYield) : lineQty;
+                  for (const srl of srVer.lines) {
+                    if (srl.itemId) {
+                      const srTarget = Boolean((srl as { isOptionalGarnish?: boolean }).isOptionalGarnish)
+                        ? optionalGarnishByItem
+                        : targetMap;
+                      addToMap(srTarget, srl.itemId, new Decimal(srl.quantity.toString()).mul(srFactor));
+                    }
+                  }
+                }
+              }
+            }
+          } else {
+            // Direct finished good (e.g. bottled beer / soft drink / water)
+            const matchedItem =
+              itemByName.get(product.name.trim().toLowerCase()) ??
+              itemByCode.get(product.code.toLowerCase()) ??
+              itemByCode.get(`dr-${product.name.split(" ")[0]?.toLowerCase() ?? ""}`);
+            if (matchedItem) {
+              addToMap(deductionsByItem, matchedItem.id, qtySold);
+            } else {
+              unmappedProducts.push(`${product.name} (${product.code})`);
+            }
+          }
+        }
+
+        const allCheckItemIds = Array.from(
+          new Set([...deductionsByItem.keys(), ...optionalGarnishByItem.keys()]),
+        );
+
+        if (allCheckItemIds.length > 0) {
+          const loc =
+            typeof tx.location?.findUnique === "function"
+              ? await tx.location.findUnique({ where: { id: input.locationId } })
+              : null;
+          const allowNegativeStock = Boolean(loc?.allowNegativeStock);
+
+          const usableByItem = new Map<string, Decimal>();
+          if (typeof tx.stockBalance?.findMany === "function") {
+            const balRows = await tx.stockBalance.findMany({
+              where: { locationId: input.locationId, itemId: { in: allCheckItemIds } },
+              select: { itemId: true, usableQty: true },
+            });
+            for (const b of balRows) {
+              usableByItem.set(b.itemId, new Decimal(b.usableQty.toString()));
+            }
+          } else if (typeof tx.stockBalance?.findUnique === "function") {
+            for (const itemId of allCheckItemIds) {
+              const bal = await tx.stockBalance.findUnique({
+                where: { itemId_locationId: { itemId, locationId: input.locationId } },
+              });
+              if (bal) {
+                usableByItem.set(itemId, new Decimal(bal.usableQty.toString()));
+              }
+            }
+          }
+
+          if (!allowNegativeStock) {
+            const missingIngredients: Array<{
+              itemId: string;
+              itemCode: string;
+              itemName: string;
+              baseUnit: string;
+              requiredQty: string;
+              availableQty: string;
+              shortageQty: string;
+            }> = [];
+
+            for (const [itemId, requiredQty] of deductionsByItem.entries()) {
+              const usableQty = usableByItem.get(itemId) ?? new Decimal(0);
+              if (usableQty.lt(requiredQty)) {
+                const itm = itemById.get(itemId);
+                missingIngredients.push({
+                  itemId,
+                  itemCode: itm?.code ?? "",
+                  itemName: itm?.name ?? itemId,
+                  baseUnit: (itm as { baseUnit?: string } | undefined)?.baseUnit ?? "PIECE",
+                  requiredQty: requiredQty.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+                  availableQty: usableQty.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+                  shortageQty: requiredQty.minus(usableQty).toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(),
+                });
+              }
+            }
+
+            if (missingIngredients.length > 0) {
+              throw new AppError(
+                400,
+                ErrorCode.INSUFFICIENT_STOCK,
+                `Cannot post sales — out of stock in Sub-store 3: ${missingIngredients
+                  .map((m) => `${m.itemName} (need ${m.requiredQty} ${m.baseUnit}, have ${m.availableQty} ${m.baseUnit})`)
+                  .join("; ")}. Request stock immediately before selling.`,
+                {
+                  locationId: input.locationId,
+                  missingIngredients,
+                },
+              );
+            }
+          }
+
+          // Merge optional garnish lines only when sufficient stock exists so garnish never blocks a sale
+          for (const [itemId, optQty] of optionalGarnishByItem.entries()) {
+            const existingReq = deductionsByItem.get(itemId) ?? new Decimal(0);
+            const totalNeeded = existingReq.plus(optQty);
+            const usableQty = usableByItem.get(itemId) ?? new Decimal(0);
+            if (allowNegativeStock || usableQty.gte(totalNeeded)) {
+              deductionsByItem.set(itemId, totalNeeded);
+            }
+          }
+        }
+      }
+
       const reportId = crypto.randomUUID();
       let uncostedCount = 0;
 
@@ -571,90 +952,25 @@ export async function submitDailySalesReport(
         include: { lines: true },
       });
 
-      // Optional atomic Sub-store 3 stock deduction on posted sales report
+      // Atomic Sub-store 3 stock deduction on posted sales report
       let deductedItemsCount = 0;
-      const unmappedProducts: string[] = [];
 
-      if (shouldDeduct && input.locationId) {
-        const activeItems = await tx.item.findMany({ where: { isActive: true }, select: { id: true, code: true, name: true } });
-        const itemByCode = new Map(activeItems.map((i) => [i.code.toLowerCase(), i]));
-        const itemByName = new Map(activeItems.map((i) => [i.name.trim().toLowerCase(), i]));
-
-        const deductionsByItem = new Map<string, Decimal>();
-        const addDeduction = (itemId: string, qty: Decimal) => {
-          if (qty.lte(0)) return;
-          deductionsByItem.set(itemId, (deductionsByItem.get(itemId) ?? new Decimal(0)).plus(qty));
-        };
-
-        for (const line of input.lines) {
-          const qtySold = new Decimal(line.quantitySold);
-          if (qtySold.lte(0)) continue;
-          const variant = variantMap.get(line.variantId);
-          if (!variant) continue;
-          const product = variant.product;
-          const recipe = product.recipes[0] ?? null;
-          const recipeVer = recipe?.versions[0] ?? null;
-          const recipeType: RecipeType = (recipe as { recipeType?: RecipeType } | null)?.recipeType ?? "DISH";
-
-          if (recipeVer && recipeVer.lines.length > 0) {
-            const batchYield = new Decimal(recipeVer.batchYieldQty.toString());
-            const factor = batchYield.gt(0) ? qtySold.div(batchYield) : qtySold;
-            for (const rl of recipeVer.lines) {
-              const rawLineQty = new Decimal(rl.quantity.toString());
-              const scale = getBeverageScaleFactor(
-                recipeType,
-                variant.code,
-                rl.unit ?? "",
-                rawLineQty.toString(),
-              );
-              const lineQty = rawLineQty.mul(scale.factor).mul(factor);
-              if (rl.itemId) {
-                addDeduction(rl.itemId, lineQty);
-              } else if (rl.subRecipeId) {
-                const sr = subRecipeMap.get(rl.subRecipeId);
-                const srVer = sr?.versions[0];
-                if (srVer) {
-                  const srYield = new Decimal(srVer.batchYieldQty.toString());
-                  const srFactor = srYield.gt(0) ? lineQty.div(srYield) : lineQty;
-                  for (const srl of srVer.lines) {
-                    if (srl.itemId) {
-                      addDeduction(srl.itemId, new Decimal(srl.quantity.toString()).mul(srFactor));
-                    }
-                  }
-                }
-              }
-            }
-          } else {
-            // Direct finished good (e.g. bottled beer / soft drink / water)
-            const matchedItem =
-              itemByName.get(product.name.trim().toLowerCase()) ??
-              itemByCode.get(product.code.toLowerCase()) ??
-              itemByCode.get(`dr-${product.name.split(" ")[0]?.toLowerCase() ?? ""}`);
-            if (matchedItem) {
-              addDeduction(matchedItem.id, qtySold);
-            } else {
-              unmappedProducts.push(`${product.name} (${product.code})`);
-            }
-          }
-        }
-
-        if (deductionsByItem.size > 0) {
-          const ledgerEntries = Array.from(deductionsByItem.entries()).map(([itemId, qty]) => ({
-            eventType: "PRODUCTION_CONSUME" as const,
-            itemId,
-            locationId: input.locationId!,
-            baseQtyDelta: qty.negated().toFixed(6),
-            refType: "SalesReport",
-            refId: report.id,
-            reason: `Sales deduction — POS report ${input.reportRef}`,
-          }));
-          await postLedgerEntries(tx, ledgerEntries, {
-            requestId: `${input.requestId}-SALES-DEDUCT`,
-            businessDate,
-            postedById: effectiveAuth.userId,
-          });
-          deductedItemsCount = ledgerEntries.length;
-        }
+      if (shouldDeduct && input.locationId && deductionsByItem.size > 0) {
+        const ledgerEntries = Array.from(deductionsByItem.entries()).map(([itemId, qty]) => ({
+          eventType: "PRODUCTION_CONSUME" as const,
+          itemId,
+          locationId: input.locationId!,
+          baseQtyDelta: qty.negated().toFixed(6),
+          refType: "SalesReport",
+          refId: report.id,
+          reason: `Sales deduction — POS report ${input.reportRef}`,
+        }));
+        await postLedgerEntries(tx, ledgerEntries, {
+          requestId: `${input.requestId}-SALES-DEDUCT`,
+          businessDate,
+          postedById: effectiveAuth.userId,
+        });
+        deductedItemsCount = ledgerEntries.length;
       }
 
       await recordAuditEvent(

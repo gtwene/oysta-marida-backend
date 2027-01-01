@@ -466,8 +466,9 @@ export async function getBalances(
 }
 
 export async function listRequisitions(auth: AuthContext, db: PrismaClient = prisma) {
+  const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
   const rows = await db.purchaseRequisition.findMany({
-    where: auth.hasGlobalScope ? {} : { locationId: { in: auth.locationIds } },
+    where: effectiveAuth.hasGlobalScope ? {} : { locationId: { in: effectiveAuth.locationIds } },
     include: { lines: true },
     orderBy: { createdAt: "desc" },
     take: 100,
@@ -520,7 +521,8 @@ export async function createRequisition(
   auth: AuthContext,
   db: PrismaClient = prisma,
 ) {
-  assertLocationScope(auth, input.locationId);
+  const effectiveAuth = await resolveEffectiveAuthScope(auth, db);
+  assertLocationScope(effectiveAuth, input.locationId);
   if (input.lines.length === 0) {
     throw new AppError(400, ErrorCode.VALIDATION_ERROR, "At least one item line is required");
   }
@@ -552,15 +554,15 @@ export async function createRequisition(
           neededByDate: new Date(`${input.neededByDate}T00:00:00.000Z`),
           status: "SUBMITTED",
           reason: input.reason ?? null,
-          requestedById: auth.userId,
-          createdById: auth.userId,
+          requestedById: effectiveAuth.userId,
+          createdById: effectiveAuth.userId,
           lines: {
             create: input.lines.map((l) => ({
               id: crypto.randomUUID(),
               itemId: l.itemId,
               requestedQty: l.requestedQty,
               unit: l.unit,
-              createdById: auth.userId,
+              createdById: effectiveAuth.userId,
             })),
           },
         },
@@ -569,7 +571,7 @@ export async function createRequisition(
 
       await recordAuditEvent(
         {
-          actorId: auth.userId,
+          actorId: effectiveAuth.userId,
           action: "REQUISITION_SUBMITTED",
           entityType: "PurchaseRequisition",
           entityId: requisition.id,

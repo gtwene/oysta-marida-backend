@@ -1,5 +1,6 @@
-import { Decimal } from "@oysta/shared";
+import { Decimal, ErrorCode } from "@oysta/shared";
 import { describe, expect, it, vi } from "vitest";
+import { AppError } from "../../lib/errors.js";
 import type { AuthContext } from "../auth/auth.service.js";
 import { computeMagajiaPack, evaluatePotControl } from "../magajia/magajia.service.js";
 import { evaluateCostGap } from "../reconciliation/reconciliation.service.js";
@@ -477,5 +478,240 @@ describe("R2: Sales Close (T05), Magajia (T06), Reconciliation & Menu Engineerin
     expect(new Decimal(balances.get("item-wine:loc-hooch-bar")!.bookQty).toNumber()).toBeCloseTo(9.533333, 5);
     // 750 - (2 * 30ml) = 690 ml vodka remaining
     expect(new Decimal(balances.get("item-vodka:loc-hooch-bar")!.bookQty).toNumber()).toBe(690);
+  });
+
+  it("listSalesCatalog marks variants out of stock with missingIngredients, ignores optional garnish at 0, and calculates availableServings", async () => {
+    const auth: AuthContext = {
+      userId: "admin-1",
+      username: "admin",
+      fullName: "Admin",
+      roles: ["ADMIN"],
+      permissions: ["sales:create"],
+      outletIds: [],
+      locationIds: [],
+      hasGlobalScope: true,
+    };
+
+    const mockDb = {
+      outlet: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "outlet-tay", code: "TAY", name: "Tayiba", parentOutletId: null },
+        ]),
+      },
+      location: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "loc-tay-k", code: "TAY-KITCHEN", name: "Tayiba Kitchen", outletId: "outlet-tay", stockStage: "SUB_STORE_3_OPERATING" },
+        ]),
+      },
+      product: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "p-jollof",
+            code: "TAY-01",
+            name: "Chicken Jollof",
+            category: "Main",
+            outletId: "outlet-tay",
+            saleUnit: "plate",
+            stockMode: "RAW_CONSUMPTION",
+            variants: [{ id: "v-jollof", code: "TAY-01-STD", name: "Standard", prices: [{ netPrice: "80.00", grossPrice: "80.00" }] }],
+            recipes: [
+              {
+                recipeType: "DISH",
+                versions: [
+                  {
+                    id: "rv-jollof",
+                    batchYieldQty: "1",
+                    lines: [
+                      { itemId: "item-rice", subRecipeId: null, quantity: "200", unit: "g", isOptionalGarnish: false },
+                      { itemId: "item-chicken", subRecipeId: null, quantity: "150", unit: "g", isOptionalGarnish: false },
+                      { itemId: "item-parsley", subRecipeId: null, quantity: "5", unit: "g", isOptionalGarnish: true },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            id: "p-fried-rice",
+            code: "TAY-02",
+            name: "Plain Rice",
+            category: "Main",
+            outletId: "outlet-tay",
+            saleUnit: "plate",
+            stockMode: "RAW_CONSUMPTION",
+            variants: [{ id: "v-plain", code: "TAY-02-STD", name: "Standard", prices: [{ netPrice: "40.00", grossPrice: "40.00" }] }],
+            recipes: [
+              {
+                recipeType: "DISH",
+                versions: [
+                  {
+                    id: "rv-plain",
+                    batchYieldQty: "1",
+                    lines: [
+                      { itemId: "item-rice", subRecipeId: null, quantity: "200", unit: "g", isOptionalGarnish: false },
+                      { itemId: "item-parsley", subRecipeId: null, quantity: "5", unit: "g", isOptionalGarnish: true },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ]),
+      },
+      recipe: { findMany: vi.fn().mockResolvedValue([]) },
+      item: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "item-rice", code: "RICE", name: "Jasmine Rice", baseUnit: "G" },
+          { id: "item-chicken", code: "CHKN", name: "Chicken", baseUnit: "G" },
+          { id: "item-parsley", code: "PRSLY", name: "Parsley", baseUnit: "G" },
+        ]),
+      },
+      stockBalance: {
+        findMany: vi.fn().mockResolvedValue([
+          { itemId: "item-rice", locationId: "loc-tay-k", usableQty: "1050.000000" }, // 5 servings of 200g
+          { itemId: "item-chicken", locationId: "loc-tay-k", usableQty: "0.000000" }, // out of stock!
+          { itemId: "item-parsley", locationId: "loc-tay-k", usableQty: "0.000000" }, // optional garnish -> ignored
+        ]),
+      },
+    } as unknown as Parameters<typeof listSalesCatalog>[2];
+
+    const catalog = await listSalesCatalog("outlet-tay", auth, mockDb, "loc-tay-k");
+    const jollof = catalog.find((p) => p.id === "p-jollof")!.variants[0]!;
+    expect(jollof.isOutOfStock).toBe(true);
+    expect(jollof.availableServings).toBe(0);
+    expect(jollof.stockLocationId).toBe("loc-tay-k");
+    expect(jollof.missingIngredients).toHaveLength(1);
+    expect(jollof.missingIngredients[0]).toMatchObject({
+      itemId: "item-chicken",
+      itemName: "Chicken",
+      baseUnit: "G",
+      requiredPerServing: "150",
+      availableQty: "0",
+      shortageQty: "150",
+    });
+
+    const plainRice = catalog.find((p) => p.id === "p-fried-rice")!.variants[0]!;
+    expect(plainRice.isOutOfStock).toBe(false);
+    expect(plainRice.availableServings).toBe(5);
+    expect(plainRice.missingIngredients).toHaveLength(0);
+  });
+
+  it("submitDailySalesReport rejects with 400 INSUFFICIENT_STOCK listing all missing ingredients and writes no report or ledger rows", async () => {
+    const auth: AuthContext = {
+      userId: "cashier-1",
+      username: "cashier",
+      fullName: "Cashier",
+      roles: ["CASHIER"],
+      permissions: ["sales:create"],
+      outletIds: ["outlet-tay"],
+      locationIds: ["loc-tay-k"],
+      hasGlobalScope: false,
+    };
+
+    const salesReportCreate = vi.fn();
+    const ledgerEventCreate = vi.fn();
+
+    const mockTx = {
+      idempotencyRecord: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      salesReport: { findUnique: vi.fn().mockResolvedValue(null), create: salesReportCreate },
+      productVariant: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "v-jollof",
+            code: "TAY-01-STD",
+            product: {
+              id: "p-jollof",
+              code: "TAY-01",
+              name: "Chicken Jollof",
+              recipes: [
+                {
+                  recipeType: "DISH",
+                  versions: [
+                    {
+                      id: "rv-jollof",
+                      batchYieldQty: "1",
+                      lines: [
+                        { itemId: "item-ginger", subRecipeId: null, quantity: "20", unit: "g", isOptionalGarnish: false },
+                        { itemId: "item-chicken", subRecipeId: null, quantity: "150", unit: "g", isOptionalGarnish: false },
+                        { itemId: "item-rice", subRecipeId: null, quantity: "200", unit: "g", isOptionalGarnish: false },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ]),
+      },
+      recipe: { findMany: vi.fn().mockResolvedValue([]) },
+      item: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "item-ginger", code: "GNG", name: "Ginger", baseUnit: "G" },
+          { id: "item-chicken", code: "CHKN", name: "Chicken", baseUnit: "G" },
+          { id: "item-rice", code: "RICE", name: "Jasmine Rice", baseUnit: "G" },
+        ]),
+      },
+      location: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "loc-tay-k",
+          code: "TAY-KITCHEN",
+          isActive: true,
+          allowNegativeStock: false,
+        }),
+      },
+      stockBalance: {
+        findMany: vi.fn().mockResolvedValue([
+          { itemId: "item-ginger", usableQty: "0.000000" },
+          { itemId: "item-chicken", usableQty: "100.000000" }, // need 300g for 2 plates
+          { itemId: "item-rice", usableQty: "1000.000000" },
+        ]),
+      },
+      ledgerEvent: { create: ledgerEventCreate },
+      auditEvent: { create: vi.fn() },
+    };
+
+    const mockDb = {
+      $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
+    } as unknown as Parameters<typeof submitDailySalesReport>[2];
+
+    let thrown: unknown = null;
+    try {
+      await submitDailySalesReport(
+        {
+          requestId: "0194-sales-oos-block-01",
+          outletId: "outlet-tay",
+          locationId: "loc-tay-k",
+          deductStock: false, // Even if client sends false, locationId enforces stock check!
+          businessDate: "2027-01-08",
+          shift: "AM",
+          channel: "DINE_IN",
+          reportRef: "POS-OOS-001",
+          reportedTotal: "160.00",
+          lines: [
+            { variantId: "v-jollof", quantitySold: "2", netRevenue: "160.00", unitStandardCost: "30.00" },
+          ],
+        },
+        auth,
+        mockDb,
+      );
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).toBeInstanceOf(AppError);
+    const appErr = thrown as AppError;
+    expect(appErr.statusCode).toBe(400);
+    expect(appErr.code).toBe(ErrorCode.INSUFFICIENT_STOCK);
+    const details = appErr.details as {
+      locationId: string;
+      missingIngredients: Array<{ itemId: string; itemName: string; shortageQty: string }>;
+    };
+    expect(details.locationId).toBe("loc-tay-k");
+    expect(details.missingIngredients).toHaveLength(2);
+    expect(details.missingIngredients.map((m) => m.itemId).sort()).toEqual(["item-chicken", "item-ginger"]);
+    expect(details.missingIngredients.find((m) => m.itemId === "item-chicken")?.shortageQty).toBe("200");
+    expect(details.missingIngredients.find((m) => m.itemId === "item-ginger")?.shortageQty).toBe("40");
+    expect(salesReportCreate).not.toHaveBeenCalled();
+    expect(ledgerEventCreate).not.toHaveBeenCalled();
   });
 });
