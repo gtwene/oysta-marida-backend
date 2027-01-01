@@ -374,7 +374,7 @@ export default function RequisitionsPage() {
               Recent Stock Requests ({requisitions.length})
             </h3>
             {canFulfill && locations.length > 0 && (
-              <div style={{ minWidth: "280px", flex: "0 1 360px" }}>
+              <div style={{ minWidth: 0, flex: "1 1 240px", width: "100%" }}>
                 <LocationPicker
                   label="Issue From"
                   locations={locations}

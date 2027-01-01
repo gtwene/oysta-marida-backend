@@ -988,7 +988,7 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
 
             {/* Executive Analytics Charts Grid */}
             {isOverview && execData && (
-              <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))", gap: "1rem" }}>
+              <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 310px), 1fr))", gap: "1rem" }}>
                 <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
                   <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem", marginBottom: "0.85rem" }}>
                     Sales &amp; Gross Profit Trend (14 Days)
@@ -1073,7 +1073,7 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
 
             {/* Analytics Graphs */}
             {isOverview && (
-              <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem" }}>
+              <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "1rem" }}>
               <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
                 <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem", marginBottom: "0.9rem" }}>
                   Stock Value by Location (GHS)
@@ -1183,7 +1183,7 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
 
             {/* Activity Pulse, Waste, Payables Ageing & Live Company Governance */}
             {isOverview && execData && (
-              <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))", gap: "1rem" }}>
+              <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 310px), 1fr))", gap: "1rem" }}>
                 <div style={{ backgroundColor: "#FFFFFF", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
                   <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem", marginBottom: "0.85rem" }}>
                     14-Day Company Stock Activity Pulse
@@ -1381,9 +1381,9 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
                     setPage(1);
                   }}
                   placeholder="Search item, code, category, location..."
-                  style={{ padding: "0.5rem 0.75rem", flex: "1 1 200px", minWidth: "160px" }}
+                  style={{ padding: "0.5rem 0.75rem", flex: "1 1 160px", minWidth: 0 }}
                 />
-                <div style={{ minWidth: "170px" }}>
+                <div style={{ minWidth: 0, flex: "1 1 140px" }}>
                   <SearchableSelect
                     value={statusFilter}
                     onChange={(v) => {
@@ -1532,7 +1532,7 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
 
             {tab === "margins" && (
                   <>
-                    <div style={{ minWidth: "145px" }}>
+                    <div style={{ minWidth: 0, flex: "1 1 135px" }}>
                       <SearchableSelect
                         value={marginOutletFilter}
                         onChange={(v) => { setMarginOutletFilter(v); setPage(1); }}
@@ -1544,7 +1544,7 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
                         ]}
                       />
                     </div>
-                    <div style={{ minWidth: "165px" }}>
+                    <div style={{ minWidth: 0, flex: "1 1 145px" }}>
                       <SearchableSelect
                         value={marginCategoryFilter}
                         onChange={(v) => { setMarginCategoryFilter(v); setPage(1); }}

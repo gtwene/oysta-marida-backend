@@ -764,11 +764,8 @@ export default function PortioningPage() {
 
           {/* Route Bar: Store 1 -> Store 2 */}
           <div
+            className="oysta-route-bar"
             style={{
-              display: "grid",
-              gridTemplateColumns: "1fr auto 1fr",
-              gap: "0.75rem",
-              alignItems: "center",
               backgroundColor: "#F8FAFC",
               border: "1px solid #E2E8F0",
               borderRadius: "0.65rem",
@@ -1007,7 +1004,7 @@ export default function PortioningPage() {
                       </span>
                     ) : (
                       <Link
-                        href="/tablet/receive"
+                        href="/ops/receive"
                         style={{
                           color: oystaTheme.colors.orange[600],
                           textDecoration: "underline",
@@ -1425,12 +1422,7 @@ export default function PortioningPage() {
                 {outputs.map((row, idx) => (
                   <div
                     key={idx}
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "2fr 1fr 1fr auto",
-                      gap: "0.55rem",
-                      alignItems: "end",
-                    }}
+                    className="oysta-grid-4"
                   >
                     <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.82rem" }}>
                       <span>Output Item</span>
@@ -1747,7 +1739,8 @@ export default function PortioningPage() {
                 }}
                 placeholder="Search item, store, or staff..."
                 style={{
-                  minWidth: "220px",
+                  minWidth: 0,
+                  flex: "1 1 180px",
                   padding: "0.48rem 0.7rem",
                   border: "1px solid #CBD5E1",
                   borderRadius: "0.5rem",

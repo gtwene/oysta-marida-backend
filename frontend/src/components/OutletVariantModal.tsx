@@ -238,10 +238,8 @@ export function CopyToOutletModal({
                 {allProductVariants.map((v) => (
                   <div
                     key={v.variantId}
+                    className="oysta-modal-row-2"
                     style={{
-                      display: "grid",
-                      gridTemplateColumns: "1fr 140px",
-                      gap: "0.6rem",
                       alignItems: "center",
                       padding: "0.55rem 0.7rem",
                       backgroundColor: "#F8FAFC",
@@ -728,10 +726,8 @@ export function CreateMenuProductModal({ open, onClose, onSuccess }: CreateMenuP
               {variants.map((v) => (
                 <div
                   key={v.key}
+                  className="oysta-modal-row-4"
                   style={{
-                    display: "grid",
-                    gridTemplateColumns: "155px 1fr 110px auto",
-                    gap: "0.45rem",
                     alignItems: "center",
                     padding: "0.5rem",
                     border: "1px solid #E2E8F0",
@@ -792,7 +788,7 @@ export function CreateMenuProductModal({ open, onClose, onSuccess }: CreateMenuP
               <span style={{ fontSize: "0.8rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
                 Optional: Link Inventory Item (auto-picks Unit Cost for margins)
               </span>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 85px 75px", gap: "0.45rem" }}>
+              <div className="oysta-modal-row-3">
                 <SearchableSelect
                   value={linkedItemId}
                   onChange={(val) => {

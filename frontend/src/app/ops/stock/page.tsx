@@ -651,7 +651,7 @@ export default function TabletStockPage() {
                   }}
                   style={{ padding: "0.42rem 0.6rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem" }}
                 />
-                <div style={{ minWidth: "200px" }}>
+                <div style={{ minWidth: 0, flex: "1 1 160px" }}>
                   <SearchableSelect
                     value={dailyLocationId}
                     onChange={(v) => {
@@ -671,7 +671,7 @@ export default function TabletStockPage() {
                 </div>
               </>
             )}
-            <div style={{ minWidth: "200px" }}>
+            <div style={{ minWidth: 0, flex: "1 1 160px" }}>
               <SearchableSelect
                 value={categoryFilter}
                 onChange={(v) => {
@@ -691,7 +691,7 @@ export default function TabletStockPage() {
               />
             </div>
             {tab === "chain" && (
-              <div style={{ minWidth: "165px" }}>
+              <div style={{ minWidth: 0, flex: "1 1 150px" }}>
                 <SearchableSelect
                   value={modeFilter}
                   onChange={(v) => {
@@ -713,7 +713,7 @@ export default function TabletStockPage() {
                 setPage(1);
               }}
               placeholder="Search code, item, location..."
-              style={{ padding: "0.45rem 0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem", minWidth: "190px" }}
+              style={{ padding: "0.45rem 0.65rem", border: "1px solid #CBD5E1", borderRadius: "0.4rem", minWidth: 0, flex: "1 1 160px" }}
             />
           </div>
         </div>

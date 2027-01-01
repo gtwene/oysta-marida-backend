@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { oystaTheme } from "@oysta/ui";
 import { clearAuthSession, getApiUrl, getStoredToken, type ClientAuthUser } from "../lib/auth-client";
+import { getOfflineQueueSummary } from "../lib/offline/sync";
 import { useRealtimeRefresh } from "../hooks/useRealtimeRefresh";
 import {
   getRealtimeState,
@@ -71,6 +72,32 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
   const [sidebarItems, setSidebarItems] = useState<SidebarMenuItem[]>(DEFAULT_SIDEBAR_ITEMS);
   const [rtStatus, setRtStatus] = useState<RealtimeConnectionStatus>("connecting");
   const [rtLastUpdate, setRtLastUpdate] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState(true);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+
+  useEffect(() => {
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    const refreshQueue = async () => {
+      try {
+        const summary = await getOfflineQueueSummary();
+        setPendingSyncCount(summary.pendingCount);
+      } catch {
+        // ignore IndexedDB errors
+      }
+    };
+    void refreshQueue();
+    const timer = setInterval(() => void refreshQueue(), 5000);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -336,7 +363,7 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
         .oysta-mobile-menu-btn { display: inline-flex; align-items: center; gap: 0.35rem; }
         .oysta-desktop-sidebar-btn { display: none !important; }
         .oysta-app-main { flex: 1; min-width: 0; display: flex; flex-direction: column; margin-left: 0; transition: margin-left 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
-        @media (min-width: 768px) {
+        @media (min-width: 1024px) {
           .oysta-sidebar-desktop {
             display: block;
             position: fixed;
@@ -434,34 +461,33 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
 
       <div className={`oysta-app-main${sidebarHidden ? "" : " with-sidebar"}`}>
         <header
+          className="oysta-header-bar"
           style={{
-            backgroundColor: "rgba(255, 255, 255, 0.92)",
+            backgroundColor: "rgba(255, 255, 255, 0.94)",
             backdropFilter: "blur(8px)",
             borderBottom: "1px solid #E2E8F0",
-            padding: "0.8rem 1.25rem",
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: "0.75rem",
-            flexWrap: "wrap",
             position: "sticky",
             top: 0,
             zIndex: 30,
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", minWidth: 0, flex: 1 }}>
             <button
               type="button"
               className="oysta-mobile-menu-btn"
               onClick={() => setMobileOpen(true)}
+              aria-label="Open menu"
               style={{
-                padding: "0.4rem 0.7rem",
+                padding: "0.38rem 0.65rem",
                 borderRadius: "0.45rem",
                 border: "1px solid #CBD5E1",
                 backgroundColor: "#FFFFFF",
                 color: oystaTheme.colors.navy[900],
                 fontWeight: 700,
+                fontSize: "0.84rem",
                 cursor: "pointer",
+                flexShrink: 0,
+                whiteSpace: "nowrap",
               }}
             >
               ☰ Menu
@@ -480,15 +506,48 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                 fontWeight: 700,
                 fontSize: "0.82rem",
                 cursor: "pointer",
+                flexShrink: 0,
+                whiteSpace: "nowrap",
               }}
             >
               {sidebarHidden ? "☰ Show Menu" : "« Hide Menu"}
             </button>
-            <span style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1.05rem", letterSpacing: "-0.01em" }}>
+            <span
+              style={{
+                fontWeight: 700,
+                color: oystaTheme.colors.navy[900],
+                fontSize: "clamp(0.92rem, 2.2vw, 1.05rem)",
+                letterSpacing: "-0.01em",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                minWidth: 0,
+              }}
+            >
               {currentTitle}
             </span>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexShrink: 0 }}>
+            {(!isOnline || pendingSyncCount > 0) && (
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "0.3rem",
+                  padding: "0.2rem 0.55rem",
+                  borderRadius: "999px",
+                  fontSize: "0.7rem",
+                  fontWeight: 700,
+                  backgroundColor: !isOnline ? "#FEF2F2" : "#FFF7ED",
+                  color: !isOnline ? "#991B1B" : "#C2410C",
+                  border: `1px solid ${!isOnline ? "#FECACA" : "#FDBA74"}`,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {!isOnline ? "Offline" : "Sync"}
+                {pendingSyncCount > 0 ? ` · ${pendingSyncCount}` : ""}
+              </span>
+            )}
             {user && (
               <span
                 title={
@@ -499,10 +558,10 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
-                  gap: "0.4rem",
-                  padding: "0.22rem 0.62rem",
+                  gap: "0.35rem",
+                  padding: "0.2rem 0.55rem",
                   borderRadius: "999px",
-                  fontSize: "0.74rem",
+                  fontSize: "0.72rem",
                   fontWeight: 700,
                   backgroundColor:
                     rtStatus === "live"
@@ -523,6 +582,7 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
                         ? "#CBD5E1"
                         : "#FCD34D"
                   }`,
+                  whiteSpace: "nowrap",
                 }}
               >
                 <span
@@ -551,7 +611,7 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
           </div>
         </header>
 
-        <div className="oysta-main-pad" style={{ flex: 1, width: "100%" }}>{children}</div>
+        <div className="oysta-main-pad" style={{ flex: 1, width: "100%", minWidth: 0, maxWidth: "100%" }}>{children}</div>
       </div>
     </div>
   );

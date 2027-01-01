@@ -52,8 +52,37 @@ describe("Sidebar Arrangement & Role Menu Assignment", () => {
     expect(config.items).toHaveLength(DEFAULT_SIDEBAR_MENU_ITEMS.length);
     const dashboard = config.items.find((i) => i.href === "/dashboard")!;
     expect(dashboard.allowedRoles).toEqual(["ADMIN", "CEO"]);
-    const availability = config.items.find((i) => i.href === "/tablet/availability")!;
+    const availability = config.items.find((i) => i.href === "/ops/availability")!;
     expect(availability.allowedRoles).toEqual(["ADMIN", "CASHIER"]);
+  });
+
+  it("migrates legacy saved /tablet/* hrefs to /ops/* while preserving custom label, order, and roles", async () => {
+    const mockDb = {
+      role: { findMany: vi.fn().mockResolvedValue(mockRoles) },
+      auditEvent: {
+        findFirst: vi.fn().mockResolvedValue({
+          createdAt: new Date("2026-12-21T10:00:00.000Z"),
+          afterJson: {
+            items: [
+              {
+                href: "/tablet/sales",
+                label: "Bar & Food Punch-In",
+                section: "OPERATIONS",
+                order: 0,
+                visible: true,
+                allowedRoles: ["ADMIN", "CASHIER"],
+              },
+            ],
+          },
+        }),
+      },
+    } as unknown as PrismaClient;
+
+    const config = await getSidebarConfig(mockDb);
+    expect(config.isCustom).toBe(true);
+    expect(config.items[0]!.href).toBe("/ops/sales");
+    expect(config.items[0]!.label).toBe("Bar & Food Punch-In");
+    expect(config.items[0]!.allowedRoles).toEqual(["ADMIN", "CASHIER"]);
   });
 
   it("merges saved config and appends newly introduced default routes without losing them", async () => {

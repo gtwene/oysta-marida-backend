@@ -71,7 +71,7 @@ export function DualBarTrendChart({
         </span>
       </div>
 
-      <div style={{ overflowX: "auto", paddingBottom: "0.25rem" }}>
+      <div style={{ maxWidth: "100%", overflowX: "auto", paddingBottom: "0.25rem", WebkitOverflowScrolling: "touch" }}>
         <div
           style={{
             display: "grid",
@@ -200,7 +200,7 @@ export function StackedActivityChart({
         ))}
       </div>
 
-      <div style={{ overflowX: "auto", paddingBottom: "0.25rem" }}>
+      <div style={{ maxWidth: "100%", overflowX: "auto", paddingBottom: "0.25rem", WebkitOverflowScrolling: "touch" }}>
         <div
           style={{
             display: "grid",

@@ -21,15 +21,15 @@ const QUICK_ACTIONS: Array<{
   permission: string | null;
   primary?: boolean;
 }> = [
-  { href: "/tablet/availability", label: "Check Food Availability", permission: "availability:read", primary: true },
-  { href: "/tablet/receive", label: "Receive Goods (GRN)", permission: "receipts:create" },
-  { href: "/tablet/portioning", label: "Portion / Break Down", permission: "transfers:create" },
-  { href: "/tablet/transfer", label: "Transfer / Issue", permission: "transfers:create" },
-  { href: "/tablet/requisitions", label: "Request Items", permission: "stockouts:create" },
-  { href: "/tablet/count", label: "Blinded Stock Count", permission: "counts:create" },
-  { href: "/tablet/sales", label: "Daily Sales Close", permission: "sales:create" },
-  { href: "/tablet/waste", label: "Record Wastage", permission: "waste:create" },
-  { href: "/tablet/stockouts", label: "Log Stockout", permission: "stockouts:create" },
+  { href: "/ops/availability", label: "Check Food Availability", permission: "availability:read", primary: true },
+  { href: "/ops/receive", label: "Receive Goods (GRN)", permission: "receipts:create" },
+  { href: "/ops/portioning", label: "Portion / Break Down", permission: "transfers:create" },
+  { href: "/ops/transfer", label: "Transfer / Issue", permission: "transfers:create" },
+  { href: "/ops/requisitions", label: "Request Items", permission: "stockouts:create" },
+  { href: "/ops/count", label: "Blinded Stock Count", permission: "counts:create" },
+  { href: "/ops/sales", label: "Daily Sales Close", permission: "sales:create" },
+  { href: "/ops/waste", label: "Record Wastage", permission: "waste:create" },
+  { href: "/ops/stockouts", label: "Log Stockout", permission: "stockouts:create" },
 ];
 
 export default function TabletHomePage() {
@@ -102,7 +102,7 @@ export default function TabletHomePage() {
       Boolean(user?.permissions.includes(action.permission)),
   ).map((action) => {
     if (isBarAttendant) {
-      if (action.href === "/tablet/sales") {
+      if (action.href === "/ops/sales") {
         return { ...action, label: "+ Punch In Bar Sales", primary: true };
       }
       return { ...action, primary: false };
@@ -112,8 +112,8 @@ export default function TabletHomePage() {
 
   if (isBarAttendant) {
     permittedActions.sort((a, b) => {
-      if (a.href === "/tablet/sales") return -1;
-      if (b.href === "/tablet/sales") return 1;
+      if (a.href === "/ops/sales") return -1;
+      if (b.href === "/ops/sales") return 1;
       return 0;
     });
   }
@@ -216,7 +216,7 @@ export default function TabletHomePage() {
             </div>
           </div>
           <Link
-            href="/tablet/sales"
+            href="/ops/sales"
             style={{
               padding: "0.7rem 1.2rem",
               borderRadius: "0.55rem",
@@ -320,7 +320,7 @@ export default function TabletHomePage() {
           </section>
 
           {/* Interactive Graphs Grid */}
-          <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "1rem" }}>
+          <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: "1rem" }}>
             <div style={{ backgroundColor: "#FFFFFF", padding: "1.2rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
               <div style={{ fontWeight: 700, color: oystaTheme.colors.navy[900], fontSize: "1rem", marginBottom: "0.8rem" }}>
                 Stock Health Breakdown
@@ -381,13 +381,13 @@ export default function TabletHomePage() {
           </section>
 
           {/* Actionable Watchlists */}
-          <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "1rem" }}>
+          <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: "1rem" }}>
             <div style={{ backgroundColor: "#FFFFFF", padding: "1.2rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", display: "grid", gap: "0.7rem", alignContent: "start" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                 <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
                   Low-Stock &amp; Out-of-Stock Watchlist
                 </h2>
-                <Link href="/tablet/stock" style={{ fontSize: "0.78rem", fontWeight: 700, color: oystaTheme.colors.orange[600], textDecoration: "none" }}>
+                <Link href="/ops/stock" style={{ fontSize: "0.78rem", fontWeight: 700, color: oystaTheme.colors.orange[600], textDecoration: "none" }}>
                   Full Stock →
                 </Link>
               </div>
@@ -445,7 +445,7 @@ export default function TabletHomePage() {
                   <h2 style={{ margin: 0, fontSize: "1rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
                     Pending Kitchen / Outlet Requests ({fmtInt(ops?.pendingRequisitions ?? 0)})
                   </h2>
-                  <Link href="/tablet/requisitions" style={{ fontSize: "0.78rem", fontWeight: 700, color: oystaTheme.colors.orange[600], textDecoration: "none" }}>
+                  <Link href="/ops/requisitions" style={{ fontSize: "0.78rem", fontWeight: 700, color: oystaTheme.colors.orange[600], textDecoration: "none" }}>
                     View All →
                   </Link>
                 </div>

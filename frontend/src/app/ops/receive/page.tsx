@@ -723,7 +723,7 @@ export default function ReceivePage() {
         </div>
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem", alignItems: "center", justifyContent: "space-between" }}>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.55rem", alignItems: "center", flex: "1 1 360px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.55rem", alignItems: "center", flex: "1 1 200px", minWidth: 0 }}>
             <input
               type="search"
               value={searchQuery}
@@ -733,8 +733,8 @@ export default function ReceivePage() {
               }}
               placeholder="Search GRN #, item, location, or staff..."
               style={{
-                flex: "1 1 220px",
-                minWidth: "200px",
+                flex: "1 1 160px",
+                minWidth: 0,
                 padding: "0.5rem 0.75rem",
                 border: "1px solid #CBD5E1",
                 borderRadius: "0.5rem",

@@ -266,7 +266,7 @@ export default function BlindedCountPage() {
               Expected quantities stay hidden during entry. Once submitted &amp; approved, any variance is recorded in the audit trail and the verified count becomes the new opening balance.
             </p>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.75rem", alignItems: "end" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))", gap: "0.75rem", alignItems: "end" }}>
             <LocationPicker
               label="Location"
               locations={locations}

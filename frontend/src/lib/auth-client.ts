@@ -183,7 +183,7 @@ export function getHomeRouteForUser(
   ) {
     return "/dashboard";
   }
-  return "/tablet";
+  return "/ops";
 }
 
 export function getApiUrl(): string {

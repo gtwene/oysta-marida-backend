@@ -458,7 +458,7 @@ export function SidebarConfigManager() {
                 }}
               >
                 <div style={{ display: "flex", flexWrap: "wrap", gap: "0.65rem", alignItems: "center", justifyContent: "space-between" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flex: "1 1 320px", minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flex: "1 1 200px", minWidth: 0 }}>
                     <span
                       title="Drag to reorder"
                       style={{
@@ -487,7 +487,7 @@ export function SidebarConfigManager() {
                     >
                       #{globalIndex + 1}
                     </span>
-                    <div style={{ display: "grid", gap: "0.15rem", flex: 1, minWidth: "160px" }}>
+                    <div style={{ display: "grid", gap: "0.15rem", flex: 1, minWidth: 0 }}>
                       <input
                         value={item.label}
                         onChange={(e) => updateItem(item.href, { label: e.target.value })}

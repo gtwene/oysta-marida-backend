@@ -429,15 +429,6 @@ export function AuthGuard({
     );
   }
 
-  if (pathname?.startsWith("/tablet")) {
-    return (
-      <>
-        {children}
-        {warningBanner}
-      </>
-    );
-  }
-
   return (
     <AppShell user={user}>
       {children}

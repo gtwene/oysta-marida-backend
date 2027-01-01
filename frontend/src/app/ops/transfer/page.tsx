@@ -716,7 +716,7 @@ export default function TransferPage() {
               </span>
               {noSourceStock && (
                 <Link
-                  href="/tablet/receive"
+                  href="/ops/receive"
                   style={{
                     color: oystaTheme.colors.orange[600],
                     textDecoration: "underline",
@@ -803,7 +803,7 @@ export default function TransferPage() {
                   </>
                 )}
                 <Link
-                  href="/tablet/portioning"
+                  href="/ops/portioning"
                   style={{
                     color: oystaTheme.colors.orange[600],
                     textDecoration: "underline",
@@ -982,7 +982,7 @@ export default function TransferPage() {
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem", alignItems: "center", justifyContent: "space-between" }}>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.55rem", alignItems: "center", flex: "1 1 360px" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.55rem", alignItems: "center", flex: "1 1 200px", minWidth: 0 }}>
               <input
                 type="search"
                 value={searchQuery}
@@ -992,8 +992,8 @@ export default function TransferPage() {
                 }}
                 placeholder="Search transfer #, item, location, or staff..."
                 style={{
-                  flex: "1 1 220px",
-                  minWidth: "200px",
+                  flex: "1 1 160px",
+                  minWidth: 0,
                   padding: "0.5rem 0.75rem",
                   border: "1px solid #CBD5E1",
                   borderRadius: "0.5rem",

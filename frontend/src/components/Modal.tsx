@@ -66,7 +66,7 @@ export function Modal({
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        padding: "1rem",
+        padding: "0.65rem",
         overflowY: "auto",
       }}
     >
@@ -80,8 +80,8 @@ export function Modal({
           backgroundColor: "#FFFFFF",
           borderRadius: "0.85rem",
           width: "100%",
-          maxWidth,
-          maxHeight: "calc(100dvh - 2rem)",
+          maxWidth: `min(${maxWidth}, calc(100vw - 1.3rem))`,
+          maxHeight: "calc(100dvh - 1.3rem)",
           overflowY: "auto",
           margin: "auto",
           boxShadow: "0 24px 60px rgba(15, 23, 42, 0.28)",

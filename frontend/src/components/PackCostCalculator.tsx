@@ -139,7 +139,7 @@ export function PackCostCalculator({
         })}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.55rem" }}>
+      <div className="oysta-grid-2" style={{ gap: "0.55rem" }}>
         <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.76rem", fontWeight: 600, color: oystaTheme.colors.navy[900] }}>
           <span>Total Price Paid for 1 Pack / Bottle (GHS)</span>
           <input

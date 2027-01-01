@@ -511,7 +511,7 @@ export default function AdminUsersPage() {
               Users, Roles &amp; Locations
             </h1>
             <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.88rem", marginTop: "0.2rem" }}>
-              Manage staff accounts, tablet PINs, role permissions, and store/kitchen locations. Every change is audited.
+              Manage staff accounts, staff PINs, role permissions, and store/kitchen locations. Every change is audited.
             </p>
           </div>
 
@@ -818,7 +818,7 @@ export default function AdminUsersPage() {
                   <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Auto-generated if blank" style={{ padding: "0.55rem 0.65rem" }} />
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                  <span>Tablet PIN</span>
+                  <span>Staff PIN</span>
                   <input type="password" inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value)} placeholder="4-12 digits" style={{ padding: "0.55rem 0.65rem" }} />
                 </label>
                 <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
@@ -1050,7 +1050,7 @@ export default function AdminUsersPage() {
                                 <input value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="Optional" style={{ padding: "0.45rem 0.55rem" }} />
                               </label>
                               <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.8rem", fontWeight: 600 }}>
-                                <span>New Tablet PIN (Optional)</span>
+                                <span>New Staff PIN (Optional)</span>
                                 <input type="password" inputMode="numeric" value={editPin} onChange={(e) => setEditPin(e.target.value)} placeholder="Leave blank to keep" style={{ padding: "0.45rem 0.55rem" }} />
                               </label>
                             </div>
@@ -1326,7 +1326,7 @@ export default function AdminUsersPage() {
                     </div>
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "0.75rem" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "0.75rem" }}>
                     {filteredLocations.slice((locPage - 1) * locPageSize, locPage * locPageSize).map((loc) => (
                       <div
                         key={loc.id}

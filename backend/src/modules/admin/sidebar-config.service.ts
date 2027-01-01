@@ -58,19 +58,25 @@ export const DEFAULT_SIDEBAR_MENU_ITEMS: DefaultMenuDefinition[] = [
   { href: "/exceptions", label: "Exceptions & Approvals", icon: "alert", section: "MANAGEMENT", requiredPermission: "approvals:read" },
   { href: "/audit", label: "Audit Trail", icon: "shield", section: "MANAGEMENT", requiredPermission: "audit:read" },
   { href: "/admin/users", label: "Users & Locations", icon: "users", section: "MANAGEMENT", requiredPermission: "admin:users" },
-  { href: "/tablet", label: "Operations Home", icon: "grid", section: "OPERATIONS", requiredPermission: null },
-  { href: "/tablet/availability", label: "Check Food Availability", icon: "check", section: "OPERATIONS", requiredPermission: "availability:read" },
-  { href: "/tablet/stock", label: "Stock Chain & Daily", icon: "box", section: "OPERATIONS", requiredPermission: null },
+  { href: "/ops", label: "Operations Home", icon: "grid", section: "OPERATIONS", requiredPermission: null },
+  { href: "/ops/availability", label: "Check Food Availability", icon: "check", section: "OPERATIONS", requiredPermission: "availability:read" },
+  { href: "/ops/stock", label: "Stock Chain & Daily", icon: "box", section: "OPERATIONS", requiredPermission: null },
   { href: "/inventory/items", label: "Stock Items (Add/Edit)", icon: "clipboard", section: "OPERATIONS", requiredPermission: "masters:write" },
-  { href: "/tablet/receive", label: "Receive Goods (GRN)", icon: "receive", section: "OPERATIONS", requiredPermission: "receipts:create" },
-  { href: "/tablet/portioning", label: "Portion / Break Down", icon: "cut", section: "OPERATIONS", requiredPermission: "transfers:create" },
-  { href: "/tablet/requisitions", label: "Request Items", icon: "clipboard", section: "OPERATIONS", requiredPermission: "stockouts:create" },
-  { href: "/tablet/transfer", label: "Transfer / Store Issue", icon: "transfer", section: "OPERATIONS", requiredPermission: "transfers:create" },
-  { href: "/tablet/count", label: "Blinded Stock Count", icon: "check", section: "OPERATIONS", requiredPermission: "counts:create" },
-  { href: "/tablet/sales", label: "Daily Sales Close", icon: "cash", section: "OPERATIONS", requiredPermission: "sales:create" },
-  { href: "/tablet/waste", label: "Record Wastage", icon: "trash", section: "OPERATIONS", requiredPermission: "waste:create" },
-  { href: "/tablet/stockouts", label: "Daily Check & Stockouts", icon: "alert", section: "OPERATIONS", requiredPermission: "stockouts:create" },
+  { href: "/ops/receive", label: "Receive Goods (GRN)", icon: "receive", section: "OPERATIONS", requiredPermission: "receipts:create" },
+  { href: "/ops/portioning", label: "Portion / Break Down", icon: "cut", section: "OPERATIONS", requiredPermission: "transfers:create" },
+  { href: "/ops/requisitions", label: "Request Items", icon: "clipboard", section: "OPERATIONS", requiredPermission: "stockouts:create" },
+  { href: "/ops/transfer", label: "Transfer / Store Issue", icon: "transfer", section: "OPERATIONS", requiredPermission: "transfers:create" },
+  { href: "/ops/count", label: "Blinded Stock Count", icon: "check", section: "OPERATIONS", requiredPermission: "counts:create" },
+  { href: "/ops/sales", label: "Daily Sales Close", icon: "cash", section: "OPERATIONS", requiredPermission: "sales:create" },
+  { href: "/ops/waste", label: "Record Wastage", icon: "trash", section: "OPERATIONS", requiredPermission: "waste:create" },
+  { href: "/ops/stockouts", label: "Daily Check & Stockouts", icon: "alert", section: "OPERATIONS", requiredPermission: "stockouts:create" },
 ];
+
+export function normalizeLegacyHref(href: string): string {
+  if (href === "/tablet") return "/ops";
+  if (href.startsWith("/tablet/")) return `/ops${href.slice("/tablet".length)}`;
+  return href;
+}
 
 const DEFAULT_BY_HREF = new Map(DEFAULT_SIDEBAR_MENU_ITEMS.map((d) => [d.href, d]));
 
@@ -145,7 +151,8 @@ function normalizeMergedItems(
     for (const raw of rawSaved) {
       if (typeof raw !== "object" || raw === null) continue;
       const obj = raw as Record<string, unknown>;
-      const href = typeof obj.href === "string" ? obj.href : "";
+      const rawHref = typeof obj.href === "string" ? obj.href : "";
+      const href = normalizeLegacyHref(rawHref);
       const def = DEFAULT_BY_HREF.get(href);
       if (!def || seen.has(href)) continue;
       seen.add(href);
@@ -255,7 +262,11 @@ export async function saveSidebarConfig(
     ]);
 
     const defaults = buildDefaultSidebarConfig(roles);
-    const normalizedItems = normalizeMergedItems(inputItems, defaults);
+    const normalizedInput = inputItems.map((item) => ({
+      ...item,
+      href: normalizeLegacyHref(item.href),
+    }));
+    const normalizedItems = normalizeMergedItems(normalizedInput, defaults);
     const permIdByCode = new Map(allPermissions.map((p) => [p.code, p.id]));
 
     // Sync real RolePermission rows for non-ADMIN roles across menu-controlled permissions

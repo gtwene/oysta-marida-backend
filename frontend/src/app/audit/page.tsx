@@ -914,7 +914,7 @@ export default function AuditTrailPage() {
                   {showRawJson ? "Hide Raw JSON" : "Show Raw Before / After JSON"}
                 </button>
                 {showRawJson && (
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "0.75rem", marginTop: "0.6rem" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: "0.75rem", marginTop: "0.6rem" }}>
                     <div>
                       <div style={{ fontSize: "0.74rem", fontWeight: 700, marginBottom: "0.25rem", color: "#991B1B" }}>Before JSON</div>
                       <pre style={{ margin: 0, padding: "0.65rem", borderRadius: "0.45rem", backgroundColor: "#0F172A", color: "#F8FAFC", fontSize: "0.72rem", overflowX: "auto" }}>

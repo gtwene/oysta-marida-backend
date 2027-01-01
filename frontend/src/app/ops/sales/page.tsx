@@ -1395,7 +1395,7 @@ export default function TabletSalesClosePage() {
                 style={{
                   padding: "0.9rem 1.05rem",
                   display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 160px), 1fr))",
                   gap: "0.75rem",
                   alignItems: "end",
                 }}
@@ -1679,7 +1679,7 @@ export default function TabletSalesClosePage() {
                     Strict Stock Lock ON
                   </span>
                   <Link
-                    href="/tablet/requisitions"
+                    href="/ops/requisitions"
                     style={{
                       fontSize: "0.78rem",
                       fontWeight: 700,
@@ -1695,8 +1695,8 @@ export default function TabletSalesClosePage() {
 
             {/* Department / Outlet Pills (Admins & Multi-Outlet Managers) */}
             {outlets.length > 1 && (
-              <section style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
-                <span style={{ fontSize: "0.7rem", fontWeight: 800, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.05em", marginRight: "0.2rem" }}>
+              <section className="oysta-pill-strip" style={{ alignItems: "center" }}>
+                <span style={{ fontSize: "0.7rem", fontWeight: 800, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.05em", marginRight: "0.2rem", flex: "0 0 auto" }}>
                   Departments:
                 </span>
                 <button
@@ -1756,7 +1756,7 @@ export default function TabletSalesClosePage() {
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
-                <div style={{ position: "relative", flex: "1 1 280px" }}>
+                <div style={{ position: "relative", flex: "1 1 180px", minWidth: 0 }}>
                   <svg
                     aria-hidden="true"
                     viewBox="0 0 24 24"
@@ -1924,7 +1924,7 @@ export default function TabletSalesClosePage() {
                 </span>
               </div>
 
-              <div style={{ display: "flex", gap: "0.42rem", flexWrap: "wrap", alignItems: "center" }}>
+              <div className="oysta-pill-strip" style={{ alignItems: "center" }}>
                 {categoryCounts.map(({ key, count }) => {
                   const active = activeCategory === key;
                   return (
@@ -1968,16 +1968,9 @@ export default function TabletSalesClosePage() {
             </section>
 
             {/* Main 2-Column Punch-In Layout */}
-            <section
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "flex-start",
-                gap: "1.1rem",
-              }}
-            >
+            <section className="oysta-sales-layout">
               {/* Left: Menu & Drink Grid */}
-              <div style={{ flex: "1 1 560px", minWidth: 0 }}>
+              <div style={{ minWidth: 0 }}>
                 {filteredPunchItems.length === 0 ? (
                   <div
                     style={{
@@ -1993,13 +1986,7 @@ export default function TabletSalesClosePage() {
                     No items match this department or search filter.
                   </div>
                 ) : (
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
-                      gap: "0.85rem",
-                    }}
-                  >
+                  <div className="oysta-sales-card-grid">
                     {filteredPunchItems.map((item) => {
                       const qty = cartQty[item.variantId] ?? 0;
                       const isSelected = qty > 0;
@@ -2520,12 +2507,9 @@ export default function TabletSalesClosePage() {
 
               {/* Right: Sticky POS Order Ticket */}
               <aside
+                id="oysta-order-ticket"
+                className="oysta-sales-ticket"
                 style={{
-                  flex: "0 1 340px",
-                  minWidth: "290px",
-                  width: "100%",
-                  position: "sticky",
-                  top: "1rem",
                   backgroundColor: "#FFFFFF",
                   border: "1px solid #CBD5E1",
                   borderRadius: "0.9rem",
@@ -2930,14 +2914,60 @@ export default function TabletSalesClosePage() {
                 </div>
               </aside>
             </section>
+
+            {ticketLines.length > 0 && (
+              <div
+                className="oysta-mobile-ticket-bar"
+                style={{
+                  backgroundColor: oystaTheme.colors.navy[900],
+                  color: "#FFFFFF",
+                  borderRadius: "0.85rem",
+                  padding: "0.65rem 0.9rem",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "0.75rem",
+                  boxShadow: "0 12px 30px rgba(15,23,42,0.32)",
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: "0.72rem", color: "#CBD5E1", fontWeight: 600 }}>
+                    Ticket: {fmtInt(ticketTotalUnits)} item{ticketTotalUnits === 1 ? "" : "s"}
+                  </div>
+                  <div style={{ fontSize: "0.95rem", fontWeight: 800, color: "#FFFFFF", fontVariantNumeric: "tabular-nums" }}>
+                    {fmtGhs(ticketTotalGhs)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    document.getElementById("oysta-order-ticket")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                  style={{
+                    padding: "0.52rem 0.9rem",
+                    borderRadius: "0.5rem",
+                    border: "none",
+                    backgroundColor: oystaTheme.colors.orange[500],
+                    color: "#FFFFFF",
+                    fontSize: "0.8rem",
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
+                  }}
+                >
+                  Review &amp; Post ↓
+                </button>
+              </div>
+            )}
           </>
         ) : (
           /* Classic POS Close Table */
           <form
             onSubmit={handlePosSubmit}
-            style={{ backgroundColor: "#fff", padding: "1.25rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", display: "grid", gap: "0.9rem" }}
+            style={{ backgroundColor: "#fff", padding: "1.1rem", borderRadius: "0.85rem", border: "1px solid #E2E8F0", display: "grid", gap: "0.9rem" }}
           >
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(185px, 1fr))", gap: "0.75rem", alignItems: "end" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 160px), 1fr))", gap: "0.75rem", alignItems: "end" }}>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                 <span>Outlet</span>
                 <SearchableSelect
@@ -3016,7 +3046,7 @@ export default function TabletSalesClosePage() {
               }}
             >
               <span>Sub-store 3 stock check &amp; auto-deduction enforced — out-of-stock sales are blocked until restocked.</span>
-              <Link href="/tablet/requisitions" style={{ color: "#14532D", fontWeight: 800, textDecoration: "none" }}>
+              <Link href="/ops/requisitions" style={{ color: "#14532D", fontWeight: 800, textDecoration: "none" }}>
                 View Store Requests →
               </Link>
             </div>
@@ -3081,7 +3111,7 @@ export default function TabletSalesClosePage() {
                 const lineIssue = posLineIssues.find((li) => li.idx === idx);
                 return (
                 <div key={idx} style={{ display: "grid", gap: "0.35rem" }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr auto", gap: "0.6rem", alignItems: "end" }}>
+                  <div className="oysta-grid-4">
                     <label style={{ display: "grid", gap: "0.2rem", fontSize: "0.8rem" }}>
                       <span>Product / Variant</span>
                       <SearchableSelect

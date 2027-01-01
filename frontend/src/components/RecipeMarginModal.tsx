@@ -810,10 +810,8 @@ export function RecipeMarginModal({
                   return (
                     <div
                       key={line.key}
+                      className="oysta-modal-row-5"
                       style={{
-                        display: "grid",
-                        gridTemplateColumns: "95px minmax(180px, 1fr) 85px 70px auto",
-                        gap: "0.45rem",
                         alignItems: "center",
                         padding: "0.55rem",
                         border: "1px solid #E2E8F0",
