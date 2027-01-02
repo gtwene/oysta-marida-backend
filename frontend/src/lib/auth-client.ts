@@ -176,14 +176,7 @@ export function getHomeRouteForUser(
   if (!options?.ignorePasswordChange && user.mustChangePassword) {
     return "/change-password";
   }
-  if (
-    user.roles.includes("ADMIN") ||
-    user.permissions.includes("*") ||
-    user.permissions.includes("reports:read")
-  ) {
-    return "/dashboard";
-  }
-  return "/ops";
+  return "/dashboard";
 }
 
 export function getApiUrl(): string {

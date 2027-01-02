@@ -383,7 +383,7 @@ export function AppShell({ user, headerRight, children }: AppShellProps) {
           {mgmtLinks.length > 0 && (
             <div>
               <div style={{ color: "#64748B", fontSize: "0.68rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.09em", padding: "0 0.6rem 0.4rem" }}>
-                Management
+                {mgmtLinks.length === 1 && mgmtLinks[0]?.href === "/dashboard" ? "Overview" : "Management"}
               </div>
               <div style={{ display: "grid", gap: "0.2rem" }}>
                 {mgmtLinks.map((item) => {

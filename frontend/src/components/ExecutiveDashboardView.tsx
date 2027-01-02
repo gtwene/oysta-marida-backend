@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Decimal } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import {
@@ -85,7 +85,13 @@ function StatusBadge({ label }: { label: string }) {
 
 export type ExecutiveDashboardViewMode = "overview" | "inventory" | "margins";
 
-export function ExecutiveDashboardView({ view = "overview" }: { view?: ExecutiveDashboardViewMode }) {
+export function ExecutiveDashboardView({
+  view = "overview",
+  headerExtra,
+}: {
+  view?: ExecutiveDashboardViewMode;
+  headerExtra?: ReactNode;
+}) {
   const router = useRouter();
   const isOverview = view === "overview";
   const isInventoryView = view === "inventory";
@@ -188,7 +194,7 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
         },
         body: JSON.stringify({
           sellingPriceGhs: cleaned,
-          reason: `Selling price update for ${row.item} from CEO Command Center`,
+          reason: `Selling price update for ${row.item} from Dashboard`,
         }),
       });
       const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
@@ -621,7 +627,7 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
                 ? "Every Item in Store & Bar"
                 : isMarginsView
                   ? "Every Dish & Drink Profit Margin"
-                  : analytics?.persona.dashboardTitle ?? "CEO & Director Command Center"}
+                  : analytics?.persona.dashboardTitle ?? "Dashboard"}
             </h1>
             <p style={{ color: oystaTheme.colors.status.neutral, fontSize: "0.9rem", marginTop: "0.25rem" }}>
               {isInventoryView
@@ -633,6 +639,7 @@ export function ExecutiveDashboardView({ view = "overview" }: { view?: Executive
             </p>
           </div>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            {isOverview && headerExtra}
             {isOverview && (
               <>
                 <div

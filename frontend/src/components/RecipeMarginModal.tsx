@@ -150,7 +150,7 @@ export function RecipeMarginModal({
   const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
   const [draftPrice, setDraftPrice] = useState("");
   const [draftNotes, setDraftNotes] = useState("");
-  const [draftReason, setDraftReason] = useState("Recipe / price update from CEO Command Center");
+  const [draftReason, setDraftReason] = useState("Recipe / price update from Dashboard");
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -161,7 +161,7 @@ export function RecipeMarginModal({
     setErrorMsg(null);
     setDraftPrice(Number(row.sellingPriceGhs) > 0 ? row.sellingPriceGhs : "");
     setDraftNotes(row.recipeNotes ?? "");
-    setDraftReason("Recipe / price update from CEO Command Center");
+    setDraftReason("Recipe / price update from Dashboard");
     setDraftLines(
       row.recipeLines.length > 0
         ? row.recipeLines.map((l, idx) => ({
@@ -277,7 +277,7 @@ export function RecipeMarginModal({
             },
             body: JSON.stringify({
               sellingPriceGhs: draftPrice.trim(),
-              reason: draftReason.trim() || "Selling price update from CEO Command Center",
+              reason: draftReason.trim() || "Selling price update from Dashboard",
             }),
           });
           const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
@@ -303,7 +303,7 @@ export function RecipeMarginModal({
         variantId: row.variantId,
         sellingPriceGhs: draftPrice.trim() !== "" ? draftPrice.trim() : undefined,
         notes: draftNotes.trim() || undefined,
-        reason: draftReason.trim() || "Recipe / price update from CEO Command Center",
+        reason: draftReason.trim() || "Recipe / price update from Dashboard",
         lines: validLines.map((l) => ({
           itemId: l.kind === "ITEM" ? l.refId : undefined,
           subRecipeId: l.kind === "BATCH" ? l.refId : undefined,

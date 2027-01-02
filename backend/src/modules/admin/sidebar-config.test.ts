@@ -51,9 +51,48 @@ describe("Sidebar Arrangement & Role Menu Assignment", () => {
     expect(config.isCustom).toBe(false);
     expect(config.items).toHaveLength(DEFAULT_SIDEBAR_MENU_ITEMS.length);
     const dashboard = config.items.find((i) => i.href === "/dashboard")!;
-    expect(dashboard.allowedRoles).toEqual(["ADMIN", "CEO"]);
+    expect(dashboard.label).toBe("Dashboard");
+    expect(dashboard.allowedRoles).toEqual(["ADMIN", "CASHIER", "CEO"]);
+    expect(config.items.find((i) => i.href === "/ops")).toBeUndefined();
     const availability = config.items.find((i) => i.href === "/ops/availability")!;
     expect(availability.allowedRoles).toEqual(["ADMIN", "CASHIER"]);
+  });
+
+  it("merges legacy /ops Operations Home roles into /dashboard and drops /ops", async () => {
+    const mockDb = {
+      role: { findMany: vi.fn().mockResolvedValue(mockRoles) },
+      auditEvent: {
+        findFirst: vi.fn().mockResolvedValue({
+          createdAt: new Date("2026-12-25T10:00:00.000Z"),
+          afterJson: {
+            items: [
+              {
+                href: "/dashboard",
+                label: "Dashboard",
+                section: "MANAGEMENT",
+                order: 0,
+                visible: true,
+                allowedRoles: ["ADMIN", "CEO"],
+              },
+              {
+                href: "/ops",
+                label: "Operations Home",
+                section: "OPERATIONS",
+                order: 1,
+                visible: true,
+                allowedRoles: ["ADMIN", "CASHIER"],
+              },
+            ],
+          },
+        }),
+      },
+    } as unknown as PrismaClient;
+
+    const config = await getSidebarConfig(mockDb);
+    expect(config.items.find((i) => i.href === "/ops")).toBeUndefined();
+    const dashboard = config.items.find((i) => i.href === "/dashboard")!;
+    expect(dashboard.label).toBe("Dashboard");
+    expect(dashboard.allowedRoles).toEqual(expect.arrayContaining(["ADMIN", "CEO", "CASHIER"]));
   });
 
   it("migrates legacy saved /tablet/* hrefs to /ops/* while preserving custom label, order, and roles", async () => {
@@ -147,12 +186,12 @@ describe("Sidebar Arrangement & Role Menu Assignment", () => {
       $transaction: vi.fn(async (fn: (tx: typeof mockTx) => Promise<unknown>) => fn(mockTx)),
     } as unknown as PrismaClient;
 
-    // Give CASHIER reports:read via /dashboard, remove audit:read from CEO, move /finance to top
+    // Give CASHIER reports:read via /reports/historical, remove audit:read from CEO, move /finance to top
     const inputItems = DEFAULT_SIDEBAR_MENU_ITEMS.map((d, idx) => {
       if (d.href === "/finance") {
         return { href: d.href, label: "Payables Hub", section: "MANAGEMENT" as const, order: 0, visible: true, allowedRoles: ["ADMIN", "CEO"] };
       }
-      if (d.href === "/dashboard") {
+      if (d.href === "/reports/historical") {
         return { href: d.href, label: d.label, section: "MANAGEMENT" as const, order: 1, visible: true, allowedRoles: ["ADMIN", "CEO", "CASHIER"] };
       }
       if (d.href === "/audit") {

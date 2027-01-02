@@ -49,7 +49,7 @@ interface DefaultMenuDefinition {
 }
 
 export const DEFAULT_SIDEBAR_MENU_ITEMS: DefaultMenuDefinition[] = [
-  { href: "/dashboard", label: "CEO Command Center", icon: "chart", section: "MANAGEMENT", requiredPermission: "reports:read" },
+  { href: "/dashboard", label: "Dashboard", icon: "chart", section: "MANAGEMENT", requiredPermission: null },
   { href: "/dashboard/inventory", label: "Every Item in Store & Bar", icon: "box", section: "MANAGEMENT", requiredPermission: "reports:read" },
   { href: "/dashboard/margins", label: "Every Dish & Drink Profit Margin", icon: "cash", section: "MANAGEMENT", requiredPermission: "reports:read" },
   { href: "/reports/historical", label: "Historical Reports", icon: "calendar", section: "MANAGEMENT", requiredPermission: "reports:read" },
@@ -58,7 +58,6 @@ export const DEFAULT_SIDEBAR_MENU_ITEMS: DefaultMenuDefinition[] = [
   { href: "/exceptions", label: "Exceptions & Approvals", icon: "alert", section: "MANAGEMENT", requiredPermission: "approvals:read" },
   { href: "/audit", label: "Audit Trail", icon: "shield", section: "MANAGEMENT", requiredPermission: "audit:read" },
   { href: "/admin/users", label: "Users & Locations", icon: "users", section: "MANAGEMENT", requiredPermission: "admin:users" },
-  { href: "/ops", label: "Operations Home", icon: "grid", section: "OPERATIONS", requiredPermission: null },
   { href: "/ops/availability", label: "Check Food Availability", icon: "check", section: "OPERATIONS", requiredPermission: "availability:read" },
   { href: "/ops/stock", label: "Stock Chain & Daily", icon: "box", section: "OPERATIONS", requiredPermission: null },
   { href: "/inventory/items", label: "Stock Items (Add/Edit)", icon: "clipboard", section: "OPERATIONS", requiredPermission: "masters:write" },
@@ -148,11 +147,26 @@ function normalizeMergedItems(
   const merged: SidebarMenuItemConfig[] = [];
 
   if (Array.isArray(rawSaved)) {
+    // Collect any allowedRoles from legacy /ops (Operations Home) entries so they merge into /dashboard
+    const legacyOpsRoles = new Set<string>();
+    for (const raw of rawSaved) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const obj = raw as Record<string, unknown>;
+      const rawHref = typeof obj.href === "string" ? obj.href : "";
+      const normHref = normalizeLegacyHref(rawHref);
+      if (normHref === "/ops" && Array.isArray(obj.allowedRoles)) {
+        for (const r of obj.allowedRoles) {
+          if (typeof r === "string" && r.trim()) legacyOpsRoles.add(r.trim());
+        }
+      }
+    }
+
     for (const raw of rawSaved) {
       if (typeof raw !== "object" || raw === null) continue;
       const obj = raw as Record<string, unknown>;
       const rawHref = typeof obj.href === "string" ? obj.href : "";
       const href = normalizeLegacyHref(rawHref);
+      if (href === "/ops") continue;
       const def = DEFAULT_BY_HREF.get(href);
       if (!def || seen.has(href)) continue;
       seen.add(href);
@@ -171,9 +185,13 @@ function normalizeMergedItems(
           ? obj.order
           : merged.length;
       const visible = typeof obj.visible === "boolean" ? obj.visible : true;
-      const allowedRoles = Array.isArray(obj.allowedRoles)
+      const baseAllowedRoles = Array.isArray(obj.allowedRoles)
         ? obj.allowedRoles.filter((r): r is string => typeof r === "string")
         : fallback.allowedRoles;
+      const allowedRoles =
+        href === "/dashboard" && legacyOpsRoles.size > 0
+          ? Array.from(new Set([...baseAllowedRoles, ...legacyOpsRoles]))
+          : baseAllowedRoles;
 
       merged.push(
         enforceInvariants({
