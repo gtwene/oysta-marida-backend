@@ -8,13 +8,11 @@ import {
   inferMeasurementUnit,
   MEASUREMENT_UNITS,
   toBaseQuantity,
-  toBaseUnitCost,
   type MeasurementUnitCode,
 } from "@oysta/shared";
 import { oystaTheme } from "@oysta/ui";
 import { AuthGuard } from "../../../components/AuthGuard";
 import { Modal } from "../../../components/Modal";
-import { PackCostCalculator } from "../../../components/PackCostCalculator";
 import { PageLoader } from "../../../components/PageLoader";
 import { Pagination } from "../../../components/Pagination";
 import { SearchableSelect } from "../../../components/SearchableSelect";
@@ -73,6 +71,58 @@ interface BaseUnitImpact {
 
 const CATEGORIES: readonly string[] = ALL_ITEM_CATEGORIES;
 
+function getQtyPresets(code: MeasurementUnitCode): string[] {
+  switch (code) {
+    case "KG":
+      return ["1", "5", "10", "25", "50"];
+    case "G":
+      return ["100", "250", "500", "1000"];
+    case "L":
+      return ["1", "2", "5", "10", "25"];
+    case "ML":
+      return ["330", "500", "700", "750", "1000"];
+    case "CL":
+      return ["50", "70", "75", "100"];
+    default:
+      return ["1", "6", "8", "12", "24", "30"];
+  }
+}
+
+function getQtyPlaceholder(code: MeasurementUnitCode): string {
+  switch (code) {
+    case "KG":
+      return "e.g. 25";
+    case "G":
+      return "e.g. 500";
+    case "L":
+      return "e.g. 5";
+    case "ML":
+      return "e.g. 750";
+    case "CL":
+      return "e.g. 75";
+    default:
+      return "e.g. 8 or 24";
+  }
+}
+
+function formatUnitMoney(value: Decimal): string {
+  if (value.lt("0.1")) {
+    return `GHS ${value.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4)}`;
+  }
+  return fmtGhs(value.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2));
+}
+
+function parsePositiveDecimal(raw: string): Decimal | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const dec = new Decimal(trimmed);
+    return dec.isFinite() && dec.gt(0) ? dec : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function StockItemsManagementPage() {
   const [items, setItems] = useState<ItemRow[]>([]);
   const [viewTab, setViewTab] = useState<"ACTIVE" | "HISTORY">("ACTIVE");
@@ -100,8 +150,8 @@ export default function StockItemsManagementPage() {
   const [handlingMode, setHandlingMode] = useState<"PASS_THROUGH" | "PROCESSED">("PASS_THROUGH");
   const [storageType, setStorageType] = useState<"DRY" | "CHILLED" | "FROZEN" | "AMBIENT">("DRY");
   const [packName, setPackName] = useState("");
-  const [baseUnitsPerPack, setBaseUnitsPerPack] = useState("");
-  const [unitCostPerBase, setUnitCostPerBase] = useState("");
+  const [packQty, setPackQty] = useState("");
+  const [packPricePaid, setPackPricePaid] = useState("");
   const [isCritical, setIsCritical] = useState(false);
   const [baseUnitImpact, setBaseUnitImpact] = useState<BaseUnitImpact | null>(null);
   const [impactLoading, setImpactLoading] = useState(false);
@@ -154,8 +204,29 @@ export default function StockItemsManagementPage() {
     }
   }, []);
 
-  const selectedBaseUnit = getMeasurementUnit(measurementUnit).baseUnit;
+  const selectedUnitDef = getMeasurementUnit(measurementUnit);
+  const selectedBaseUnit = selectedUnitDef.baseUnit;
   const isBaseUnitChanging = Boolean(editingItem && selectedBaseUnit !== editingItem.baseUnit);
+
+  const pricingCalc = useMemo(() => {
+    const qtyDec = parsePositiveDecimal(packQty);
+    const priceDec = parsePositiveDecimal(packPricePaid);
+    if (!qtyDec || !priceDec) return null;
+    const unitDef = getMeasurementUnit(measurementUnit);
+    const unitCostInSelected = priceDec.div(qtyDec);
+    const totalBaseUnits = qtyDec.mul(new Decimal(unitDef.factorToBase));
+    const costPerBaseDec = priceDec.div(totalBaseUnits);
+    const costPerBaseStr =
+      costPerBaseDec.toDecimalPlaces(8, Decimal.ROUND_HALF_UP).toFixed(8).replace(/\.?0+$/, "") || "0";
+    return {
+      unitCostInSelected,
+      totalBaseUnits,
+      costPerBaseDec,
+      costPerBaseStr,
+      qtyDec,
+      priceDec,
+    };
+  }, [measurementUnit, packQty, packPricePaid]);
 
   useEffect(() => {
     if (!showForm || !editingItem || !isBaseUnitChanging) {
@@ -240,8 +311,8 @@ export default function StockItemsManagementPage() {
     setHandlingMode("PASS_THROUGH");
     setStorageType("DRY");
     setPackName("");
-    setBaseUnitsPerPack("");
-    setUnitCostPerBase("");
+    setPackQty("");
+    setPackPricePaid("");
     setIsCritical(false);
     setBaseUnitImpact(null);
     setShowBaseUnitConfirm(false);
@@ -265,12 +336,15 @@ export default function StockItemsManagementPage() {
     setHandlingMode(item.handlingMode);
     setStorageType(item.storageType);
     setPackName(defPack?.packName ?? "");
-    setBaseUnitsPerPack(
+    setPackQty(
       defPack
-        ? toBaseUnitCost(defPack.baseUnitsPerPack, unitDef.factorToBase)
+        ? new Decimal(defPack.baseUnitsPerPack)
+            .div(new Decimal(unitDef.factorToBase))
+            .toDecimalPlaces(6, Decimal.ROUND_HALF_UP)
+            .toString()
         : "",
     );
-    setUnitCostPerBase("");
+    setPackPricePaid("");
     setIsCritical(item.isCritical);
     setBaseUnitImpact(null);
     setShowBaseUnitConfirm(false);
@@ -296,11 +370,17 @@ export default function StockItemsManagementPage() {
     if (!token) return;
 
     const unitDef = getMeasurementUnit(measurementUnit);
+    const qtyDec = parsePositiveDecimal(packQty);
     const packs: Array<{ packName: string; baseUnitsPerPack: string; isDefaultPurchase: boolean }> = [];
-    if (packName.trim() && Number(baseUnitsPerPack) > 0) {
+    if (qtyDec) {
+      const resolvedPackName =
+        packName.trim() ||
+        (qtyDec.eq(1) && unitDef.defaultPackName
+          ? unitDef.defaultPackName
+          : `${qtyDec.toString()} ${unitDef.shortLabel}`);
       packs.push({
-        packName: packName.trim(),
-        baseUnitsPerPack: toBaseQuantity(baseUnitsPerPack.trim(), unitDef.factorToBase),
+        packName: resolvedPackName,
+        baseUnitsPerPack: toBaseQuantity(qtyDec, unitDef.factorToBase),
         isDefaultPurchase: true,
       });
     } else if (unitDef.defaultPackName) {
@@ -310,10 +390,7 @@ export default function StockItemsManagementPage() {
         isDefaultPurchase: true,
       });
     }
-    const costPerBase =
-      unitCostPerBase.trim() && Number(unitCostPerBase) > 0
-        ? toBaseUnitCost(unitCostPerBase.trim(), unitDef.factorToBase)
-        : null;
+    const costPerBase = pricingCalc ? pricingCalc.costPerBaseStr : null;
 
     setSaving(true);
     try {
@@ -393,10 +470,27 @@ export default function StockItemsManagementPage() {
     setErr(null);
     setMsg(null);
 
+    if (packQty.trim() && !parsePositiveDecimal(packQty)) {
+      setErr("Quantity Bought / Pack Size must be a positive number.");
+      return;
+    }
+
+    if (packPricePaid.trim()) {
+      if (!parsePositiveDecimal(packPricePaid)) {
+        setErr("Price Bought (GHS) must be a positive number.");
+        return;
+      }
+      if (!packQty.trim()) {
+        setErr("Enter the Quantity Bought (e.g. 1, 8, or 25) so the unit price can be calculated.");
+        return;
+      }
+    }
+
     if (editingItem && isBaseUnitChanging) {
-      if (editingItem.latestCostPerBase && (!unitCostPerBase.trim() || Number(unitCostPerBase) <= 0)) {
+      const unitDef = getMeasurementUnit(measurementUnit);
+      if (editingItem.latestCostPerBase && !pricingCalc) {
         setErr(
-          `Please enter a New Cost per Unit in ${selectedBaseUnit} before changing Measurement Unit from ${editingItem.baseUnit} to ${selectedBaseUnit}.`,
+          `Please enter Quantity Bought and Price Bought in ${unitDef.shortLabel} so the new unit cost in ${selectedBaseUnit} can be calculated before changing measurement unit.`,
         );
         return;
       }
@@ -593,31 +687,6 @@ export default function StockItemsManagementPage() {
                 </span>
               </label>
               <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>How do you measure it?</span>
-                <SearchableSelect
-                  value={measurementUnit}
-                  onChange={(v) => setMeasurementUnit(v as MeasurementUnitCode)}
-                  searchPlaceholder="Search kg, L, g, ml, bottle..."
-                  options={MEASUREMENT_UNITS.map((u) => ({
-                    value: u.code,
-                    label: u.label,
-                    keywords: `${u.code} ${u.shortLabel} ${u.label}`,
-                  }))}
-                />
-                {(() => {
-                  const u = getMeasurementUnit(measurementUnit);
-                  const baseWord = u.baseUnit === "G" ? "grams" : u.baseUnit === "ML" ? "ml" : "pieces";
-                  return (
-                    <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
-                      Saved in {baseWord}
-                      {u.factorToBase !== "1"
-                        ? ` (1 ${u.shortLabel} = ${Number(u.factorToBase).toLocaleString()} ${baseWord === "grams" ? "g" : baseWord})`
-                        : ""}
-                    </span>
-                  );
-                })()}
-              </label>
-              <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
                 <span>Where does it go? (Stock Path)</span>
                 <SearchableSelect
                   value={handlingMode}
@@ -652,69 +721,209 @@ export default function StockItemsManagementPage() {
                 <input
                   value={packName}
                   onChange={(e) => setPackName(e.target.value)}
-                  placeholder="e.g. 25kg bag, Full Box (8 packs), Crate of 24"
+                  placeholder="e.g. 25kg bag, Full Box (8 packs), 750ml bottle"
                   style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
                 />
                 <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
                   What the supplier delivers it in
                 </span>
               </label>
-              <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>
+            </div>
+
+            {/* Unified Purchase Quantity, Unit & Price Bought Card */}
+            <div
+              style={{
+                backgroundColor: "#F8FAFC",
+                border: "1px solid #CBD5E1",
+                borderRadius: "0.7rem",
+                padding: "0.95rem 1rem",
+                display: "grid",
+                gap: "0.75rem",
+              }}
+            >
+              <div>
+                <div style={{ fontSize: "0.88rem", fontWeight: 800, color: oystaTheme.colors.navy[900] }}>
+                  Purchase Quantity, Unit &amp; Price Bought
+                </div>
+                <div style={{ fontSize: "0.74rem", color: "#475569", marginTop: "0.15rem" }}>
+                  Enter what you buy from the supplier — unit price is calculated automatically. (Sets pack size &amp; cost; actual stock enters via Receive Goods.)
+                </div>
+              </div>
+
+              <div className="oysta-form-grid">
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
+                  <span>Quantity Bought / Pack Size</span>
+                  <input
+                    value={packQty}
+                    onChange={(e) => setPackQty(e.target.value)}
+                    inputMode="decimal"
+                    placeholder={getQtyPlaceholder(selectedUnitDef.code)}
+                    style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem", backgroundColor: "#FFFFFF" }}
+                  />
+                  <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                    In {selectedUnitDef.shortLabel} (e.g. {getQtyPlaceholder(selectedUnitDef.code).replace("e.g. ", "")} {selectedUnitDef.shortLabel})
+                  </span>
+                </label>
+
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
+                  <span>Measurement Unit</span>
+                  <SearchableSelect
+                    value={measurementUnit}
+                    onChange={(v) => setMeasurementUnit(v as MeasurementUnitCode)}
+                    searchPlaceholder="Search kg, L, g, ml, bottle..."
+                    options={MEASUREMENT_UNITS.map((u) => ({
+                      value: u.code,
+                      label: u.label,
+                      keywords: `${u.code} ${u.shortLabel} ${u.label}`,
+                    }))}
+                  />
                   {(() => {
-                    const names: Record<string, string> = {
-                      PACK: "packs",
-                      BOTTLE: "bottles",
-                      CRATE: "crates",
-                      BAG: "bags",
-                      BOX: "boxes",
-                      TIN: "tins",
-                      PIECE: "pieces",
-                      KG: "kg",
-                      G: "g",
-                      L: "L",
-                      ML: "ml",
-                      CL: "cl",
-                    };
-                    const u = getMeasurementUnit(measurementUnit);
-                    return `How many ${names[u.code] ?? u.shortLabel} in 1 pack? (optional)`;
+                    const baseWord =
+                      selectedUnitDef.baseUnit === "G"
+                        ? "grams"
+                        : selectedUnitDef.baseUnit === "ML"
+                          ? "ml"
+                          : "pieces";
+                    return (
+                      <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                        Saved in {baseWord}
+                        {selectedUnitDef.factorToBase !== "1"
+                          ? ` (1 ${selectedUnitDef.shortLabel} = ${Number(selectedUnitDef.factorToBase).toLocaleString()} ${baseWord === "grams" ? "g" : baseWord})`
+                          : ""}
+                      </span>
+                    );
                   })()}
+                </label>
+
+                <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
+                  <span>{editingItem ? "New Price Bought (GHS)" : "Price Bought (GHS)"}</span>
+                  <input
+                    value={packPricePaid}
+                    onChange={(e) => setPackPricePaid(e.target.value)}
+                    inputMode="decimal"
+                    placeholder={
+                      editingItem?.latestCostPerBase
+                        ? "Leave blank to keep current"
+                        : selectedUnitDef.code === "KG"
+                          ? "e.g. 650"
+                          : selectedUnitDef.code === "ML"
+                            ? "e.g. 200"
+                            : "e.g. 100"
+                    }
+                    style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem", backgroundColor: "#FFFFFF" }}
+                  />
+                  <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
+                    Total amount paid for that quantity
+                  </span>
+                </label>
+              </div>
+
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.35rem" }}>
+                <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "#64748B", marginRight: "0.15rem" }}>
+                  Quick sizes:
                 </span>
-                <input
-                  value={baseUnitsPerPack}
-                  onChange={(e) => setBaseUnitsPerPack(e.target.value)}
-                  inputMode="decimal"
-                  placeholder={getMeasurementUnit(measurementUnit).code === "KG" ? "e.g. 25" : getMeasurementUnit(measurementUnit).code === "L" ? "e.g. 5" : "e.g. 8 or 24"}
-                  style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
-                />
-                <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
-                  e.g. 25 for a 25kg bag, or 8 for a box of 8 packs
-                </span>
-              </label>
-              <label style={{ display: "grid", gap: "0.25rem", fontSize: "0.82rem", fontWeight: 600 }}>
-                <span>
-                  {`${editingItem ? "New Cost" : "Cost"} for 1 ${getMeasurementUnit(measurementUnit).shortLabel} (GHS)`}
-                </span>
-                <input
-                  value={unitCostPerBase}
-                  onChange={(e) => setUnitCostPerBase(e.target.value)}
-                  inputMode="decimal"
-                  placeholder={
-                    editingItem?.latestCostPerBase
-                      ? `Current: ${(
-                          Number(editingItem.latestCostPerBase) *
-                          Number(getMeasurementUnit(measurementUnit).factorToBase)
-                        ).toFixed(2)} / ${getMeasurementUnit(measurementUnit).shortLabel}`
-                      : getMeasurementUnit(measurementUnit).code === "KG"
-                        ? "e.g. 25.00"
-                        : "e.g. 12.50"
-                  }
-                  style={{ padding: "0.55rem", border: "1px solid #CBD5E1", borderRadius: "0.45rem" }}
-                />
-                <span style={{ fontSize: "0.72rem", fontWeight: 400, color: "#64748B" }}>
-                  Skip manual math — use the green calculator below
-                </span>
-              </label>
+                {getQtyPresets(selectedUnitDef.code).map((preset) => {
+                  const active = packQty.trim() === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setPackQty(preset)}
+                      style={{
+                        padding: "0.22rem 0.6rem",
+                        borderRadius: "999px",
+                        border: `1px solid ${active ? oystaTheme.colors.navy[900] : "#CBD5E1"}`,
+                        backgroundColor: active ? oystaTheme.colors.navy[900] : "#FFFFFF",
+                        color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                        fontSize: "0.72rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {preset} {selectedUnitDef.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {pricingCalc ? (
+                <div
+                  style={{
+                    backgroundColor: "#F0FDF4",
+                    border: "1px solid #86EFAC",
+                    borderRadius: "0.55rem",
+                    padding: "0.65rem 0.85rem",
+                    display: "grid",
+                    gap: "0.2rem",
+                    fontSize: "0.8rem",
+                    color: "#14532D",
+                  }}
+                >
+                  <div>
+                    <strong>Unit Price:</strong>{" "}
+                    <strong style={{ fontSize: "0.9rem" }}>
+                      {formatUnitMoney(pricingCalc.unitCostInSelected)} per {selectedUnitDef.shortLabel}
+                    </strong>{" "}
+                    <span style={{ color: "#166534" }}>
+                      ({fmtGhs(pricingCalc.priceDec.toFixed(2))} ÷ {pricingCalc.qtyDec.toString()} {selectedUnitDef.shortLabel})
+                    </span>
+                  </div>
+                  {selectedUnitDef.factorToBase !== "1" && (
+                    <div style={{ fontSize: "0.76rem", color: "#166534" }}>
+                      <strong>Recipe Base Cost:</strong>{" "}
+                      {formatUnitMoney(pricingCalc.costPerBaseDec)} per {selectedUnitDef.baseUnit.toLowerCase()}{" "}
+                      ({fmtQtyCompact(pricingCalc.totalBaseUnits.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toString(), 6)}{" "}
+                      {selectedUnitDef.baseUnit.toLowerCase()} total)
+                    </div>
+                  )}
+                </div>
+              ) : packPricePaid.trim() && !packQty.trim() ? (
+                <div
+                  style={{
+                    backgroundColor: "#FFFBEB",
+                    border: "1px solid #FCD34D",
+                    borderRadius: "0.55rem",
+                    padding: "0.55rem 0.8rem",
+                    fontSize: "0.78rem",
+                    fontWeight: 600,
+                    color: "#92400E",
+                  }}
+                >
+                  Enter the Quantity Bought (e.g. 1, 8, or 25) to calculate the unit price.
+                </div>
+              ) : editingItem?.latestCostPerBase && !isBaseUnitChanging ? (
+                <div
+                  style={{
+                    backgroundColor: "#FFFFFF",
+                    border: "1px solid #E2E8F0",
+                    borderRadius: "0.55rem",
+                    padding: "0.55rem 0.8rem",
+                    fontSize: "0.78rem",
+                    color: "#334155",
+                  }}
+                >
+                  Current saved cost:{" "}
+                  <strong>
+                    {formatUnitMoney(
+                      new Decimal(editingItem.latestCostPerBase).mul(new Decimal(selectedUnitDef.factorToBase)),
+                    )}{" "}
+                    per {selectedUnitDef.shortLabel}
+                  </strong>{" "}
+                  — enter a new Price Bought above only if the price changed.
+                </div>
+              ) : (
+                <div
+                  style={{
+                    border: "1px dashed #CBD5E1",
+                    borderRadius: "0.55rem",
+                    padding: "0.55rem 0.8rem",
+                    fontSize: "0.76rem",
+                    color: "#64748B",
+                  }}
+                >
+                  Enter Quantity and Price Bought above to auto-calculate unit price and recipe cost.
+                </div>
+              )}
             </div>
 
             {editingItem && isBaseUnitChanging && (
@@ -767,11 +976,11 @@ export default function StockItemsManagementPage() {
                 <ul style={{ margin: "0.15rem 0 0", paddingLeft: "1.2rem", color: "#334155", display: "grid", gap: "0.2rem" }}>
                   {editingItem.latestCostPerBase && (
                     <li>
-                      <strong>Required:</strong> Enter the <strong>New Cost per Unit</strong> in {selectedBaseUnit} so unit costing stays accurate.
+                      <strong>Required:</strong> Enter <strong>Quantity Bought</strong> and <strong>Price Bought</strong> in {selectedUnitDef.shortLabel} above so unit costing in {selectedBaseUnit} stays accurate.
                     </li>
                   )}
                   <li>
-                    Verify <strong>Default Pack Size</strong> matches {selectedBaseUnit} (e.g. <code>750</code> for a 750ml bottle).
+                    Verify <strong>Quantity Bought / Pack Size</strong> matches {selectedUnitDef.shortLabel} (e.g. <code>750</code> for a 750ml bottle).
                   </li>
                   {baseUnitImpact && baseUnitImpact.linkedRecipeCount > 0 && (
                     <li>
@@ -784,24 +993,6 @@ export default function StockItemsManagementPage() {
                 </ul>
               </div>
             )}
-
-            <PackCostCalculator
-              key={editingItem?.id ?? "new"}
-              baseUnit={getMeasurementUnit(measurementUnit).baseUnit}
-              defaultPackSize={
-                editingItem?.packConversions.find((p) => p.isDefaultPurchase)?.baseUnitsPerPack
-                  ? String(Number(editingItem.packConversions.find((p) => p.isDefaultPurchase)!.baseUnitsPerPack))
-                  : undefined
-              }
-              onApplyUnitCost={(costPerBase) => {
-                const unitDef = getMeasurementUnit(measurementUnit);
-                const converted = new Decimal(costPerBase)
-                  .mul(new Decimal(unitDef.factorToBase))
-                  .toDecimalPlaces(6, Decimal.ROUND_HALF_UP)
-                  .toString();
-                setUnitCostPerBase(converted);
-              }}
-            />
 
             <div className="oysta-form-footer">
               <label
@@ -874,10 +1065,14 @@ export default function StockItemsManagementPage() {
               <div style={{ fontSize: "0.86rem", color: "#334155", lineHeight: 1.5 }}>
                 You are changing <strong>{editingItem.name} ({editingItem.code})</strong> from{" "}
                 <strong>{editingItem.baseUnit}</strong> to <strong>{selectedBaseUnit}</strong>.
-                {unitCostPerBase.trim() && Number(unitCostPerBase) > 0 && (
+                {pricingCalc && (
                   <>
                     {" "}
-                    New unit cost will be set based on <strong>GHS {unitCostPerBase.trim()}</strong>.
+                    New unit cost will be set to{" "}
+                    <strong>
+                      {formatUnitMoney(pricingCalc.unitCostInSelected)} per {selectedUnitDef.shortLabel}
+                    </strong>
+                    .
                   </>
                 )}
               </div>
