@@ -562,6 +562,37 @@ export function ExecutiveDashboardView({
     return matchText && matchStatus && matchOutlet && matchCategory && matchGroup;
   });
 
+  const hasActiveInventoryFilters = Boolean(
+    search.trim() ||
+      statusFilter !== "ALL" ||
+      invStageFilter !== "ALL" ||
+      invLocationFilter !== "ALL" ||
+      invCategoryFilter !== "ALL",
+  );
+  const hasActiveMarginFilters = Boolean(
+    search.trim() ||
+      statusFilter !== "ALL" ||
+      marginOutletFilter !== "ALL" ||
+      marginCategoryFilter !== "ALL" ||
+      marginGroupFilter !== "ALL",
+  );
+  const hasActiveFilters = tab === "inventory" ? hasActiveInventoryFilters : hasActiveMarginFilters;
+
+  function resetCurrentFilters() {
+    setSearch("");
+    setStatusFilter("ALL");
+    setPage(1);
+    if (tab === "inventory") {
+      setInvStageFilter("ALL");
+      setInvLocationFilter("ALL");
+      setInvCategoryFilter("ALL");
+    } else {
+      setMarginOutletFilter("ALL");
+      setMarginCategoryFilter("ALL");
+      setMarginGroupFilter("ALL");
+    }
+  }
+
   const selectedMarginRow = selectedMarginVariantId
     ? ((exec?.marginRows ?? []).find((r) => r.variantId === selectedMarginVariantId) ?? null)
     : null;
@@ -1338,59 +1369,528 @@ export function ExecutiveDashboardView({
               </section>
             )}
 
-            <div ref={tableSectionRef} style={{ scrollMarginTop: "80px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
-              {isOverview ? (
-                <div style={{ display: "flex", gap: "0.5rem" }}>
-                  <button
-                    type="button"
-                    onClick={() => { setTab("inventory"); setStatusFilter("ALL"); setPage(1); }}
+            <section
+              ref={tableSectionRef}
+              aria-label={tab === "inventory" ? "Inventory table filters" : "Profit margin table filters"}
+              style={{
+                scrollMarginTop: "80px",
+                backgroundColor: "#FFFFFF",
+                border: "1px solid #E2E8F0",
+                borderRadius: "0.95rem",
+                boxShadow: "0 1px 3px rgba(15,23,42,0.05)",
+                overflow: "hidden",
+              }}
+            >
+              {/* Band 1: Header Strip */}
+              <div
+                style={{
+                  backgroundColor: "#F8FAFC",
+                  borderBottom: "1px solid #E2E8F0",
+                  padding: "0.8rem 1.1rem",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "0.75rem",
+                }}
+              >
+                {isOverview ? (
+                  <div
+                    role="tablist"
+                    aria-label="Data view switcher"
                     style={{
-                      padding: "0.55rem 1rem",
-                      borderRadius: "0.5rem",
-                      border: "none",
-                      fontWeight: 700,
-                      cursor: "pointer",
-                      backgroundColor: tab === "inventory" ? oystaTheme.colors.navy[900] : "#E2E8F0",
-                      color: tab === "inventory" ? "#fff" : oystaTheme.colors.navy[900],
+                      backgroundColor: "#E2E8F0",
+                      padding: "0.25rem",
+                      borderRadius: "0.65rem",
+                      display: "inline-flex",
+                      flexWrap: "wrap",
+                      gap: "0.25rem",
                     }}
                   >
-                    Every Item in Store &amp; Bar ({filteredInventory.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setTab("margins"); setStatusFilter("ALL"); setPage(1); }}
-                    style={{
-                      padding: "0.55rem 1rem",
-                      borderRadius: "0.5rem",
-                      border: "none",
-                      fontWeight: 700,
-                      cursor: "pointer",
-                      backgroundColor: tab === "margins" ? oystaTheme.colors.navy[900] : "#E2E8F0",
-                      color: tab === "margins" ? "#fff" : oystaTheme.colors.navy[900],
-                    }}
-                  >
-                    Every Dish &amp; Drink Profit Margin ({filteredMargins.length})
-                  </button>
-                </div>
-              ) : (
-                <div style={{ fontSize: "0.88rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
-                  {tab === "inventory"
-                    ? `${fmtInt(filteredInventory.length)} item(s) in store & bar`
-                    : `${fmtInt(filteredMargins.length)} dish(es) & drink(s)`}
-                </div>
-              )}
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={tab === "inventory"}
+                      onClick={() => {
+                        setTab("inventory");
+                        setStatusFilter("ALL");
+                        setPage(1);
+                      }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.45rem",
+                        padding: "0.48rem 0.9rem",
+                        borderRadius: "0.48rem",
+                        border: "none",
+                        fontSize: "0.82rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        backgroundColor: tab === "inventory" ? oystaTheme.colors.navy[900] : "transparent",
+                        color: tab === "inventory" ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                        boxShadow: tab === "inventory" ? "0 1px 3px rgba(40,32,80,0.22)" : "none",
+                      }}
+                    >
+                      <span>Every Item in Store &amp; Bar</span>
+                      <span
+                        style={{
+                          padding: "0.1rem 0.45rem",
+                          borderRadius: "999px",
+                          fontSize: "0.72rem",
+                          fontWeight: 700,
+                          fontVariantNumeric: "tabular-nums",
+                          backgroundColor: tab === "inventory" ? "rgba(255,255,255,0.18)" : "rgba(40,32,80,0.1)",
+                          color: tab === "inventory" ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                        }}
+                      >
+                        {fmtInt(filteredInventory.length)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={tab === "margins"}
+                      onClick={() => {
+                        setTab("margins");
+                        setStatusFilter("ALL");
+                        setPage(1);
+                      }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.45rem",
+                        padding: "0.48rem 0.9rem",
+                        borderRadius: "0.48rem",
+                        border: "none",
+                        fontSize: "0.82rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        backgroundColor: tab === "margins" ? oystaTheme.colors.navy[900] : "transparent",
+                        color: tab === "margins" ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                        boxShadow: tab === "margins" ? "0 1px 3px rgba(40,32,80,0.22)" : "none",
+                      }}
+                    >
+                      <span>Every Dish &amp; Drink Profit Margin</span>
+                      <span
+                        style={{
+                          padding: "0.1rem 0.45rem",
+                          borderRadius: "999px",
+                          fontSize: "0.72rem",
+                          fontWeight: 700,
+                          fontVariantNumeric: "tabular-nums",
+                          backgroundColor: tab === "margins" ? "rgba(255,255,255,0.18)" : "rgba(40,32,80,0.1)",
+                          color: tab === "margins" ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                        }}
+                      >
+                        {fmtInt(filteredMargins.length)}
+                      </span>
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
+                    <span style={{ fontSize: "0.9rem", fontWeight: 700, color: oystaTheme.colors.navy[900] }}>
+                      {tab === "inventory" ? "Store & Bar Inventory" : "Menu & Bar Margins"}
+                    </span>
+                    <span
+                      style={{
+                        padding: "0.16rem 0.55rem",
+                        borderRadius: "999px",
+                        fontSize: "0.74rem",
+                        fontWeight: 700,
+                        fontVariantNumeric: "tabular-nums",
+                        backgroundColor: "#E2E8F0",
+                        color: oystaTheme.colors.navy[900],
+                      }}
+                    >
+                      {tab === "inventory"
+                        ? `${fmtInt(filteredInventory.length)} of ${fmtInt(invRowsAll.length)} items`
+                        : `${fmtInt(filteredMargins.length)} of ${fmtInt(exec?.marginRows.length ?? 0)} dishes & drinks`}
+                    </span>
+                  </div>
+                )}
 
-              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", flex: 1, justifyContent: "flex-end" }}>
-                <input
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setPage(1);
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                  {hasActiveFilters && (
+                    <>
+                      <span
+                        style={{
+                          padding: "0.28rem 0.6rem",
+                          borderRadius: "999px",
+                          backgroundColor: "#FEF3C7",
+                          border: "1px solid #FDE68A",
+                          fontSize: "0.76rem",
+                          fontWeight: 600,
+                          color: "#475569",
+                          fontVariantNumeric: "tabular-nums",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        Showing{" "}
+                        {tab === "inventory"
+                          ? `${fmtInt(filteredInventory.length)} of ${fmtInt(invRowsAll.length)}`
+                          : `${fmtInt(filteredMargins.length)} of ${fmtInt(exec?.marginRows.length ?? 0)}`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={resetCurrentFilters}
+                        style={{
+                          padding: "0.45rem 0.78rem",
+                          borderRadius: "0.5rem",
+                          border: "1px solid #CBD5E1",
+                          backgroundColor: "#FFFFFF",
+                          color: "#334155",
+                          fontSize: "0.8rem",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        Reset Filters
+                      </button>
+                    </>
+                  )}
+                  {tab === "inventory" && canBulkClearQty && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkClearLocationId("ALL");
+                        setBulkClearReason("Resetting book quantities before entering verified stock figures");
+                        setBulkClearConfirmed(false);
+                        setShowBulkClearModal(true);
+                      }}
+                      style={{
+                        padding: "0.46rem 0.85rem",
+                        borderRadius: "0.5rem",
+                        border: "1px solid #FECACA",
+                        backgroundColor: "#FEF2F2",
+                        color: "#B91C1C",
+                        fontSize: "0.8rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Clear All Book Qty
+                    </button>
+                  )}
+                  {tab === "margins" && canEditRecipes && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateProductModal(true)}
+                      style={{
+                        padding: "0.48rem 0.9rem",
+                        borderRadius: "0.5rem",
+                        border: "none",
+                        backgroundColor: oystaTheme.colors.orange[500],
+                        color: "#FFFFFF",
+                        fontSize: "0.82rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      + Add Menu / Bar Item
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Band 2: Store Stage / Menu Group Strip */}
+              <div
+                style={{
+                  padding: "0.85rem 1.1rem 0.75rem",
+                  borderBottom: "1px solid #F1F5F9",
+                  display: "flex",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "0.5rem",
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: "0.7rem",
+                    fontWeight: 700,
+                    letterSpacing: "0.06em",
+                    textTransform: "uppercase",
+                    color: "#64748B",
+                    marginRight: "0.25rem",
+                    whiteSpace: "nowrap",
                   }}
-                  placeholder="Search item, code, category, location..."
-                  style={{ padding: "0.5rem 0.75rem", flex: "1 1 160px", minWidth: 0 }}
-                />
-                <div style={{ minWidth: 0, flex: "1 1 140px" }}>
+                >
+                  {tab === "inventory" ? "Store Stage" : "Menu Group"}
+                </span>
+
+                {tab === "inventory" ? (
+                  <div className="oysta-pill-strip" style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
+                    {(
+                      [
+                        { id: "ALL", label: "All Stores", count: invStageCounts.ALL },
+                        { id: "SUB_STORE_1_BULK", label: "Main Store · Sub-store 1", count: invStageCounts.SUB_STORE_1_BULK },
+                        { id: "SUB_STORE_2_PROCESSED", label: "Sub-store 2 · Processed", count: invStageCounts.SUB_STORE_2_PROCESSED },
+                        { id: "SUB_STORE_3_OPERATING", label: "Sub-store 3 · Operating Units", count: invStageCounts.SUB_STORE_3_OPERATING },
+                      ] as const
+                    ).map((pill) => {
+                      const active = invStageFilter === pill.id;
+                      return (
+                        <button
+                          key={pill.id}
+                          type="button"
+                          onClick={() => {
+                            setInvStageFilter(pill.id);
+                            setInvLocationFilter("ALL");
+                            setInvCategoryFilter("ALL");
+                            setPage(1);
+                          }}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "0.4rem",
+                            padding: "0.42rem 0.8rem",
+                            borderRadius: "999px",
+                            border: `1px solid ${active ? oystaTheme.colors.navy[900] : "#CBD5E1"}`,
+                            backgroundColor: active ? oystaTheme.colors.navy[900] : "#F8FAFC",
+                            color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                            fontSize: "0.79rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            boxShadow: active ? "0 2px 6px rgba(40,32,80,0.16)" : "none",
+                          }}
+                        >
+                          <span>{pill.label}</span>
+                          <span
+                            style={{
+                              padding: "0.08rem 0.42rem",
+                              borderRadius: "999px",
+                              fontSize: "0.7rem",
+                              fontWeight: 700,
+                              fontVariantNumeric: "tabular-nums",
+                              backgroundColor: active ? "rgba(255,255,255,0.2)" : "#E2E8F0",
+                              color: active ? "#FFFFFF" : "#334155",
+                            }}
+                          >
+                            {fmtInt(pill.count)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="oysta-pill-strip" style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
+                    {(
+                      [
+                        { id: "ALL", label: "All", count: exec?.marginRows.length ?? 0 },
+                        { id: "COCKTAILS", label: "Cocktails & Mocktails", count: cocktailCount },
+                        { id: "DRINKS", label: "Drinks / Bar", count: barDrinkCount },
+                        { id: "KITCHEN", label: "Kitchen Dishes", count: kitchenCount },
+                      ] as const
+                    ).map((pill) => {
+                      const active = marginGroupFilter === pill.id;
+                      return (
+                        <button
+                          key={pill.id}
+                          type="button"
+                          onClick={() => {
+                            setMarginGroupFilter(pill.id);
+                            setMarginCategoryFilter("ALL");
+                            setPage(1);
+                          }}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "0.4rem",
+                            padding: "0.42rem 0.8rem",
+                            borderRadius: "999px",
+                            border: `1px solid ${active ? oystaTheme.colors.navy[900] : "#CBD5E1"}`,
+                            backgroundColor: active ? oystaTheme.colors.navy[900] : "#F8FAFC",
+                            color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
+                            fontSize: "0.79rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            boxShadow: active ? "0 2px 6px rgba(40,32,80,0.16)" : "none",
+                          }}
+                        >
+                          <span>{pill.label}</span>
+                          <span
+                            style={{
+                              padding: "0.08rem 0.42rem",
+                              borderRadius: "999px",
+                              fontSize: "0.7rem",
+                              fontWeight: 700,
+                              fontVariantNumeric: "tabular-nums",
+                              backgroundColor: active ? "rgba(255,255,255,0.2)" : "#E2E8F0",
+                              color: active ? "#FFFFFF" : "#334155",
+                            }}
+                          >
+                            {fmtInt(pill.count)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Band 3: Unified 4-Column Responsive Filter Grid */}
+              <div
+                style={{
+                  padding: "0.85rem 1.1rem 1rem",
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))",
+                  gap: "0.75rem",
+                  alignItems: "end",
+                }}
+              >
+                <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.74rem", fontWeight: 700, color: "#475569" }}>
+                  <span>Search</span>
+                  <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="#64748B"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                      style={{ position: "absolute", left: "0.7rem", pointerEvents: "none" }}
+                    >
+                      <circle cx="11" cy="11" r="8" />
+                      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                    </svg>
+                    <input
+                      value={search}
+                      onChange={(e) => {
+                        setSearch(e.target.value);
+                        setPage(1);
+                      }}
+                      placeholder={
+                        tab === "inventory"
+                          ? "Item, code, category, or location..."
+                          : "Dish, drink, code, or outlet..."
+                      }
+                      style={{
+                        height: "44px",
+                        padding: "0.55rem 2rem 0.55rem 2.2rem",
+                        borderRadius: "0.5rem",
+                        fontSize: "0.875rem",
+                      }}
+                    />
+                    {search.length > 0 && (
+                      <button
+                        type="button"
+                        aria-label="Clear search"
+                        onClick={() => {
+                          setSearch("");
+                          setPage(1);
+                        }}
+                        style={{
+                          position: "absolute",
+                          right: "0.45rem",
+                          width: "24px",
+                          height: "24px",
+                          borderRadius: "999px",
+                          border: "none",
+                          backgroundColor: "#E2E8F0",
+                          color: "#334155",
+                          fontSize: "0.78rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </label>
+
+                {tab === "inventory" ? (
+                  <>
+                    <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.74rem", fontWeight: 700, color: "#475569" }}>
+                      <span>Location · {invStageLabel}</span>
+                      <SearchableSelect
+                        value={invLocationFilter}
+                        onChange={(v) => {
+                          setInvLocationFilter(v);
+                          setInvCategoryFilter("ALL");
+                          setPage(1);
+                        }}
+                        placeholder={`All locations in ${invStageLabel}`}
+                        searchPlaceholder="Search location..."
+                        options={[
+                          { value: "ALL", label: `All Locations (${invLocationOptions.length})` },
+                          ...invLocationOptions.map((l) => ({
+                            value: l.code,
+                            label: `${l.name} (${fmtInt(l.count)})`,
+                            keywords: `${l.code} ${l.name}`,
+                          })),
+                        ]}
+                      />
+                    </label>
+                    <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.74rem", fontWeight: 700, color: "#475569" }}>
+                      <span>Category · {invStageLabel}</span>
+                      <SearchableSelect
+                        value={invCategoryFilter}
+                        onChange={(v) => {
+                          setInvCategoryFilter(v);
+                          setPage(1);
+                        }}
+                        placeholder={`All categories in ${invStageLabel}`}
+                        searchPlaceholder="Search category..."
+                        options={[
+                          { value: "ALL", label: `All Categories (${invCategoryOptions.length})` },
+                          ...invCategoryOptions.map((c) => ({
+                            value: c.category,
+                            label: `${c.category} (${fmtInt(c.count)})`,
+                            keywords: c.category,
+                          })),
+                        ]}
+                      />
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.74rem", fontWeight: 700, color: "#475569" }}>
+                      <span>Outlet</span>
+                      <SearchableSelect
+                        value={marginOutletFilter}
+                        onChange={(v) => {
+                          setMarginOutletFilter(v);
+                          setPage(1);
+                        }}
+                        placeholder="All Outlets"
+                        searchPlaceholder="Filter outlet..."
+                        options={[
+                          { value: "ALL", label: "All Outlets" },
+                          ...marginOutlets.map((o) => ({ value: o, label: o })),
+                        ]}
+                      />
+                    </label>
+                    <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.74rem", fontWeight: 700, color: "#475569" }}>
+                      <span>Category</span>
+                      <SearchableSelect
+                        value={marginCategoryFilter}
+                        onChange={(v) => {
+                          setMarginCategoryFilter(v);
+                          setPage(1);
+                        }}
+                        placeholder="All Categories"
+                        searchPlaceholder="Filter category..."
+                        options={[
+                          { value: "ALL", label: "All Categories" },
+                          ...marginCategories.map((c) => ({ value: c, label: c })),
+                        ]}
+                      />
+                    </label>
+                  </>
+                )}
+
+                <label style={{ display: "grid", gap: "0.3rem", fontSize: "0.74rem", fontWeight: 700, color: "#475569" }}>
+                  <span>{tab === "inventory" ? "Stock / Cost Status" : "Margin Status"}</span>
                   <SearchableSelect
                     value={statusFilter}
                     onChange={(v) => {
@@ -1403,320 +1903,25 @@ export function ExecutiveDashboardView({
                       tab === "inventory"
                         ? [
                             { value: "ALL", label: "All Statuses" },
-                            { value: "OK", label: "OK" },
-                            { value: "REORDER_NOW", label: "REORDER_NOW" },
-                            { value: "OUT", label: "OUT" },
-                            { value: "UNCOSTED", label: "UNCOSTED" },
+                            { value: "OK", label: "In Stock (OK)" },
+                            { value: "REORDER_NOW", label: "Reorder Now" },
+                            { value: "OUT", label: "Out of Stock" },
+                            { value: "UNCOSTED", label: "Uncosted" },
                           ]
                         : [
                             { value: "ALL", label: "All Statuses" },
-                            { value: "OK", label: "OK" },
-                            { value: "REPRICE", label: "REPRICE" },
-                            { value: "WATCH", label: "WATCH" },
-                            { value: "CHECK", label: "CHECK" },
-                            { value: "RE_ENGINEER_PORTION", label: "RE_ENGINEER_PORTION" },
-                            { value: "UNCOSTED", label: "UNCOSTED" },
+                            { value: "OK", label: "Healthy (OK)" },
+                            { value: "REPRICE", label: "Reprice Needed" },
+                            { value: "WATCH", label: "Watch" },
+                            { value: "CHECK", label: "Check" },
+                            { value: "RE_ENGINEER_PORTION", label: "Re-engineer Portion" },
+                            { value: "UNCOSTED", label: "Uncosted" },
                           ]
                     }
                   />
-                </div>
-                {tab === "inventory" && canBulkClearQty && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setBulkClearLocationId("ALL");
-                      setBulkClearReason("Resetting book quantities before entering verified stock figures");
-                      setBulkClearConfirmed(false);
-                      setShowBulkClearModal(true);
-                    }}
-                    style={{
-                      padding: "0.48rem 0.9rem",
-                      borderRadius: "0.5rem",
-                      border: "1px solid #FCA5A5",
-                      backgroundColor: "#FEF2F2",
-                      color: "#991B1B",
-                      fontSize: "0.82rem",
-                      fontWeight: 700,
-                      cursor: "pointer",
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    Clear All Book Qty
-                  </button>
-                )}
-                {tab === "inventory" && (
-              <section
-                style={{
-                  backgroundColor: "#FFFFFF",
-                  border: "1px solid #E2E8F0",
-                  borderRadius: "0.75rem",
-                  padding: "0.85rem 1rem",
-                  display: "grid",
-                  gap: "0.7rem",
-                }}
-              >
-                <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
-                  {(
-                    [
-                      { id: "ALL", label: `All Stores (${fmtInt(invStageCounts.ALL)})` },
-                      { id: "SUB_STORE_1_BULK", label: `Main Store · Sub-store 1 (${fmtInt(invStageCounts.SUB_STORE_1_BULK)})` },
-                      { id: "SUB_STORE_2_PROCESSED", label: `Sub-store 2 · Processed (${fmtInt(invStageCounts.SUB_STORE_2_PROCESSED)})` },
-                      { id: "SUB_STORE_3_OPERATING", label: `Sub-store 3 · Operating Units (${fmtInt(invStageCounts.SUB_STORE_3_OPERATING)})` },
-                    ] as const
-                  ).map((pill) => {
-                    const active = invStageFilter === pill.id;
-                    return (
-                      <button
-                        key={pill.id}
-                        type="button"
-                        onClick={() => {
-                          setInvStageFilter(pill.id);
-                          setInvLocationFilter("ALL");
-                          setInvCategoryFilter("ALL");
-                          setPage(1);
-                        }}
-                        style={{
-                          padding: "0.44rem 0.85rem",
-                          borderRadius: "999px",
-                          border: `1px solid ${active ? oystaTheme.colors.navy[900] : "#CBD5E1"}`,
-                          backgroundColor: active ? oystaTheme.colors.navy[900] : "#FFFFFF",
-                          color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
-                          fontSize: "0.8rem",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                        }}
-                      >
-                        {pill.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.7rem" }}>
-                  <label style={{ display: "grid", gap: "0.22rem", fontSize: "0.76rem", fontWeight: 600, color: "#334155" }}>
-                    <span>Location under {invStageLabel}</span>
-                    <SearchableSelect
-                      value={invLocationFilter}
-                      onChange={(v) => {
-                        setInvLocationFilter(v);
-                        setInvCategoryFilter("ALL");
-                        setPage(1);
-                      }}
-                      placeholder={`All locations in ${invStageLabel}`}
-                      options={[
-                        { value: "ALL", label: `All Locations (${invLocationOptions.length})` },
-                        ...invLocationOptions.map((l) => ({
-                          value: l.code,
-                          label: `${l.name} (${fmtInt(l.count)})`,
-                          keywords: `${l.code} ${l.name}`,
-                        })),
-                      ]}
-                    />
-                  </label>
-                  <label style={{ display: "grid", gap: "0.22rem", fontSize: "0.76rem", fontWeight: 600, color: "#334155" }}>
-                    <span>Categories under {invStageLabel}</span>
-                    <SearchableSelect
-                      value={invCategoryFilter}
-                      onChange={(v) => {
-                        setInvCategoryFilter(v);
-                        setPage(1);
-                      }}
-                      placeholder={`All categories in ${invStageLabel}`}
-                      searchPlaceholder="Search category..."
-                      options={[
-                        { value: "ALL", label: `All Categories (${invCategoryOptions.length})` },
-                        ...invCategoryOptions.map((c) => ({
-                          value: c.category,
-                          label: `${c.category} (${fmtInt(c.count)})`,
-                          keywords: c.category,
-                        })),
-                      ]}
-                    />
-                  </label>
-                </div>
-              </section>
-            )}
-
-            {tab === "margins" && (
-                  <>
-                    <div style={{ minWidth: 0, flex: "1 1 135px" }}>
-                      <SearchableSelect
-                        value={marginOutletFilter}
-                        onChange={(v) => { setMarginOutletFilter(v); setPage(1); }}
-                        placeholder="All Outlets"
-                        searchPlaceholder="Filter outlet..."
-                        options={[
-                          { value: "ALL", label: "All Outlets" },
-                          ...marginOutlets.map((o) => ({ value: o, label: o })),
-                        ]}
-                      />
-                    </div>
-                    <div style={{ minWidth: 0, flex: "1 1 145px" }}>
-                      <SearchableSelect
-                        value={marginCategoryFilter}
-                        onChange={(v) => { setMarginCategoryFilter(v); setPage(1); }}
-                        placeholder="All Categories"
-                        searchPlaceholder="Filter category..."
-                        options={[
-                          { value: "ALL", label: "All Categories" },
-                          ...marginCategories.map((c) => ({ value: c, label: c })),
-                        ]}
-                      />
-                    </div>
-                    {canEditRecipes && (
-                      <button
-                        type="button"
-                        onClick={() => setShowCreateProductModal(true)}
-                        style={{
-                          padding: "0.48rem 0.9rem",
-                          borderRadius: "0.5rem",
-                          border: "none",
-                          backgroundColor: oystaTheme.colors.orange[500],
-                          color: "#FFFFFF",
-                          fontSize: "0.82rem",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        + Add Menu / Bar Item
-                      </button>
-                    )}
-                  </>
-                )}
+                </label>
               </div>
-            </div>
-
-            {tab === "inventory" && (
-              <section
-                style={{
-                  backgroundColor: "#FFFFFF",
-                  border: "1px solid #E2E8F0",
-                  borderRadius: "0.75rem",
-                  padding: "0.85rem 1rem",
-                  display: "grid",
-                  gap: "0.7rem",
-                }}
-              >
-                <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", alignItems: "center" }}>
-                  {(
-                    [
-                      { id: "ALL", label: `All Stores (${fmtInt(invStageCounts.ALL)})` },
-                      { id: "SUB_STORE_1_BULK", label: `Main Store · Sub-store 1 (${fmtInt(invStageCounts.SUB_STORE_1_BULK)})` },
-                      { id: "SUB_STORE_2_PROCESSED", label: `Sub-store 2 · Processed (${fmtInt(invStageCounts.SUB_STORE_2_PROCESSED)})` },
-                      { id: "SUB_STORE_3_OPERATING", label: `Sub-store 3 · Operating Units (${fmtInt(invStageCounts.SUB_STORE_3_OPERATING)})` },
-                    ] as const
-                  ).map((pill) => {
-                    const active = invStageFilter === pill.id;
-                    return (
-                      <button
-                        key={pill.id}
-                        type="button"
-                        onClick={() => {
-                          setInvStageFilter(pill.id);
-                          setInvLocationFilter("ALL");
-                          setInvCategoryFilter("ALL");
-                          setPage(1);
-                        }}
-                        style={{
-                          padding: "0.44rem 0.85rem",
-                          borderRadius: "999px",
-                          border: `1px solid ${active ? oystaTheme.colors.navy[900] : "#CBD5E1"}`,
-                          backgroundColor: active ? oystaTheme.colors.navy[900] : "#FFFFFF",
-                          color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
-                          fontSize: "0.8rem",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                        }}
-                      >
-                        {pill.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "0.7rem" }}>
-                  <label style={{ display: "grid", gap: "0.22rem", fontSize: "0.76rem", fontWeight: 600, color: "#334155" }}>
-                    <span>Location under {invStageLabel}</span>
-                    <SearchableSelect
-                      value={invLocationFilter}
-                      onChange={(v) => {
-                        setInvLocationFilter(v);
-                        setInvCategoryFilter("ALL");
-                        setPage(1);
-                      }}
-                      placeholder={`All locations in ${invStageLabel}`}
-                      options={[
-                        { value: "ALL", label: `All Locations (${invLocationOptions.length})` },
-                        ...invLocationOptions.map((l) => ({
-                          value: l.code,
-                          label: `${l.name} (${fmtInt(l.count)})`,
-                          keywords: `${l.code} ${l.name}`,
-                        })),
-                      ]}
-                    />
-                  </label>
-                  <label style={{ display: "grid", gap: "0.22rem", fontSize: "0.76rem", fontWeight: 600, color: "#334155" }}>
-                    <span>Categories under {invStageLabel}</span>
-                    <SearchableSelect
-                      value={invCategoryFilter}
-                      onChange={(v) => {
-                        setInvCategoryFilter(v);
-                        setPage(1);
-                      }}
-                      placeholder={`All categories in ${invStageLabel}`}
-                      searchPlaceholder="Search category..."
-                      options={[
-                        { value: "ALL", label: `All Categories (${invCategoryOptions.length})` },
-                        ...invCategoryOptions.map((c) => ({
-                          value: c.category,
-                          label: `${c.category} (${fmtInt(c.count)})`,
-                          keywords: c.category,
-                        })),
-                      ]}
-                    />
-                  </label>
-                </div>
-              </section>
-            )}
-
-            {tab === "margins" && (
-              <div className="oysta-pill-strip" style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
-                {(
-                  [
-                    { id: "ALL", label: `All (${exec?.marginRows.length ?? 0})` },
-                    { id: "COCKTAILS", label: `Cocktails & Mocktails (${cocktailCount})` },
-                    { id: "DRINKS", label: `Drinks / Bar (${barDrinkCount})` },
-                    { id: "KITCHEN", label: `Kitchen Dishes (${kitchenCount})` },
-                  ] as const
-                ).map((pill) => {
-                  const active = marginGroupFilter === pill.id;
-                  return (
-                    <button
-                      key={pill.id}
-                      type="button"
-                      onClick={() => {
-                        setMarginGroupFilter(pill.id);
-                        setMarginCategoryFilter("ALL");
-                        setPage(1);
-                      }}
-                      style={{
-                        padding: "0.42rem 0.85rem",
-                        borderRadius: "999px",
-                        border: `1px solid ${active ? oystaTheme.colors.navy[900] : "#CBD5E1"}`,
-                        backgroundColor: active ? oystaTheme.colors.navy[900] : "#FFFFFF",
-                        color: active ? "#FFFFFF" : oystaTheme.colors.navy[900],
-                        fontSize: "0.8rem",
-                        fontWeight: 700,
-                        cursor: "pointer",
-                      }}
-                    >
-                      {pill.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            </section>
 
             <div style={{ overflowX: "auto", backgroundColor: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "0.85rem", boxShadow: "0 1px 3px rgba(15,23,42,0.05)" }}>
               {tab === "inventory" ? (
